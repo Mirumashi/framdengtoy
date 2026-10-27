@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="th" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smart Rice - คำนวณวันปลูก ปุ๋ย น้ำ AWD & กำไรสุทธิ (ห้วยม้า)</title>
+  
+  <!-- CDN Dependencies -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            thai: ['"Noto Sans Thai"', 'sans-serif'],
+            display: ['"Chakra Petch"', '"Noto Sans Thai"', 'sans-serif'],
+            sans: ['"Plus Jakarta Sans"', '"Noto Sans Thai"', 'sans-serif']
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- External Stylesheet -->
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body class="min-h-full flex flex-col bg-slate-50 text-slate-800">
+
+  <!-- ======================================================== -->
+  <!-- TOP APP NAVIGATION BAR                                   -->
+  <!-- ======================================================== -->
+  <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-2xs">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      
+      <!-- Logo -->
+      <a href="index.html" class="flex items-center space-x-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-700 to-teal-500 flex items-center justify-center text-white shadow-md shadow-emerald-700/20 font-bold text-xl">
+          🌾
+        </div>
+        <div>
+          <span class="font-display font-bold text-base sm:text-lg tracking-tight text-emerald-950 block leading-tight">Smart Rice</span>
+          <span class="text-[11px] text-slate-500 font-medium block">ศูนย์ข้าวชุมชนตำบลห้วยม้า อ.เมือง จ.แพร่</span>
+        </div>
+      </a>
+
+      <!-- Page Nav Links -->
+      <nav class="hidden md:flex items-center space-x-1.5 text-xs font-semibold">
+        <a href="index.html" class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
+          <i data-lucide="map-pin" class="w-4 h-4 text-slate-400"></i>
+          <span>แผนที่ดาวเทียม & รังวัด (GIS)</span>
+        </a>
+        <a href="smart-engine.html" class="px-3 py-2 rounded-lg nav-link-active flex items-center space-x-1.5 transition">
+          <i data-lucide="calculator" class="w-4 h-4 text-emerald-600"></i>
+          <span>คำนวณปุ๋ย-น้ำ AWD & กำไร</span>
+        </a>
+        <a href="weather.html" class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
+          <i data-lucide="cloud-sun" class="w-4 h-4 text-slate-400"></i>
+          <span>สภาพอากาศสด & พ่นปุ๋ยยา</span>
+        </a>
+        <a href="checklists.html" class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
+          <i data-lucide="check-square" class="w-4 h-4 text-slate-400"></i>
+          <span>เช็กลิสต์ตามอายุข้าว</span>
+        </a>
+        <a href="community.html" class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
+          <i data-lucide="users" class="w-4 h-4 text-slate-400"></i>
+          <span>ทำเนียบสมาชิก</span>
+        </a>
+      </nav>
+
+      <!-- User Profile & Logout -->
+      <div class="flex items-center space-x-2 sm:space-x-3">
+        <button onclick="openUserGuide(2)" class="px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-xs font-bold transition flex items-center space-x-1.5 border border-emerald-300 shadow-2xs">
+          <span>🎓</span>
+          <span class="hidden sm:inline">สอนใช้งานระบบ</span>
+          <span class="sm:hidden">คู่มือ</span>
+        </button>
+        <div class="flex items-center space-x-2 pl-2 sm:pl-3 border-l border-slate-200">
+          <div class="w-8 h-8 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-800 flex items-center justify-center font-bold text-xs" id="headerAvatar">
+            กษ
+          </div>
+          <div class="hidden sm:block text-left">
+            <span class="block text-xs font-bold text-slate-900 leading-tight" id="headerUserName">นายสมควร มีทรัพย์</span>
+            <div class="flex items-center space-x-1">
+              <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span class="text-[10px] text-slate-500" id="headerUserRoleText">เกษตรกร</span>
+            </div>
+          </div>
+        </div>
+        <button onclick="handleLogout()" title="ออกจากระบบ" class="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition border border-slate-200">
+          <i data-lucide="log-out" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+    </div>
+
+    <!-- Mobile Nav Bar -->
+    <div class="md:hidden flex items-center space-x-1 overflow-x-auto px-4 py-2 bg-slate-50 border-t border-slate-200 custom-scroll text-xs">
+      <a href="index.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">🗺️ แผนที่ GIS</a>
+      <a href="smart-engine.html" class="px-3 py-1.5 rounded-lg nav-link-active whitespace-nowrap">⚡ คำนวณปุ๋ย-AWD</a>
+      <a href="weather.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">⛅ สภาพอากาศ</a>
+      <a href="checklists.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">📋 เช็กลิสต์</a>
+      <a href="community.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">👥 สมาชิก</a>
+    </div>
+  </header>
+
+  <!-- ======================================================== -->
+  <!-- MAIN CONTENT: SMART ENGINE & FARM ECONOMICS              -->
+  <!-- ======================================================== -->
+  <main class="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 w-full view-transition">
+
+    <!-- Engine Header Card -->
+    <div class="agri-card p-6 bg-gradient-to-r from-emerald-900 via-teal-900 to-slate-900 text-white shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div class="max-w-2xl">
+        <div class="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 text-xs mb-3 font-semibold">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5 text-amber-300"></i>
+          <span>ระบบคำนวณการให้ปุ๋ยและน้ำแบบแกล้งข้าว (AWD) อัจฉริยะ</span>
+        </div>
+        <h1 class="font-display text-2xl font-bold tracking-tight text-white mb-2">
+          คำนวณปุ๋ยและกำหนดการให้น้ำตามสายพันธุ์ข้าวจริง
+        </h1>
+        <p class="text-xs sm:text-sm text-emerald-100/90 leading-relaxed">
+          ระบุวันเริ่มปลูกและขนาดแปลง ระบบจะสร้างปฏิทินระบุวันที่ เวลาใส่ปุ๋ย สูตรปุ๋ย (46-0-0, 16-20-0, 15-15-15) จำนวนกระสอบ และช่วงปล่อยน้ำแห้งตามหลักวิชาการของกรมการข้าว
+        </p>
+      </div>
+      <div>
+        <button onclick="openPrintReportModal()" class="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-900 font-bold text-xs rounded-xl flex items-center space-x-2 transition shadow-md whitespace-nowrap">
+          <i data-lucide="printer" class="w-4 h-4 text-slate-900"></i>
+          <span>🖨️ พิมพ์ใบสรุปแผนการทำนา</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Live Market Rice Price Ticker Container -->
+    <div id="liveMarketTickerContainer"></div>
+
+    <!-- Input Parameters Card -->
+    <div class="agri-card p-6 border-emerald-200 bg-white">
+      <h2 class="font-display font-bold text-sm text-slate-900 mb-3">1. กำหนดข้อมูลการเพาะปลูก:</h2>
+      
+      <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 text-xs">
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">พันธุ์ข้าว:</label>
+          <select id="engineRiceVariety" onchange="onRiceVarietyChanged()" class="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-medium text-xs">
+            <option value="RD43">ข้าว กข43 (RD43 - 100 วัน)</option>
+            <option value="KDML105">ข้าวขาวดอกมะลิ 105 (120 วัน)</option>
+            <option value="RD6">ข้าวเหนียว กข6 (130 วัน)</option>
+            <option value="RD79">ข้าว กข79 (115 วัน)</option>
+            <option value="RICEBERRY">ข้าวไรซ์เบอร์รี่ (125 วัน)</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">วันเริ่มหว่าน/ดำข้าว:</label>
+          <input type="date" id="engineStartDate" onchange="runSmartCalculation()" value="2026-10-05" class="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-medium text-xs">
+        </div>
+
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">ขนาดพื้นที่แปลงนา (ไร่):</label>
+          <input type="number" id="engineAreaRai" onchange="runSmartCalculation()" oninput="runSmartCalculation()" value="15" min="1" max="100" class="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-bold text-xs">
+        </div>
+
+        <div class="flex items-end">
+          <button onclick="runSmartCalculation()" class="w-full py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-md transition flex items-center justify-center space-x-1.5">
+            <i data-lucide="calculator" class="w-4 h-4"></i>
+            <span>คำนวณปฏิทินทันที</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Smart Fertilizer & Water Summary Tiles -->
+    <div class="grid grid-cols-1 sm:grid-cols-4 gap-4" id="engineSummaryTiles"></div>
+
+    <!-- Chronological Step-by-Step Rice Lifecycle Timeline -->
+    <div class="agri-card p-6">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+        <div>
+          <h2 class="font-display font-bold text-base text-slate-900" id="engineTimelineTitle">
+            ไทม์ไลน์วันปลูก ใส่ปุ๋ย และการจัดการน้ำแกล้งข้าว (AWD)
+          </h2>
+          <p class="text-xs text-slate-500" id="engineTimelineSubtitle">ข้าวพันธุ์ กข43 • 15 ไร่</p>
+        </div>
+        <span class="px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-lg text-xs font-bold">
+          ประหยัดน้ำ 35%
+        </span>
+      </div>
+
+      <div class="space-y-4" id="engineTimelineContainer"></div>
+    </div>
+
+    <!-- Farm Economics & Profit Estimation Card -->
+    <div class="agri-card p-6 border-emerald-300 bg-gradient-to-br from-emerald-50/40 via-white to-teal-50/30">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-3 border-b border-emerald-200/80 mb-4 gap-2">
+        <div>
+          <div class="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold mb-1 border border-emerald-200">
+            <i data-lucide="coins" class="w-3.5 h-3.5 text-amber-600"></i>
+            <span>เศรษฐศาสตร์การทำนาอัจฉริยะ (Smart Rice Economics)</span>
+          </div>
+          <h2 class="font-display font-bold text-base text-slate-900">ประมาณการต้นทุน ผลผลิต และกำไรสุทธิต่อไร่</h2>
+          <p class="text-xs text-slate-500">เปรียบเทียบระหว่างการทำนาทั่วไป vs การจัดการน้ำแบบแกล้งข้าว (AWD)</p>
+        </div>
+        <div class="flex items-center space-x-2 text-xs">
+          <label class="font-bold text-slate-700 whitespace-nowrap">ราคาขายคาดการณ์ (บาท/ตัน):</label>
+          <input type="number" id="marketPricePerTon" onchange="runSmartCalculation()" oninput="runSmartCalculation()" value="12500" class="w-24 px-2 py-1 rounded-lg border border-slate-300 text-xs font-bold text-emerald-800">
+        </div>
+      </div>
+
+      <!-- 4 Financial Metric Tiles -->
+      <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-4" id="economicsFinancialTiles"></div>
+
+      <!-- Detailed Cost Breakdown Table -->
+      <div class="bg-white p-4 rounded-xl border border-emerald-100 shadow-xs text-xs space-y-2" id="economicsBreakdownDetails"></div>
+    </div>
+
+  </main>
+
+  <!-- ======================================================== -->
+  <!-- OFFICIAL PRINTABLE FARMING PLAN REPORT MODAL             -->
+  <!-- ======================================================== -->
+  <div id="modalPrintReport" class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="relative bg-white w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden border border-slate-200 my-8">
+      
+      <!-- Top Action Bar (Hidden on print) -->
+      <div class="no-print bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+        <div class="flex items-center space-x-2">
+          <i data-lucide="printer" class="w-5 h-5 text-amber-400"></i>
+          <span class="font-display font-bold text-sm">ใบสรุปแผนการเพาะปลูกข้าวและกำหนดการจัดการน้ำแกล้งข้าว (AWD)</span>
+        </div>
+        <div class="flex items-center space-x-2">
+          <button onclick="window.print()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center space-x-1.5 transition shadow-sm">
+            <i data-lucide="printer" class="w-4 h-4"></i>
+            <span>สั่งพิมพ์ / บันทึก PDF</span>
+          </button>
+          <button onclick="closePrintReportModal()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs rounded-xl flex items-center space-x-1 transition">
+            <i data-lucide="x" class="w-4 h-4"></i>
+            <span>ปิดหน้าต่าง</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Printable Document Canvas -->
+      <div id="printableReportCanvas" class="p-8 sm:p-12 text-slate-900 font-thai bg-white"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toastRoot" class="fixed bottom-6 right-6 z-50 pointer-events-none flex flex-col items-end space-y-2"></div>
+
+  <!-- Modules -->
+  <script src="js/data.js"></script>
+  <script src="js/toast.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/tour.js"></script>
+  <script src="js/engine.js"></script>
+
+  <script>
+    window.addEventListener('DOMContentLoaded', () => {
+      if (!checkAuthGuard()) return;
+      lucide.createIcons();
+      initSmartEnginePage();
+    });
+  </script>
+</body>
+</html>

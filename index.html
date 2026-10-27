@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="th" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Smart Rice - แผนที่ดาวเทียม Google Maps & รังวัด GIS (ห้วยม้า)</title>
+  
+  <!-- CDN Dependencies -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            thai: ['"Noto Sans Thai"', 'sans-serif'],
+            display: ['"Chakra Petch"', '"Noto Sans Thai"', 'sans-serif'],
+            sans: ['"Plus Jakarta Sans"', '"Noto Sans Thai"', 'sans-serif']
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- External Stylesheet -->
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body class="min-h-full flex flex-col bg-slate-50 text-slate-800">
+
+  <!-- ======================================================== -->
+  <!-- TOP APP NAVIGATION BAR (SHARED ACROSS PAGES)             -->
+  <!-- ======================================================== -->
+  <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-2xs">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      
+      <!-- Logo & Subtitle -->
+      <a href="index.html" class="flex items-center space-x-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-700 to-teal-500 flex items-center justify-center text-white shadow-md shadow-emerald-700/20 font-bold text-xl">
+          🌾
+        </div>
+        <div>
+          <span class="font-display font-bold text-base sm:text-lg tracking-tight text-emerald-950 block leading-tight">Smart Rice</span>
+          <span class="text-[11px] text-slate-500 font-medium block">ศูนย์ข้าวชุมชนตำบลห้วยม้า อ.เมือง จ.แพร่</span>
+        </div>
+      </a>
+
+      <!-- Page Nav Links -->
+      <nav class="hidden md:flex items-center space-x-1.5 text-xs font-semibold">
+        <a href="index.html" class="px-3 py-2 rounded-lg nav-link-active flex items-center space-x-1.5 transition">
+          <i data-lucide="map-pin" class="w-4 h-4 text-emerald-600"></i>
+          <span>แผนที่ดาวเทียม & รังวัด (GIS)</span>
+        </a>
+        <a href="smart-engine.html" class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
+          <i data-lucide="calculator" class="w-4 h-4 text-slate-400"></i>
+          <span>คำนวณปุ๋ย-น้ำ AWD & กำไร</span>
+        </a>
+        <a href="weather.html" class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
+          <i data-lucide="cloud-sun" class="w-4 h-4 text-slate-400"></i>
+          <span>สภาพอากาศสด & พ่นปุ๋ยยา</span>
+        </a>
+        <a href="checklists.html" class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
+          <i data-lucide="check-square" class="w-4 h-4 text-slate-400"></i>
+          <span>เช็กลิสต์ตามอายุข้าว</span>
+        </a>
+        <a href="community.html" class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
+          <i data-lucide="users" class="w-4 h-4 text-slate-400"></i>
+          <span>ทำเนียบสมาชิก</span>
+        </a>
+      </nav>
+
+      <!-- User Profile & Logout -->
+      <div class="flex items-center space-x-2 sm:space-x-3">
+        <button onclick="openUserGuide(1)" class="px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-xs font-bold transition flex items-center space-x-1.5 border border-emerald-300 shadow-2xs">
+          <span>🎓</span>
+          <span class="hidden sm:inline">สอนใช้งานระบบ</span>
+          <span class="sm:hidden">คู่มือ</span>
+        </button>
+        <div class="flex items-center space-x-2 pl-2 sm:pl-3 border-l border-slate-200">
+          <div class="w-8 h-8 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-800 flex items-center justify-center font-bold text-xs" id="headerAvatar">
+            กษ
+          </div>
+          <div class="hidden sm:block text-left">
+            <span class="block text-xs font-bold text-slate-900 leading-tight" id="headerUserName">นายสมควร มีทรัพย์</span>
+            <div class="flex items-center space-x-1">
+              <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span class="text-[10px] text-slate-500" id="headerUserRoleText">เกษตรกร</span>
+            </div>
+          </div>
+        </div>
+        <button onclick="handleLogout()" title="ออกจากระบบ" class="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition border border-slate-200">
+          <i data-lucide="log-out" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+    </div>
+
+    <!-- Mobile Navigation Bar -->
+    <div class="md:hidden flex items-center space-x-1 overflow-x-auto px-4 py-2 bg-slate-50 border-t border-slate-200 custom-scroll text-xs">
+      <a href="index.html" class="px-3 py-1.5 rounded-lg nav-link-active whitespace-nowrap">🗺️ แผนที่ GIS</a>
+      <a href="smart-engine.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">⚡ คำนวณปุ๋ย-AWD</a>
+      <a href="weather.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">⛅ สภาพอากาศ</a>
+      <a href="checklists.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">📋 เช็กลิสต์</a>
+      <a href="community.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">👥 สมาชิก</a>
+    </div>
+  </header>
+
+  <!-- ======================================================== -->
+  <!-- MAIN CONTENT: GIS SATELLITE MAP & FARM MANAGEMENT        -->
+  <!-- ======================================================== -->
+  <main class="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 w-full view-transition">
+
+    <!-- Hero Title & Fast Actions -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <div class="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold mb-1 border border-emerald-200">
+          <span class="w-2 h-2 rounded-full bg-emerald-600 animate-ping"></span>
+          <span>Google Satellite Hybrid Engine & WGS84 Geodesic Math</span>
+        </div>
+        <h1 class="font-display text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+          แผนที่กูเกิลแมพ & ระบบรังวัดที่ดินอัจฉริยะ (Smart GIS)
+        </h1>
+        <p class="text-xs text-slate-500 mt-0.5">
+          ภาพถ่ายดาวเทียมความละเอียดสูง ปักหมุดวัดพื้นที่คันนา ไร่-งาน-วา คำนวณระยะทางแนวตรง และจัดการแปลงนาหลายแปลง
+        </p>
+      </div>
+
+      <div class="flex items-center space-x-2">
+        <button onclick="createNewPlot()" class="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition flex items-center space-x-1.5 shadow-sm">
+          <i data-lucide="plus-circle" class="w-4 h-4"></i>
+          <span>+ แปลงนาใหม่</span>
+        </button>
+        <button onclick="syncFarmToLifecycleEngine()" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold transition flex items-center space-x-1.5 shadow-sm">
+          <i data-lucide="zap" class="w-4 h-4"></i>
+          <span>🚀 ส่งไปคำนวณปุ๋ย/น้ำ</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- GIS Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+      <!-- LEFT: Leaflet Google Satellite Map (2 Cols on lg) -->
+      <div class="lg:col-span-2 space-y-4">
+        
+        <!-- Map Search & Layer Controls -->
+        <div class="agri-card p-3 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-xs">
+          <!-- Search Address -->
+          <div class="flex items-center space-x-1.5 w-full sm:w-auto flex-1">
+            <div class="relative w-full">
+              <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5"></i>
+              <input type="text" id="gisSearchInput" placeholder="พิมพ์ชื่อตำบล อำเภอ หรือสถานที่ในแพร่..." class="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 focus:ring-emerald-500 text-xs">
+            </div>
+            <button onclick="searchLocationByAddress()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold whitespace-nowrap">
+              ค้นหา
+            </button>
+          </div>
+
+          <!-- Base Layer Dropdown -->
+          <div class="flex items-center space-x-2 w-full sm:w-auto justify-end">
+            <span class="text-slate-500 font-semibold whitespace-nowrap">ชั้นดาวเทียม:</span>
+            <select id="mapLayerSelector" onchange="switchMapBaseLayer(this.value)" class="bg-slate-100 border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-xs text-slate-800">
+              <option value="google_hybrid" selected>🛰️ Google Satellite Hybrid (ชัดสุด)</option>
+              <option value="google_sat">🛰️ Google Satellite (ดาวเทียมล้วน)</option>
+              <option value="google_road">🗺️ Google Roadmap (แผนที่ถนน)</option>
+              <option value="esri_sat">🌐 Esri World Imagery (ดาวเทียมสำรอง)</option>
+              <option value="osm">🗺️ OpenStreetMap (มาตรฐาน)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Leaflet Map Container -->
+        <div class="agri-card p-2 relative overflow-hidden shadow-md">
+          <div id="gisMap"></div>
+
+          <!-- On-Map Floating Overlay Toolbar -->
+          <div class="absolute top-4 left-4 z-20 flex flex-wrap gap-1.5 max-w-sm pointer-events-auto">
+            <button onclick="locateRealUserGPS()" title="จับตำแหน่งพิกัด GPS อุปกรณ์ของคุณ" class="px-2.5 py-1.5 rounded-lg bg-white/95 backdrop-blur border border-slate-300 text-slate-800 text-xs font-bold shadow-md hover:bg-emerald-50 hover:text-emerald-800 transition flex items-center space-x-1">
+              <i data-lucide="crosshair" class="w-3.5 h-3.5 text-sky-600"></i>
+              <span>📍 พิกัด GPS จริงฉัน</span>
+            </button>
+            <button onclick="openInNativeGoogleMaps()" title="เปิดใน Google Maps แอปพลิเคชัน" class="px-2.5 py-1.5 rounded-lg bg-white/95 backdrop-blur border border-slate-300 text-slate-800 text-xs font-bold shadow-md hover:bg-slate-100 transition flex items-center space-x-1">
+              <i data-lucide="external-link" class="w-3.5 h-3.5 text-emerald-600"></i>
+              <span>เปิด Google Maps จริง</span>
+            </button>
+          </div>
+
+          <!-- On-Map Bottom Legend -->
+          <div class="absolute bottom-4 left-4 right-4 z-20 pointer-events-none flex items-center justify-between">
+            <div class="bg-slate-900/90 backdrop-blur text-white px-3 py-1.5 rounded-lg text-[11px] font-mono pointer-events-auto shadow-md">
+              <span id="liveGpsCoordsText">18.236000°N, 100.189500°E</span>
+            </div>
+            <div class="bg-white/95 backdrop-blur text-slate-800 px-3 py-1.5 rounded-lg text-[11px] font-semibold border border-slate-200 pointer-events-auto shadow-md">
+              <span id="gisPointCounter">ปักหมุดแล้ว 0 จุด (คลิกลากหมุดได้)</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pin Management Action Buttons -->
+        <div class="flex items-center justify-between text-xs">
+          <div class="flex items-center space-x-2">
+            <button onclick="undoLastPoint()" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold transition flex items-center space-x-1">
+              <i data-lucide="undo" class="w-3.5 h-3.5"></i>
+              <span>ย้อนกลับจุด</span>
+            </button>
+            <button onclick="clearGisPoints()" class="px-3 py-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 font-semibold transition flex items-center space-x-1">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              <span>ล้างจุด</span>
+            </button>
+          </div>
+          <div class="flex items-center space-x-2">
+            <button onclick="saveCurrentFarmToStorage()" class="px-4 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold transition flex items-center space-x-1 shadow-xs">
+              <i data-lucide="save" class="w-3.5 h-3.5"></i>
+              <span>บันทึกแปลงนา</span>
+            </button>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- RIGHT: Measurement Card, Multi-Plot Manager & Weather Mini-Widget -->
+      <div class="space-y-4">
+        
+        <!-- Live Area Measurement Card (WGS84 Real Mathematics) -->
+        <div class="agri-card p-5 border-emerald-300 bg-gradient-to-br from-white via-emerald-50/20 to-teal-50/30">
+          <div class="flex items-center justify-between pb-2 border-b border-emerald-100">
+            <div class="flex items-center space-x-1.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
+              <h3 class="font-display font-bold text-sm text-slate-900">ผลการรังวัดพื้นที่ (คำนวณจริง)</h3>
+            </div>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">สูตร WGS84</span>
+          </div>
+
+          <div class="my-3 text-center py-2 bg-white rounded-xl border border-emerald-200/80 shadow-2xs">
+            <div class="flex items-baseline justify-center space-x-2">
+              <span class="text-3xl font-display font-extrabold text-emerald-950 tracking-tight" id="liveRai">0</span>
+              <span class="text-xs font-bold text-emerald-800">ไร่</span>
+              <span class="text-2xl font-display font-bold text-slate-800" id="liveNgan">0</span>
+              <span class="text-xs text-slate-600 font-medium">งาน</span>
+              <span class="text-2xl font-display font-bold text-slate-800" id="liveWah">0</span>
+              <span class="text-xs text-slate-600 font-medium">วา</span>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-1" id="liveSqm">0 ตร.ม.</p>
+          </div>
+
+          <div class="space-y-1.5 text-xs pt-1 border-t border-slate-100">
+            <div class="flex justify-between">
+              <span class="text-slate-600">ไร่สุทธิ (Decimal Rai):</span>
+              <strong class="text-emerald-800 font-bold" id="liveDecimalRai">0.00 ไร่</strong>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-600">ความยาวคันนา (เส้นรอบรูป/แนวตรง):</span>
+              <strong class="text-slate-800 font-medium" id="livePerimeter">0 เมตร</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Weather Mini-Widget (Connected to Open-Meteo) -->
+        <div class="agri-card p-5 border-sky-300 bg-gradient-to-br from-sky-50/80 via-white to-emerald-50/40">
+          <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center space-x-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-sky-500 animate-ping"></span>
+              <h3 class="font-display font-bold text-xs sm:text-sm text-slate-900">สภาพอากาศสดตรงแปลงนี้</h3>
+            </div>
+            <button onclick="fetchLiveWeatherForCurrentPlot()" title="อัปเดตสภาพอากาศสด" class="text-sky-700 hover:text-sky-900 text-xs font-bold flex items-center">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5 mr-1"></i>
+              <span>รีเฟรช</span>
+            </button>
+          </div>
+
+          <div class="my-2 flex items-center justify-between">
+            <div>
+              <div class="text-3xl font-display font-bold text-slate-900" id="widgetTemp">--°C</div>
+              <p class="text-xs text-slate-600 font-medium" id="widgetDesc">กำลังดึงข้อมูลดาวเทียม...</p>
+            </div>
+            <div class="text-right text-xs space-y-0.5">
+              <p class="text-sky-800 font-bold flex items-center justify-end">
+                <i data-lucide="cloud-rain" class="w-3.5 h-3.5 mr-1"></i>
+                <span id="widgetRain">โอกาสฝน --%</span>
+              </p>
+              <p class="text-slate-600" id="widgetWind">ลม -- กม./ชม.</p>
+              <p class="text-slate-500 text-[11px]" id="widgetHumid">ความชื้น --%</p>
+            </div>
+          </div>
+
+          <div id="widgetSprayingBadge" class="p-2.5 rounded-xl bg-white border border-slate-200 text-xs shadow-xs">
+            <span class="font-bold block text-slate-800 mb-0.5" id="widgetSprayingTitle">เกณฑ์ความปลอดภัยพ่นยา:</span>
+            <p class="text-[11px] text-slate-600" id="widgetSprayingText">กำลังคำนวณตามความเร็วลมและฝนตก...</p>
+          </div>
+        </div>
+
+        <!-- Farm Configuration & My Plots Management -->
+        <div class="agri-card p-5 space-y-3.5 text-xs">
+          <div class="flex items-center justify-between pb-2 border-b border-slate-100">
+            <div class="flex items-center space-x-1.5">
+              <i data-lucide="layers" class="w-4 h-4 text-emerald-700"></i>
+              <h3 class="font-display font-bold text-sm text-slate-900">จัดการแปลงนาของฉัน</h3>
+            </div>
+            <button onclick="createNewPlot()" class="text-emerald-700 hover:text-emerald-900 font-bold flex items-center space-x-1">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              <span>+ เพิ่มแปลงใหม่</span>
+            </button>
+          </div>
+
+          <!-- Select Plot Dropdown -->
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">เลือกแปลงนาที่ต้องการจัดการ:</label>
+            <select id="userFarmPlotSelect" onchange="selectFarmPlot(this.value)" class="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 font-bold text-xs text-emerald-950">
+              <!-- Dynamically populated -->
+            </select>
+          </div>
+
+          <!-- Form Details -->
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">ชื่อแปลงนา:</label>
+            <input type="text" id="farmNameInput" value="แปลงนาม่อนหินแก้ว 1" class="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-emerald-500 text-xs">
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block font-semibold text-slate-700 mb-1">พันธุ์ข้าวที่ปลูก:</label>
+              <select id="farmRiceSelect" class="w-full px-2 py-2 rounded-lg border border-slate-300 text-xs font-medium">
+                <option value="RD43">ข้าว กข43</option>
+                <option value="KDML105">ขาวดอกมะลิ 105</option>
+                <option value="RD6">เหนียว กข6</option>
+                <option value="RD79">ข้าว กข79</option>
+                <option value="RICEBERRY">ไรซ์เบอร์รี่</option>
+              </select>
+            </div>
+            <div>
+              <label class="block font-semibold text-slate-700 mb-1">วันเริ่มปลูก/หว่าน:</label>
+              <input type="date" id="farmStartDateInput" value="2026-10-05" class="w-full px-2 py-2 rounded-lg border border-slate-300 text-xs">
+            </div>
+          </div>
+
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">ลักษณะภูมิประเทศ:</label>
+            <select id="farmTerrainSelect" class="w-full px-2 py-2 rounded-lg border border-slate-300 text-xs">
+              <option value="FLAT">ที่ราบลุ่มน้ำขัง (ชลประทาน)</option>
+              <option value="TERRACE">นาดอน / นาขั้นบันได</option>
+              <option value="RAIN">นาน้ำฝนธรรมชาติ</option>
+            </select>
+          </div>
+
+          <div class="flex items-center space-x-2 pt-2">
+            <button onclick="saveCurrentFarmToStorage()" class="flex-1 py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-center transition">
+              บันทึกแปลงนี้
+            </button>
+            <button onclick="deleteActiveFarmPlot()" class="py-2 px-3 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold transition">
+              ลบแปลงนี้
+            </button>
+          </div>
+
+          <button onclick="syncFarmToLifecycleEngine()" class="w-full py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-900 font-bold text-xs flex items-center justify-center space-x-1.5 transition shadow-sm">
+            <i data-lucide="zap" class="w-4 h-4"></i>
+            <span>🚀 ส่งขนาดแปลงนี้ไปคำนวณปุ๋ยและน้ำ AWD ทันที</span>
+          </button>
+
+          <!-- Saved Plots List Preview -->
+          <div class="pt-3 border-t border-slate-100">
+            <span class="font-bold text-[11px] text-slate-500 uppercase tracking-wider block mb-2">รายการแปลงนาทั้งหมดในระบบ:</span>
+            <div class="space-y-1.5 max-h-40 overflow-y-auto custom-scroll" id="savedPlotsListContainer">
+              <!-- Dynamically populated -->
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+
+  </main>
+
+  <!-- Toast Notification Container -->
+  <div id="toastRoot" class="fixed bottom-6 right-6 z-50 pointer-events-none flex flex-col items-end space-y-2"></div>
+
+  <!-- Modules -->
+  <script src="js/data.js"></script>
+  <script src="js/toast.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/tour.js"></script>
+  <script src="js/gis.js"></script>
+  <script src="js/weather.js"></script>
+
+  <script>
+    window.addEventListener('DOMContentLoaded', () => {
+      if (!checkAuthGuard()) return;
+      lucide.createIcons();
+      initGisMap();
+    });
+  </script>
+</body>
+</html>
