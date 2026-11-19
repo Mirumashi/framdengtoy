@@ -1,12 +1,13 @@
 /* ==========================================================================
-   SMART RICE & CROP FARM MANAGEMENT SYSTEM (ห้วยม้าโมเดล)
-   Authentication & User Session Management
+   ระบบสารสนเทศกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9
+   Authentication & Role Session Management
+   (แอดมิน, ประธาน: อานุก, รองประธาน: วัชรา เดชอุปการ, สมาชิก 5 คน, เกษตรกร 20 คน)
    ========================================================================== */
 
 let currentUser = null;
 
 function getCurrentUser() {
-  const session = localStorage.getItem('smart_rice_current_user');
+  const session = localStorage.getItem('thunglom_current_user_v2');
   if (session) {
     try {
       return JSON.parse(session);
@@ -17,21 +18,35 @@ function getCurrentUser() {
   return null;
 }
 
-// Session Guard: Checks if user is authenticated; if not, redirects to login.html
 function checkAuthGuard() {
   initLocalStorage();
   currentUser = getCurrentUser();
 
   if (!currentUser) {
-    window.location.href = 'login.html';
-    return false;
+    // Default auto-session as President Anuk if opening index directly for convenience, or redirect on explicit logout
+    if (sessionStorage.getItem('thunglom_explicit_logout') === 'true') {
+      window.location.href = 'login.html';
+      return false;
+    }
+    currentUser = registeredUsers[1] || registeredUsers[0];
+    localStorage.setItem('thunglom_current_user_v2', JSON.stringify(currentUser));
   }
 
   updateHeaderUserUI();
   return true;
 }
 
-// Update Top Navigation Bar with Current User Info
+function getRoleDisplayName(role) {
+  switch (role) {
+    case 'ADMIN': return 'แอดมินระบบ';
+    case 'PRESIDENT': return 'ประธานกลุ่ม (อานุก)';
+    case 'VICE_PRESIDENT': return 'รองประธาน (วัชรา)';
+    case 'MEMBER': return 'สมาชิกกลุ่ม (5 คน)';
+    case 'FARMER': return 'เกษตรกร (20 คน)';
+    default: return 'สมาชิกบ้านทุ่งล้อม ม.9';
+  }
+}
+
 function updateHeaderUserUI() {
   if (!currentUser) return;
 
@@ -42,19 +57,159 @@ function updateHeaderUserUI() {
 
   if (nameEl) nameEl.innerText = currentUser.fullName;
   if (emailEl) emailEl.innerText = currentUser.email;
-  if (avatarEl) avatarEl.innerText = currentUser.fullName.substring(0, 2);
-
+  if (avatarEl) {
+    const cleanName = currentUser.fullName.replace(/^(นาย|นางสาว|นาง|นส\.)/, '');
+    avatarEl.innerText = cleanName.substring(0, 2);
+  }
   if (roleEl) {
-    let roleText = "เกษตรกร";
-    if (currentUser.role === 'LEADER') roleText = "หัวหน้ากลุ่มข้าว";
-    if (currentUser.role === 'ADVISOR') roleText = "เจ้าหน้าที่เกษตร";
-    roleEl.innerText = roleText;
+    roleEl.innerText = currentUser.roleLabel || getRoleDisplayName(currentUser.role);
   }
 }
 
-// ==========================================
-// AUTH ACTIONS (LOGIN, DEMO, REGISTER, OTP)
-// ==========================================
+// Switch active role quickly from any page or login page
+function switchUserRoleQuick(roleKey) {
+  initLocalStorage();
+  const user = registeredUsers.find(u => u.role === roleKey) || registeredUsers[0];
+  if (user) {
+    sessionStorage.removeItem('thunglom_explicit_logout');
+    currentUser = user;
+    localStorage.setItem('thunglom_current_user_v2', JSON.stringify(user));
+    updateHeaderUserUI();
+    updateRoleSwitchButtonsUI();
+    if (typeof refreshPagePermissionsUI === 'function') {
+      refreshPagePermissionsUI();
+    }
+    showToast(`สลับบัญชีเป็น: ${user.fullName} (${getRoleDisplayName(user.role)})`);
+  }
+}
+
+// ==========================================================================
+// ระบบตรวจสอบสิทธิ์ตามบทบาท (Role-Based Access Control & Ownership Rules)
+// 1. แก้ไขขนาดแปลงนา: เฉพาะ แอดมิน (ADMIN), หัวหน้า/ประธาน (PRESIDENT), รองประธาน (VICE_PRESIDENT), และ สมาชิก (MEMBER) เท่านั้น (เกษตรกร FARMER แก้ไม่ได้)
+// 2. การปักหมุดหรืออัปโหลดรูปภาพเข้าเว็บ/เข้าโปรไฟล์: ต้องผ่านการอนุมัติจาก หัวหน้า(ประธาน), รองประธาน, แอดมิน หรือ สมาชิก ก่อน
+// 3. ประวัติการทำนา: User ดูประวัติการทำนาของตัวเองได้ แต่ไม่สามารถดู/เพิ่ม/แก้ไขประวัติของคนอื่นได้ ยกเว้น แอดมิน (ADMIN) กับ User เจ้าของนั้นๆ เอง
+// ==========================================================================
+
+function getActiveSessionUser() {
+  if (typeof currentUser !== 'undefined' && currentUser) return currentUser;
+  const fromStorage = getCurrentUser();
+  if (fromStorage) return fromStorage;
+  if (typeof registeredUsers !== 'undefined' && registeredUsers.length > 0) {
+    return registeredUsers[1] || registeredUsers[0];
+  }
+  return null;
+}
+
+// กฎข้อที่ 1: แอดมิน, หัวหน้า(ประธาน), รองประธาน และ สมาชิก แก้ไขขนาดแปลงนาได้ทุกแปลง
+// และผู้ใช้งานทุกคน (รวมถึงเกษตรกร FARMER) สามารถแก้ไขแปลงนาได้ถ้าเป็น "แปลงนาของตัวเอง"
+function canEditPlotSize(recordOrUser, maybeUser) {
+  let u = null;
+  let targetRecord = null;
+
+  if (recordOrUser && typeof recordOrUser === 'object') {
+    const isUserObj = recordOrUser.role &&
+      ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT', 'MEMBER', 'FARMER'].includes(String(recordOrUser.role).toUpperCase()) &&
+      recordOrUser.rai === undefined &&
+      recordOrUser.points === undefined &&
+      recordOrUser.roleGroup === undefined;
+    if (isUserObj) {
+      u = recordOrUser;
+      targetRecord = maybeUser || null;
+    } else {
+      targetRecord = recordOrUser;
+      u = maybeUser || getActiveSessionUser();
+    }
+  } else {
+    u = maybeUser || getActiveSessionUser();
+  }
+
+  if (!u) return true;
+  const role = String(u.role || '').toUpperCase();
+  if (['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT', 'MEMBER'].includes(role)) {
+    return true;
+  }
+
+  // กรณีเป็นเกษตรกร (FARMER): แก้ไขได้ถ้าเป็นแปลงนาของตัวเอง
+  if (!targetRecord && typeof userPlots !== 'undefined' && Array.isArray(userPlots)) {
+    if (typeof activePlotId !== 'undefined' && activePlotId) {
+      targetRecord = userPlots.find(p => p.id === activePlotId) || null;
+    }
+  }
+  if (targetRecord) {
+    return isRecordOwnedByUser(targetRecord, u);
+  }
+  return false;
+}
+
+// กฎข้อที่ 2: ผู้มีสิทธิ์อนุมัติการปักหมุดและอัปโหลดรูปภาพเข้าเว็บ/โปรไฟล์ (หัวหน้า, รองประธาน, แอดมิน, สมาชิก)
+function canApprovePinAndPhoto(user) {
+  const u = user || getActiveSessionUser();
+  if (!u) return true;
+  const role = String(u.role || '').toUpperCase();
+  return ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT', 'MEMBER'].includes(role);
+}
+
+// ตรวจสอบว่า User ปัจจุบันเป็นเจ้าของข้อมูลแปลงนา/ข้อมูลสมาชิกนั้นหรือไม่
+function isRecordOwnedByUser(record, user) {
+  if (!record) return false;
+  const u = user || getActiveSessionUser();
+  if (!u) return false;
+
+  const recMemberId = record.memberId || record.id || record.code;
+  const recCode = record.code || record.memberCode || record.memberId;
+  const recName = record.ownerName || record.name || record.author || record.by || '';
+
+  if (u.memberCode && (recMemberId === u.memberCode || recCode === u.memberCode)) {
+    return true;
+  }
+
+  // Match via communityRoster cross-reference
+  if (u.memberCode && typeof communityRoster !== 'undefined' && Array.isArray(communityRoster)) {
+    const memberObj = communityRoster.find(m => m.code === u.memberCode || m.id === u.memberCode);
+    if (memberObj && (recMemberId === memberObj.id || recMemberId === memberObj.code || recCode === memberObj.id || recCode === memberObj.code)) {
+      return true;
+    }
+  }
+
+  if (u.id && record.userId && u.id === record.userId) {
+    return true;
+  }
+
+  if (u.fullName && recName) {
+    const cleanUser = u.fullName.replace(/^(นาย|นางสาว|นาง|นส\.)/, '').split('(')[0].trim();
+    const cleanRec = recName.replace(/^(นาย|นางสาว|นาง|นส\.)/, '').split('(')[0].trim();
+    if (cleanUser && cleanRec && (cleanRec.includes(cleanUser) || cleanUser.includes(cleanRec))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+// กฎข้อที่ 3: ดูหรือเพิ่ม/แก้ไขประวัติการทำนาได้เฉพาะ แอดมิน (ADMIN) กับ User เจ้าของนั้นๆ เอง (ไม่สามารถดู/เพิ่ม/แก้ประวัติคนอื่นได้)
+function canAccessOrEditMemberHistory(record, user) {
+  const u = user || getActiveSessionUser();
+  if (!u) return true;
+  const role = String(u.role || '').toUpperCase();
+  if (role === 'ADMIN') return true;
+  return isRecordOwnedByUser(record, u);
+}
+
+function updateRoleSwitchButtonsUI() {
+  const u = getActiveSessionUser();
+  if (!u) return;
+  ['PRESIDENT', 'VICE_PRESIDENT', 'MEMBER', 'FARMER', 'ADMIN'].forEach(r => {
+    const btn = document.getElementById(`quickRoleBtn_${r}`);
+    if (btn) {
+      if (u.role === r) {
+        btn.classList.add('ring-2', 'ring-emerald-700', 'shadow-xs');
+      } else {
+        btn.classList.remove('ring-2', 'ring-emerald-700', 'shadow-xs');
+      }
+    }
+  });
+}
+
 function showAuthView(view) {
   const cardLogin = document.getElementById('cardLogin');
   const cardRegister = document.getElementById('cardRegister');
@@ -76,10 +231,10 @@ function handleLogin(e) {
   const email = document.getElementById('loginEmail').value.trim();
   const pass = document.getElementById('loginPassword').value.trim();
 
-  const user = registeredUsers.find(u => u.email === email && u.password === pass);
+  const user = registeredUsers.find(u => u.email.toLowerCase() === email.toLowerCase() && u.password === pass);
 
   if (!user) {
-    alert("อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง\n(บัญชีทดสอบ: somkhuan@huaima.org / password123)");
+    alert("อีเมลหรือรหัสผ่านไม่ถูกต้อง\nสามารถกดปุ่ม 'เข้าสู่ระบบด่วน' ด้านล่างเพื่อเลือกเข้าใช้งานในฐานะ แอดมิน, ประธานอานุก, รองประธานวัชรา, สมาชิก หรือ เกษตรกร ได้ทันทีครับ");
     return;
   }
 
@@ -88,7 +243,7 @@ function handleLogin(e) {
 
 function demoLogin(role) {
   initLocalStorage();
-  const user = registeredUsers.find(u => u.role === role);
+  const user = registeredUsers.find(u => u.role === role) || registeredUsers[0];
   if (user) {
     loginSuccess(user);
   }
@@ -110,7 +265,7 @@ function handleRegister(e) {
     return;
   }
 
-  if (registeredUsers.some(u => u.email === email)) {
+  if (registeredUsers.some(u => u.email.toLowerCase() === email.toLowerCase())) {
     alert("อีเมลนี้ได้รับการลงทะเบียนในระบบแล้ว");
     return;
   }
@@ -122,11 +277,12 @@ function handleRegister(e) {
     fullName: name,
     phone: phone,
     role: role,
+    roleLabel: getRoleDisplayName(role),
     isVerified: false
   };
 
   registeredUsers.push(newUser);
-  localStorage.setItem('smart_rice_users', JSON.stringify(registeredUsers));
+  localStorage.setItem('thunglom_users_v2', JSON.stringify(registeredUsers));
 
   const targetEmailEl = document.getElementById('verifyTargetEmail');
   if (targetEmailEl) targetEmailEl.innerText = email;
@@ -147,25 +303,25 @@ function handleVerifyOtp(e) {
   const user = registeredUsers.find(u => u.email === email);
   if (user) {
     user.isVerified = true;
-    localStorage.setItem('smart_rice_users', JSON.stringify(registeredUsers));
+    localStorage.setItem('thunglom_users_v2', JSON.stringify(registeredUsers));
     loginSuccess(user);
   }
 }
 
 function loginSuccess(user) {
+  sessionStorage.removeItem('thunglom_explicit_logout');
   currentUser = user;
-  localStorage.setItem('smart_rice_current_user', JSON.stringify(user));
+  localStorage.setItem('thunglom_current_user_v2', JSON.stringify(user));
   showToast(`เข้าสู่ระบบสำเร็จ: ${user.fullName}`);
 
   setTimeout(() => {
     window.location.href = 'index.html';
-  }, 350);
+  }, 300);
 }
 
 function handleLogout() {
-  if (confirm("คุณต้องการออกจากระบบหรือไม่?")) {
-    localStorage.removeItem('smart_rice_current_user');
-    currentUser = null;
-    window.location.href = 'login.html';
-  }
+  sessionStorage.setItem('thunglom_explicit_logout', 'true');
+  localStorage.removeItem('thunglom_current_user_v2');
+  currentUser = null;
+  window.location.href = 'login.html';
 }

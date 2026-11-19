@@ -1,15 +1,13 @@
 <!DOCTYPE html>
 <html lang="th" class="h-full">
-
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Smart Rice - เช็กลิสต์การดูแลแปลงนาประจำวัน (ห้วยม้า)</title>
-
-  <!-- CDN Dependencies -->
+  <title>บันทึกการทำนา แจ้งปัญหา & แบ่งปันข้อมูล - กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9</title>
+  
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/lucide@latest"></script>
-
+  
   <script>
     tailwind.config = {
       theme: {
@@ -24,129 +22,359 @@
     }
   </script>
 
-  <!-- External Stylesheet -->
   <link rel="stylesheet" href="css/styles.css">
 </head>
+<body class="min-h-full flex flex-col bg-[#faf9f5] text-stone-800">
 
-<body class="min-h-full flex flex-col bg-slate-50 text-slate-800">
-
-  <!-- ======================================================== -->
-  <!-- TOP APP NAVIGATION BAR                                   -->
-  <!-- ======================================================== -->
-  <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-2xs">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-
-      <!-- Logo -->
-      <a href="index.html" class="flex items-center space-x-3">
-        <div
-          class="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-700 to-teal-500 flex items-center justify-center text-white shadow-md shadow-emerald-700/20 font-bold text-xl">
-          🌾
+  <!-- TOP APP NAVIGATION BAR -->
+  <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
+      
+      <a href="index.html" class="flex items-center space-x-3 shrink-0">
+        <div class="w-9 h-9 rounded-lg bg-emerald-900 flex items-center justify-center text-white shadow-xs">
+          <i data-lucide="sprout" class="w-5 h-5"></i>
         </div>
         <div>
-          <span
-            class="font-display font-bold text-base sm:text-lg tracking-tight text-emerald-950 block leading-tight">Smart
-            Rice</span>
-          <span class="text-[11px] text-slate-500 font-medium block">ศูนย์ข้าวชุมชนตำบลห้วยม้า อ.เมือง จ.แพร่</span>
+          <span class="font-display font-bold text-sm sm:text-base tracking-tight text-stone-900 block leading-tight">กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9</span>
+          <span class="text-[11px] text-stone-500 font-medium block">ระบบสารสนเทศตรวจสอบพื้นที่เพาะปลูก บันทึกประวัติ และพิกัดบริการชุมชน</span>
         </div>
       </a>
 
-      <!-- Page Nav Links -->
-      <nav class="hidden md:flex items-center space-x-1.5 text-xs font-semibold">
+      <nav class="hidden xl:flex items-center space-x-1 text-xs font-semibold">
         <a href="index.html" class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
-          <i data-lucide="map-pin" class="w-4 h-4 text-slate-400"></i>
-          <span>แผนที่ดาวเทียม & รังวัด (GIS)</span>
+          <i data-lucide="map-pin" class="w-4 h-4 text-stone-500"></i>
+          <span>แผนที่โรงสีข้าวและบริการชุมชน</span>
         </a>
-        <a href="smart-engine.html"
-          class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
-          <i data-lucide="calculator" class="w-4 h-4 text-slate-400"></i>
-          <span>คำนวณปุ๋ย-น้ำ AWD & กำไร</span>
-        </a>
-        <a href="weather.html" class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
-          <i data-lucide="cloud-sun" class="w-4 h-4 text-slate-400"></i>
-          <span>สภาพอากาศสด & พ่นปุ๋ยยา</span>
+        <a href="community.html" class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
+          <i data-lucide="users" class="w-4 h-4 text-stone-500"></i>
+          <span>ตรวจสอบข้อมูลพื้นที่เพาะปลูก (28 คน)</span>
         </a>
         <a href="checklists.html" class="px-3 py-2 rounded-lg nav-link-active flex items-center space-x-1.5 transition">
-          <i data-lucide="check-square" class="w-4 h-4 text-emerald-600"></i>
-          <span>เช็กลิสต์ตามอายุข้าว</span>
+          <i data-lucide="clipboard-list" class="w-4 h-4"></i>
+          <span>บันทึกกิจกรรมการทำนาและประวัติปัญหา</span>
         </a>
-        <a href="community.html"
-          class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
-          <i data-lucide="users" class="w-4 h-4 text-slate-400"></i>
-          <span>ทำเนียบสมาชิก</span>
+        <a href="weather.html" class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
+          <i data-lucide="trending-up" class="w-4 h-4 text-stone-500"></i>
+          <span>แนวโน้มราคาข้าวและสภาพอากาศ</span>
+        </a>
+        <a href="smart-engine.html" class="px-3 py-2 rounded-lg nav-link-inactive flex items-center space-x-1.5 transition">
+          <i data-lucide="file-check-2" class="w-4 h-4 text-stone-500"></i>
+          <span>ใบรับรองประวัติการเพาะปลูกข้าว</span>
         </a>
       </nav>
 
-      <!-- User Profile & Logout -->
-      <div class="flex items-center space-x-2 sm:space-x-3">
-        <button onclick="openUserGuide(4)" class="px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-xs font-bold transition flex items-center space-x-1.5 border border-emerald-300 shadow-2xs">
-          <span>🎓</span>
-          <span class="hidden sm:inline">สอนใช้งานระบบ</span>
-          <span class="sm:hidden">คู่มือ</span>
+      <div class="flex items-center space-x-2">
+        <button onclick="openUserGuide(3)" class="px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold transition flex items-center space-x-1.5 border border-stone-200">
+          <i data-lucide="help-circle" class="w-3.5 h-3.5 text-emerald-800"></i>
+          <span class="hidden sm:inline">คู่มือการใช้งาน</span>
         </button>
-        <div class="flex items-center space-x-2 pl-2 sm:pl-3 border-l border-slate-200">
-          <div
-            class="w-8 h-8 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-800 flex items-center justify-center font-bold text-xs"
-            id="headerAvatar">
-            กษ
+        <div class="flex items-center space-x-2 pl-2 border-l border-stone-200">
+          <div class="w-8 h-8 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-900 flex items-center justify-center font-bold text-xs" id="headerAvatar">
+            อา
           </div>
-          <div class="hidden sm:block text-left">
-            <span class="block text-xs font-bold text-slate-900 leading-tight" id="headerUserName">นายสมควร
-              มีทรัพย์</span>
-            <div class="flex items-center space-x-1">
-              <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span class="text-[10px] text-slate-500" id="headerUserRoleText">เกษตรกร</span>
-            </div>
+          <div class="hidden md:block text-left">
+            <span class="block text-xs font-bold text-stone-900 leading-tight" id="headerUserName">นายอานุก</span>
+            <span class="text-[10px] text-emerald-700 font-semibold block" id="headerUserRoleText">ประธานกลุ่ม</span>
           </div>
         </div>
-        <button onclick="handleLogout()" title="ออกจากระบบ"
-          class="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition border border-slate-200">
+        <button onclick="handleLogout()" title="สลับบัญชี / ออกจากระบบ" class="p-2 rounded-lg text-stone-500 hover:text-rose-700 hover:bg-rose-50 transition border border-stone-200">
           <i data-lucide="log-out" class="w-4 h-4"></i>
         </button>
       </div>
-
     </div>
 
-    <!-- Mobile Nav Bar -->
-    <div
-      class="md:hidden flex items-center space-x-1 overflow-x-auto px-4 py-2 bg-slate-50 border-t border-slate-200 custom-scroll text-xs">
-      <a href="index.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">🗺️ แผนที่ GIS</a>
-      <a href="smart-engine.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">⚡ คำนวณปุ๋ย-AWD</a>
-      <a href="weather.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">⛅ สภาพอากาศ</a>
-      <a href="checklists.html" class="px-3 py-1.5 rounded-lg nav-link-active whitespace-nowrap">📋 เช็กลิสต์</a>
-      <a href="community.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">👥 สมาชิก</a>
+    <div class="xl:hidden flex items-center space-x-1.5 overflow-x-auto px-4 py-2 bg-stone-50 border-t border-stone-200 custom-scroll text-xs font-semibold">
+      <a href="index.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">แผนที่โรงสีและบริการ</a>
+      <a href="community.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">ตรวจสอบพื้นที่เพาะปลูก</a>
+      <a href="checklists.html" class="px-3 py-1.5 rounded-lg nav-link-active whitespace-nowrap">บันทึกกิจกรรมการทำนา</a>
+      <a href="weather.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">แนวโน้มราคาและสภาพอากาศ</a>
+      <a href="smart-engine.html" class="px-3 py-1.5 rounded-lg nav-link-inactive whitespace-nowrap">ใบรับรองประวัติการเพาะปลูก</a>
     </div>
   </header>
 
-  <!-- ======================================================== -->
-  <!-- MAIN CONTENT: DAILY AWD CROP CHECKLISTS                  -->
-  <!-- ======================================================== -->
+  <!-- MAIN CONTENT -->
   <main class="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 w-full view-transition">
 
-    <div class="flex items-center justify-between">
-      <div>
-        <h1 class="font-display text-xl sm:text-2xl font-bold text-slate-900">เช็กลิสต์การดูแลแปลงนาประจำวัน</h1>
-        <p class="text-xs text-slate-500 mt-0.5">บันทึกความก้าวหน้าการตรวจระดับน้ำและใส่ปุ๋ยตามกำหนดการจริง
-          จดจำสถานะในเครื่องถาวร</p>
+    <!-- Quick Role Switcher & History Ownership Notice Bar -->
+    <div class="agri-card px-4 py-2.5 bg-white border border-stone-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span class="text-stone-500 font-semibold flex items-center gap-1.5 mr-1">
+          <i data-lucide="shield" class="w-3.5 h-3.5 text-emerald-800"></i>
+          <span>จำลองสิทธิ์ผู้ใช้งาน:</span>
+        </span>
+        <button id="quickRoleBtn_PRESIDENT" onclick="switchUserRoleQuick('PRESIDENT')" class="px-2.5 py-1 rounded-md bg-stone-50 hover:bg-stone-100 text-stone-800 border border-stone-200 font-semibold transition">
+          ประธาน (อานุก)
+        </button>
+        <button id="quickRoleBtn_VICE_PRESIDENT" onclick="switchUserRoleQuick('VICE_PRESIDENT')" class="px-2.5 py-1 rounded-md bg-stone-50 hover:bg-stone-100 text-stone-800 border border-stone-200 font-semibold transition">
+          รองประธาน (วัชรา)
+        </button>
+        <button id="quickRoleBtn_MEMBER" onclick="switchUserRoleQuick('MEMBER')" class="px-2.5 py-1 rounded-md bg-stone-50 hover:bg-stone-100 text-stone-800 border border-stone-200 font-semibold transition">
+          สมาชิก (สมศักดิ์)
+        </button>
+        <button id="quickRoleBtn_FARMER" onclick="switchUserRoleQuick('FARMER')" class="px-2.5 py-1 rounded-md bg-stone-50 hover:bg-stone-100 text-stone-800 border border-stone-200 font-semibold transition">
+          เกษตรกร (คำพัน)
+        </button>
+        <button id="quickRoleBtn_ADMIN" onclick="switchUserRoleQuick('ADMIN')" class="px-2.5 py-1 rounded-md bg-stone-50 hover:bg-stone-100 text-stone-800 border border-stone-200 font-semibold transition">
+          แอดมินระบบ
+        </button>
       </div>
-      <button onclick="refreshChecklists()"
-        class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center space-x-1.5 shadow-2xs">
-        <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-slate-500"></i>
-        <span>รีเฟรชข้อมูล</span>
-      </button>
+      <div id="checklistPermissionBadge" class="text-[11px] font-semibold px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">
+        สิทธิ์ประวัติการทำนา: ตรวจสอบและแก้ไขได้เฉพาะแปลงของตนเอง (ยกเว้นแอดมิน)
+      </div>
     </div>
 
-    <div class="agri-card p-6">
-      <div class="space-y-4" id="activeChecklistContainer">
-        <!-- Dynamically rendered by js/checklist.js -->
+    <!-- Page Intro Banner -->
+    <div class="agri-card p-6 bg-white flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div>
+        <span class="text-xs font-bold text-emerald-800 uppercase tracking-wider block mb-1">
+          ระบบบันทึกกิจกรรมการเพาะปลูก • การติดตามปัญหาแปลงนา • การแลกเปลี่ยนองค์ความรู้
+        </span>
+        <h1 class="font-display font-bold text-xl sm:text-2xl text-stone-900">
+          บันทึกกิจกรรมการทำนาตามระยะการเพาะปลูก และตรวจสอบประวัติปัญหาในแต่ละแปลงนา
+        </h1>
+        <p class="text-xs text-stone-600 mt-1">
+          ข้อมูลที่บันทึกจะเชื่อมโยงไปยัง <strong>"ใบรับรองประวัติการเพาะปลูกข้าวสำหรับนำไปแสดงเมื่อจำหน่ายผลผลิต"</strong> โดยอัตโนมัติ
+        </p>
       </div>
+      <a href="smart-engine.html" class="px-4 py-2.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs flex items-center space-x-2 transition shrink-0 self-start md:self-auto shadow-xs">
+        <i data-lucide="file-check-2" class="w-4 h-4 text-emerald-200"></i>
+        <span>เปิดใบรับรองประวัติการเพาะปลูกข้าว →</span>
+      </a>
+    </div>
+
+    <!-- SECTION 1: บันทึกในการทำนาว่าจะทำอะไร (Activity Logs) -->
+    <div class="agri-card p-6 bg-white space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-stone-100">
+        <div>
+          <span class="text-[11px] font-bold text-emerald-800 uppercase">ส่วนที่ 1 : ระบบบันทึกกิจกรรมการทำนาตามระยะการเพาะปลูก (เพื่อป้องกันการหลงลืม)</span>
+          <h2 class="font-display font-bold text-lg text-stone-900">
+            บันทึกกิจกรรมการทำนาและประวัติการดูแลพื้นที่เพาะปลูกรายแปลง
+          </h2>
+        </div>
+
+        <div class="flex items-center space-x-2 text-xs">
+          <label class="font-bold text-stone-700 whitespace-nowrap">เลือกแปลงเพาะปลูก:</label>
+          <select id="logPlotFilterSelect" onchange="onChangeLogPlotFilter(this.value)" class="px-3 py-2 rounded-lg border border-stone-300 bg-stone-50 font-semibold text-xs"></select>
+        </div>
+      </div>
+
+      <!-- Progress Bar -->
+      <div class="p-4 rounded-lg bg-stone-50 border border-stone-200 space-y-2">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-bold text-stone-700">ความคืบหน้ากิจกรรมการเพาะปลูกที่บันทึกไว้:</span>
+          <span id="logProgressSummary" class="font-bold text-emerald-800">ดำเนินการแล้ว 10 / 11 รายการ</span>
+        </div>
+        <div class="w-full h-2 bg-stone-200 rounded-full overflow-hidden">
+          <div id="logProgressBar" class="h-full bg-emerald-700 transition-all duration-300" style="width: 90%;"></div>
+        </div>
+      </div>
+
+      <!-- Add New Activity Log Form -->
+      <form onsubmit="addNewActivityLog(event)" class="p-4 rounded-lg bg-stone-50 border border-stone-200 space-y-3 text-xs">
+        <div class="font-display font-bold text-stone-900 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center space-x-1.5">
+            <i data-lucide="plus-circle" class="w-4 h-4 text-emerald-700"></i>
+            <span>เพิ่มบันทึกกิจกรรมการทำนาตามระยะการเพาะปลูก:</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 font-sans">
+            <span class="text-[11px] text-stone-500 font-normal">แม่แบบกิจกรรมมาตรฐาน:</span>
+            <button type="button" onclick="fillQuickActivityLog('เตรียมดิน', 'ไถดะ-ไถแปร และปรับระดับหน้าดินพร้อมปลูก', 'ดินร่วนซุย ระดับน้ำสม่ำเสมอ', 'PREP')" class="px-2.5 py-1 rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 text-[11px] font-semibold transition">ไถเตรียมดิน</button>
+            <button type="button" onclick="fillQuickActivityLog('ปลูก/หว่านเมล็ดพันธุ์', 'หว่านเมล็ดพันธุ์ข้าวคัดพิเศษ อัตรา 15 กก./ไร่', 'เมล็ดพันธุ์กลุ่มบ้านทุ่งล้อม ม.9 งอกสม่ำเสมอ', 'SEEDLING')" class="px-2.5 py-1 rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 text-[11px] font-semibold transition">หว่านเมล็ดพันธุ์/ปักดำ</button>
+            <button type="button" onclick="fillQuickActivityLog('บำรุงต้นข้าว', 'ใส่ปุ๋ยบำรุงระยะแตกกอ / รับท้อง', 'ต้นข้าวเขียวแข็งแรง แตกกอดี', 'PANICLE')" class="px-2.5 py-1 rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 text-[11px] font-semibold transition">ใส่ปุ๋ยบำรุงต้นข้าว</button>
+            <button type="button" onclick="fillQuickActivityLog('ตรวจตัดพันธุ์ปน', 'เดินสำรวจและถอนพันธุ์ปน / ข้าวดีด (Roguing)', 'แปลงสะอาด ผ่านเกณฑ์เมล็ดพันธุ์บริสุทธิ์', 'PANICLE')" class="px-2.5 py-1 rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 text-[11px] font-semibold transition">ตรวจตัดพันธุ์ปน</button>
+            <button type="button" onclick="fillQuickActivityLog('ก่อนเก็บเกี่ยว', 'ระบายน้ำออกและตรวจความชื้นก่อนเก็บเกี่ยว', 'รวงสุกเหลืองทอง พร้อมเก็บเกี่ยวส่งโรงสี', 'HARVEST')" class="px-2.5 py-1 rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 text-[11px] font-semibold transition">เตรียมเก็บเกี่ยว</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div>
+            <label class="block font-bold text-stone-700 mb-1">แปลงเพาะปลูก:</label>
+            <select id="newLogPlotId" class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs font-semibold"></select>
+          </div>
+          <div>
+            <label class="block font-bold text-stone-700 mb-1">ระยะการเพาะปลูก:</label>
+            <select id="newLogStage" class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs font-semibold">
+              <option value="เตรียมดิน">1. เตรียมดิน / ไถดะ-ไถแปร</option>
+              <option value="ปลูก/หว่านเมล็ดพันธุ์">2. หว่านเมล็ดพันธุ์ / ปักดำ</option>
+              <option value="ดูแลน้ำและวัชพืช">3. ดูแลระดับน้ำและกำจัดวัชพืช</option>
+              <option value="บำรุงต้นข้าว">4. ใส่ปุ๋ยบำรุงต้นข้าว / รับท้อง</option>
+              <option value="ตรวจตัดพันธุ์ปน">5. ถอนพันธุ์ปน / ข้าวดีด (Roguing)</option>
+              <option value="ก่อนเก็บเกี่ยว">6. ระบายน้ำ / เตรียมเก็บเกี่ยว</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold text-stone-700 mb-1">วันที่ดำเนินการ:</label>
+            <input type="date" id="newLogDate" value="2026-10-29" class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs">
+          </div>
+          <div class="flex items-end pb-1">
+            <label class="flex items-center space-x-2 cursor-pointer font-bold text-emerald-900">
+              <input type="checkbox" id="newLogDoneStatus" checked class="w-4 h-4 rounded text-emerald-700">
+              <span>ดำเนินการเสร็จสิ้นแล้ว</span>
+            </label>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div class="sm:col-span-6">
+            <input type="text" id="newLogTitle" required placeholder="ระบุรายละเอียดกิจกรรม เช่น ใส่ปุ๋ยระยะแตกกอ / สำรวจและถอนพันธุ์ปนครั้งที่ 2..." class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs">
+          </div>
+          <div class="sm:col-span-4">
+            <input type="text" id="newLogNote" placeholder="หมายเหตุเพิ่มเติม (เช่น สภาพต้นข้าว / ผลการตรวจแปลง)" class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs">
+          </div>
+          <div class="sm:col-span-2">
+            <button type="submit" class="w-full py-2 px-3 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs transition">
+              บันทึกกิจกรรม
+            </button>
+          </div>
+        </div>
+
+        <!-- แนบรูปภาพหลักฐานการทำนา (Photo Proof Upload & Quick Stage Presets) -->
+        <div class="pt-2 border-t border-stone-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-white hover:bg-stone-100 text-stone-800 border border-stone-300 font-semibold text-xs flex items-center space-x-1.5 transition">
+              <i data-lucide="camera" class="w-3.5 h-3.5 text-emerald-700"></i>
+              <span>แนบรูปภาพหลักฐานการทำนา</span>
+              <input type="file" id="newLogPhotoInput" accept="image/*" onchange="handleNewLogPhotoUpload(event)" class="hidden">
+            </label>
+            <span class="text-[11px] text-stone-500">หรือเลือกภาพหลักฐานมาตรฐานตามระยะ:</span>
+            <button type="button" onclick="selectSampleLogPhoto('PREP')" class="px-2.5 py-1 rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 text-[11px] font-semibold transition">ระยะเตรียมแปลง</button>
+            <button type="button" onclick="selectSampleLogPhoto('SEEDLING')" class="px-2.5 py-1 rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 text-[11px] font-semibold transition">ระยะกล้า/แตกกอ</button>
+            <button type="button" onclick="selectSampleLogPhoto('PANICLE')" class="px-2.5 py-1 rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 text-[11px] font-semibold transition">ระยะตั้งท้อง/ออกรวง</button>
+            <button type="button" onclick="selectSampleLogPhoto('HARVEST')" class="px-2.5 py-1 rounded-md bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 text-[11px] font-semibold transition">ระยะเก็บเกี่ยว</button>
+          </div>
+
+          <div id="newLogPhotoPreviewBox" class="hidden items-center space-x-2.5 bg-white px-3 py-1.5 rounded-lg border border-emerald-300">
+            <img id="newLogPhotoPreviewImg" src="" alt="ตัวอย่างรูปหลักฐาน" class="w-12 h-9 rounded-md object-cover border border-stone-200">
+            <div class="text-[11px]">
+              <span class="font-bold text-emerald-900 block">แนบรูปภาพหลักฐานพร้อมบันทึกแล้ว</span>
+              <button type="button" onclick="clearNewLogPhoto()" class="text-rose-600 hover:underline font-semibold">ลบรูปที่เลือก</button>
+            </div>
+          </div>
+        </div>
+      </form>
+
+      <!-- Hidden file input for attaching/changing proof photo on existing log items -->
+      <input type="file" id="existingLogPhotoInput" accept="image/*" onchange="handleExistingLogPhotoSelected(event)" class="hidden">
+
+      <!-- สมุดภาพแปลงนา (ตามระยะ 4 ขั้นตอนหลักฐานการทำนา) -->
+      <div class="p-4 rounded-lg bg-stone-50 border border-stone-200 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-display font-bold text-sm text-stone-900 flex items-center space-x-1.5">
+              <span>ทะเบียนภาพถ่ายหลักฐานการเพาะปลูกแยกตามระยะ (4 ระยะสำคัญ)</span>
+            </h3>
+            <p class="text-[11px] text-stone-500">คลิกที่ภาพเพื่อตรวจสอบขนาดขยาย หรืออัปโหลดรูปภาพหลักฐานเพิ่มเติมในแต่ละรายการด้านล่าง</p>
+          </div>
+          <span class="px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-900 text-[11px] font-bold">เชื่อมโยงข้อมูลกับใบรับรองประวัติการเพาะปลูกข้าว</span>
+        </div>
+        <div id="stagePhotoAlbumContainer" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+      </div>
+
+      <!-- Activity Logs List -->
+      <div id="activityLogsContainer" class="space-y-2.5"></div>
+    </div>
+
+    <!-- SECTION 2 & 3: แจ้งปัญหาการปลูกข้าว + แบ่งปันข้อมูลในการทำนา -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      
+      <!-- Left 7 Cols: แจ้งปัญหา / ดูประวัติว่าแปลงไหนมีปัญหาอะไรบ้าง -->
+      <div class="lg:col-span-7 agri-card p-6 bg-white space-y-4">
+        <div class="pb-3 border-b border-stone-100">
+          <span class="text-[11px] font-bold text-amber-800 uppercase">ส่วนที่ 2 : ระบบติดตามและตรวจสอบประวัติปัญหาที่เกิดขึ้นในแต่ละแปลงนา</span>
+          <h2 class="font-display font-bold text-lg text-stone-900">
+            ตรวจสอบประวัติและประเภทปัญหาที่เกิดขึ้นในแต่ละแปลงนา
+          </h2>
+          <p class="text-xs text-stone-500">
+            บันทึกข้อมูลโรคพืช ศัตรูข้าว หรือภัยธรรมชาติที่พบในแปลงเพาะปลูก เพื่อการติดตามและแก้ไขปัญหาร่วมกันในกลุ่ม
+          </p>
+        </div>
+
+        <form onsubmit="addNewCropIssue(event)" class="p-4 rounded-lg bg-stone-50 border border-stone-200 space-y-3 text-xs">
+          <div class="font-bold text-stone-900">บันทึกแจ้งปัญหาในแปลงเพาะปลูก:</div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div>
+              <label class="block font-semibold text-stone-700 mb-1">แปลงเพาะปลูกที่พบปัญหา:</label>
+              <select id="newIssuePlotId" class="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white text-xs"></select>
+            </div>
+            <div>
+              <label class="block font-semibold text-stone-700 mb-1">ประเภทปัญหา:</label>
+              <select id="newIssueType" class="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white text-xs font-semibold">
+                <option value="โรคใบไหม้ / โรคใบจุดสีน้ำตาล">โรคใบไหม้ / โรคใบจุดสีน้ำตาล</option>
+                <option value="เพลี้ยไฟ / เพลี้ยกระโดดสีน้ำตาล">เพลี้ยไฟ / เพลี้ยกระโดดสีน้ำตาล</option>
+                <option value="หอยเชอรี่กัดกินต้นกล้า">หอยเชอรี่กัดกินต้นกล้า</option>
+                <option value="ฝนแล้ง / ขาดแคลนน้ำในแปลง">ฝนแล้ง / ขาดแคลนน้ำในแปลง</option>
+                <option value="น้ำท่วมขัง / ต้นข้าวล้ม">น้ำท่วมขัง / ต้นข้าวล้ม</option>
+                <option value="ข้าวดีด / พันธุ์ปน / วัชพืช">ข้าวดีด / พันธุ์ปน / วัชพืช</option>
+              </select>
+            </div>
+            <div>
+              <label class="block font-semibold text-stone-700 mb-1">ระดับความรุนแรง:</label>
+              <select id="newIssueSeverity" class="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white text-xs">
+                <option value="ต่ำ (พบจุดเล็กน้อย)">ต่ำ (พบจุดเล็กน้อย)</option>
+                <option value="ปานกลาง (ต้องรีบดูแล)">ปานกลาง (ต้องรีบดูแล)</option>
+                <option value="สูง (ระบาดหนัก)">สูง (ระบาดหนัก)</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <input type="text" id="newIssueDetail" required placeholder="รายละเอียดอาการที่พบ เช่น พบแผลจุดสีน้ำตาลบนใบข้าวบริเวณท้ายแปลง..." class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs">
+            <input type="text" id="newIssueSolution" placeholder="แนวทางการจัดการเบื้องต้น เช่น ฉีดพ่นชีวภัณฑ์ / ปรับระดับน้ำในแปลง..." class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs">
+          </div>
+          <button type="submit" class="w-full py-2 px-4 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-bold text-xs transition">
+            บันทึกประวัติปัญหาแปลงนา
+          </button>
+        </form>
+
+        <div id="cropIssuesContainer" class="space-y-3"></div>
+      </div>
+
+      <!-- Right 5 Cols: กระดานแบ่งปันข้อมูลในการทำนา -->
+      <div class="lg:col-span-5 agri-card p-6 bg-white space-y-4">
+        <div class="pb-3 border-b border-stone-100">
+          <span class="text-[11px] font-bold text-emerald-800 uppercase">ส่วนที่ 3 : ระบบแบ่งปันและแลกเปลี่ยนองค์ความรู้ในการเพาะปลูกข้าว</span>
+          <h2 class="font-display font-bold text-lg text-stone-900">
+            คลังองค์ความรู้และเทคนิคการเพาะปลูกเมล็ดพันธุ์ข้าว
+          </h2>
+          <p class="text-xs text-stone-500">
+            ช่องทางรวบรวมแนวปฏิบัติที่ดีในการดูแลแปลงเมล็ดพันธุ์ข้าวสำหรับสมาชิกและเกษตรกรในกลุ่ม
+          </p>
+        </div>
+
+        <form onsubmit="addNewKnowledgePost(event)" class="p-4 rounded-lg bg-stone-50 border border-stone-200 space-y-2.5 text-xs">
+          <div class="font-bold text-stone-800">บันทึกองค์ความรู้และเทคนิคการเพาะปลูกใหม่:</div>
+          <input type="text" id="newPostTopic" required placeholder="หัวข้อองค์ความรู้ เช่น แนวทางการคัดแยกพันธุ์ปนก่อนเก็บเกี่ยว..." class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs">
+          <textarea id="newPostContent" rows="3" required placeholder="ระบุรายละเอียดเทคนิคหรือข้อแนะนำที่เป็นประโยชน์ต่อสมาชิกในกลุ่ม..." class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs"></textarea>
+          <button type="submit" class="w-full py-2 px-4 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs transition">
+            บันทึกองค์ความรู้เข้าสู่ระบบ
+          </button>
+        </form>
+
+        <div id="knowledgePostsContainer" class="space-y-3"></div>
+      </div>
+
     </div>
 
   </main>
 
-  <!-- Toast Notification Container -->
+  <!-- Modal ดูภาพขยายหลักฐานการทำนา (Photo Evidence Lightbox) -->
+  <div id="logPhotoEvidenceModal" class="hidden fixed inset-0 z-50 bg-stone-950/75 backdrop-blur-xs items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl border border-stone-200">
+      <div class="px-5 py-3.5 bg-emerald-950 text-white flex items-center justify-between">
+        <div class="flex items-center space-x-2">
+          <span>📸</span>
+          <h3 id="modalEvidenceTitle" class="font-display font-bold text-sm">หลักฐานภาพถ่ายการทำนา</h3>
+        </div>
+        <button type="button" onclick="closeLogPhotoModal()" class="text-stone-300 hover:text-white text-sm font-bold px-2 py-0.5 rounded-lg bg-white/10">✕ ปิด</button>
+      </div>
+      <div class="p-5 space-y-3 text-xs">
+        <div class="rounded-xl overflow-hidden border border-stone-200 bg-stone-100">
+          <img id="modalEvidenceImg" src="" alt="ภาพหลักฐานการทำนา" class="w-full max-h-80 object-cover">
+        </div>
+        <div id="modalEvidenceMeta" class="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1 text-stone-700"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="toastRoot" class="fixed bottom-6 right-6 z-50 pointer-events-none flex flex-col items-end space-y-2"></div>
 
-  <!-- Modules -->
   <script src="js/data.js"></script>
   <script src="js/toast.js"></script>
   <script src="js/auth.js"></script>
@@ -161,5 +389,4 @@
     });
   </script>
 </body>
-
 </html>

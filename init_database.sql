@@ -1,174 +1,129 @@
--- =====================================================================
--- Smart Rice Farm Management System (Huai Ma Model)
--- Database Architecture: PostgreSQL 15+ / Supabase
--- Focused Scope: Rice Varieties (กข43, ขาวดอกมะลิ105, กข6, กข79, ไรซ์เบอร์รี่)
---                Auth with Email Verification & Password
---                Interactive GIS Polygon & Thai Land Units
---                Smart Fertilizer (46-0-0, 16-20-0, 15-15-15) & AWD Water Schedule
--- =====================================================================
+-- =============================================================================
+-- โครงสร้างฐานข้อมูล PostgreSQL & PostGIS
+-- โครงการ: ระบบสารสนเทศกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9
+-- รองรับ:
+--   1. โครงสร้างบุคลากร 28 คน (แอดมิน 1, ประธาน: นายอานุก, รองประธาน: นายวัชรา เดชอุปการ, สมาชิก 5, เกษตรกร 20)
+--   2. ระบบเช็คดูไร่นาสมาชิกแต่ละคนว่ามีกี่ไร่และดูประวัติการปลูก
+--   3. ระบบบันทึกการทำงานในการทำนา (กันลืม) แจ้งปัญหาแปลงนา และกระดานแบ่งปันข้อมูลการทำนา
+--   4. แนวโน้มราคาข้าว (วันนี้ และ วันพรุ่งนี้) และสถานะฝนตก / ฝนแล้ง
+--   5. ปักหมุดโรงสีข้าว (พร้อมราคา) และปักหมุดบริการชุมชน (รถไถ/รถดูดข้าว พร้อมรูปภาพและราคา/ชั่วโมง)
+--   6. ตัวเช็คประวัติเอาไปแสดงเวลาไปขายข้าว (Digital Rice Sale Verification Certificate)
+-- =============================================================================
 
--- 1. EXTENSIONS
+CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
--- 2. ENUM TYPES
-DO $$ BEGIN
-    CREATE TYPE user_role AS ENUM ('FARMER', 'LEADER', 'ADVISOR');
-EXCEPTION
-    WHEN duplicate_object THEN null;
-END $$;
-
-DO $$ BEGIN
-    CREATE TYPE rice_variety AS ENUM (
-        'RD43',        -- ข้าว กข43 (ดัชนีน้ำตาลปานกลางค่อนข้างต่ำ 95-105 วัน)
-        'KDML105',     -- ข้าวหอมมะลิ 105 (ข้าวไวแสง กลิ่นหอม 120 วัน)
-        'RD6',         -- ข้าวเหนียว กข6 (ไวแสง นุ่ม หอม 130 วัน)
-        'RD79',        -- ข้าว กข79 (ข้าวนุ่มไม่ไวแสง ผลผลิตสูง 110-120 วัน)
-        'RICEBERRY'    -- ข้าวไรซ์เบอร์รี่ (โภชนาการสูง ปลูกอินทรีย์ 120-130 วัน)
-    );
-EXCEPTION
-    WHEN duplicate_object THEN null;
-END $$;
-
-DO $$ BEGIN
-    CREATE TYPE terrain_type AS ENUM (
-        'LOWLAND_WATERLOGGED', -- ที่ลุ่มน้ำขังง่าย (ต้องคุมระดับน้ำ AWD อย่างเคร่งครัด)
-        'UPLAND',              -- ที่ดอน (น้ำระบายเร็ว ต้องหมั่นตรวจท่อแกล้งข้าว)
-        'CLAY_SOIL',           -- ดินเหนียว (เหมาะทำนาข้าว อุ้มน้ำดีที่สุด)
-        'LOAM_SOIL'            -- ดินร่วน
-    );
-EXCEPTION
-    WHEN duplicate_object THEN null;
-END $$;
-
-DO $$ BEGIN
-    CREATE TYPE activity_type AS ENUM (
-        'LAND_PREPARATION',  -- เตรียมดิน ย่ำเทือก ติดตั้งท่อแกล้งข้าว
-        'FERTILIZE_CYCLE_1', -- ใส่ปุ๋ยรอบ 1 (ระยะแตกกอ 20-25 วัน)
-        'AWD_DRYING',        -- เริ่มแกล้งข้าว ปล่อยน้ำแห้ง
-        'FERTILIZE_CYCLE_2', -- ใส่ปุ๋ยรอบ 2 (ระยะรับท้อง 50-55 วัน ห้ามขาดน้ำ)
-        'WATER_DRAIN',       -- ระบายน้ำแห้งสนิทก่อนเกี่ยว 10-15 วัน
-        'HARVEST'            -- เก็บเกี่ยว
-    );
-EXCEPTION
-    WHEN duplicate_object THEN null;
-END $$;
-
--- 3. DROP TABLES IF EXISTS (CLEAN RESET)
-DROP TABLE IF EXISTS official_advisories CASCADE;
-DROP TABLE IF EXISTS transactions CASCADE;
-DROP TABLE IF EXISTS rice_activities CASCADE;
-DROP TABLE IF EXISTS rice_cycles CASCADE;
-DROP TABLE IF EXISTS farms CASCADE;
-DROP TABLE IF EXISTS users CASCADE;
-
--- 4. TABLE: USERS (AUTH & EMAIL VERIFICATION)
-CREATE TABLE users (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    email VARCHAR(120) UNIQUE NOT NULL,
-    password_hash VARCHAR(255) NOT NULL,
-    full_name VARCHAR(100) NOT NULL,
-    phone_number VARCHAR(20) NOT NULL,
-    role user_role NOT NULL DEFAULT 'FARMER',
-    community VARCHAR(150) DEFAULT 'ศูนย์ข้าวชุมชนตำบลห้วยม้า อ.เมือง จ.แพร่',
-    is_email_verified BOOLEAN DEFAULT FALSE,
-    verification_code VARCHAR(10),
-    verification_token VARCHAR(255),
-    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+-- 1. ตารางโครงสร้างบุคลากรและสมาชิก (28 คน)
+CREATE TABLE group_members (
+    member_id VARCHAR(20) PRIMARY KEY,
+    member_code VARCHAR(30) UNIQUE NOT NULL,
+    full_name VARCHAR(150) NOT NULL,
+    role_group VARCHAR(30) NOT NULL CHECK (role_group IN ('ADMIN', 'PRESIDENT', 'VICE_PRESIDENT', 'MEMBER', 'FARMER')),
+    role_title VARCHAR(100) NOT NULL,
+    phone_number VARCHAR(20),
+    plot_name VARCHAR(150),
+    area_rai INT DEFAULT 0,
+    area_ngan INT DEFAULT 0,
+    decimal_rai DECIMAL(8, 2) DEFAULT 0.00,
+    rice_variety_code VARCHAR(30),
+    history_summary TEXT,
+    issue_status VARCHAR(50) DEFAULT 'ปกติ',
+    issue_detail TEXT,
+    verified_for_sale BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 5. TABLE: FARMS (GIS POLYGON & THAI LAND UNITS)
--- 1 ไร่ = 1,600 ตร.ม. | 1 งาน = 400 ตร.ม. | 1 ตารางวา = 4 ตร.ม.
-CREATE TABLE farms (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    farm_name VARCHAR(120) NOT NULL,
-    size_sqm NUMERIC(12, 2) NOT NULL CHECK (size_sqm > 0),
-    size_rai INT GENERATED ALWAYS AS (FLOOR(size_sqm / 1600)::INT) STORED,
-    size_ngan INT GENERATED ALWAYS AS (FLOOR(MOD(size_sqm, 1600) / 400)::INT) STORED,
-    size_wah NUMERIC(6, 2) GENERATED ALWAYS AS (ROUND((MOD(MOD(size_sqm, 1600), 400) / 4)::NUMERIC, 2)) STORED,
-    decimal_rai NUMERIC(8, 2) GENERATED ALWAYS AS (ROUND((size_sqm / 1600)::NUMERIC, 2)) STORED,
-    terrain terrain_type NOT NULL DEFAULT 'CLAY_SOIL',
-    soil_ph NUMERIC(3, 1) DEFAULT 6.2,
-    gps_coordinates JSONB NOT NULL, -- GeoJSON or [[lat, lng], ...]
-    perimeter_meters NUMERIC(10, 2), -- เส้นรอบรูปคันนา (เมตร)
-    awd_pipe_installed BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+-- 2. ตารางแปลงนาและพิกัดดาวเทียม (GIS Plots)
+CREATE TABLE farm_plots (
+    plot_id VARCHAR(30) PRIMARY KEY,
+    member_id VARCHAR(20) REFERENCES group_members(member_id) ON DELETE CASCADE,
+    plot_name VARCHAR(150) NOT NULL,
+    rice_variety_code VARCHAR(30) NOT NULL,
+    planting_date DATE NOT NULL,
+    area_rai INT NOT NULL,
+    area_ngan INT DEFAULT 0,
+    area_wa INT DEFAULT 0,
+    decimal_rai DECIMAL(8, 2) NOT NULL,
+    issue_status VARCHAR(50) DEFAULT 'ปกติ',
+    boundary_geom GEOMETRY(Polygon, 4326),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 6. TABLE: RICE_CYCLES (RICE SEASON ENGINE)
-CREATE TABLE rice_cycles (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    farm_id UUID NOT NULL REFERENCES farms(id) ON DELETE CASCADE,
-    variety rice_variety NOT NULL,
-    plant_date DATE NOT NULL,
-    expected_harvest_date DATE NOT NULL,
-    fertilizer_round_1_date DATE NOT NULL,
-    fertilizer_round_2_date DATE NOT NULL,
-    drain_date DATE NOT NULL,
-    est_water_saving_m3 NUMERIC(10, 2) DEFAULT 0,
-    status VARCHAR(20) DEFAULT 'ACTIVE',
-    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+-- 3. ตารางบันทึกการทำนาว่าจะทำอะไร (กันลืม & ดึงไปแสดงในใบเช็คเวลาขายข้าว)
+CREATE TABLE farming_activity_logs (
+    log_id VARCHAR(40) PRIMARY KEY,
+    plot_id VARCHAR(30) REFERENCES farm_plots(plot_id) ON DELETE CASCADE,
+    activity_date VARCHAR(50) NOT NULL,
+    farming_stage VARCHAR(100) NOT NULL,
+    activity_title VARCHAR(255) NOT NULL,
+    activity_note TEXT,
+    is_completed BOOLEAN DEFAULT TRUE,
+    recorded_by VARCHAR(150),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 7. TABLE: RICE_ACTIVITIES (AWD CHECKLIST & TIMELINE)
-CREATE TABLE rice_activities (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    cycle_id UUID NOT NULL REFERENCES rice_cycles(id) ON DELETE CASCADE,
-    activity_type activity_type NOT NULL,
-    target_age_day INT NOT NULL,
-    scheduled_date DATE NOT NULL,
-    completed_date DATE,
-    title VARCHAR(150) NOT NULL,
-    details TEXT,
-    fertilizer_formula VARCHAR(30), -- e.g. 46-0-0, 16-20-0, 15-15-15
-    fertilizer_amount_kg NUMERIC(8, 2),
-    fertilizer_bags NUMERIC(6, 1),
-    water_target_cm VARCHAR(30),   -- e.g. "ขังน้ำ 5-10 ซม.", "แกล้งข้าวปล่อยแห้ง (-15 ซม.)"
-    is_completed BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+-- 4. ตารางแจ้งปัญหาและดูประวัติปัญหาการปลูกข้าวในแต่ละแปลง
+CREATE TABLE crop_issue_reports (
+    issue_id VARCHAR(40) PRIMARY KEY,
+    plot_id VARCHAR(30) REFERENCES farm_plots(plot_id) ON DELETE SET NULL,
+    plot_name VARCHAR(150) NOT NULL,
+    owner_name VARCHAR(150) NOT NULL,
+    rice_variety_name VARCHAR(100),
+    report_date VARCHAR(50) NOT NULL,
+    issue_type VARCHAR(100) NOT NULL,
+    severity_level VARCHAR(50) DEFAULT 'ปานกลาง',
+    symptom_detail TEXT NOT NULL,
+    solution_detail TEXT NOT NULL,
+    resolution_status VARCHAR(50) DEFAULT 'กำลังติดตาม',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 8. TABLE: TRANSACTIONS (EXPENSE & INCOME)
-CREATE TABLE transactions (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    farm_id UUID NOT NULL REFERENCES farms(id) ON DELETE CASCADE,
-    type VARCHAR(10) NOT NULL CHECK (type IN ('INCOME', 'EXPENSE')),
-    category VARCHAR(50) NOT NULL,
-    title VARCHAR(200) NOT NULL,
-    amount NUMERIC(12, 2) NOT NULL,
-    trx_date DATE NOT NULL DEFAULT CURRENT_DATE,
-    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+-- 5. ตารางกระดานแบ่งปันข้อมูลและเทคนิคในการทำนา
+CREATE TABLE community_knowledge_posts (
+    post_id VARCHAR(40) PRIMARY KEY,
+    author_name VARCHAR(150) NOT NULL,
+    author_role VARCHAR(100) NOT NULL,
+    post_date VARCHAR(50) NOT NULL,
+    topic_category VARCHAR(100) NOT NULL,
+    post_title VARCHAR(255) NOT NULL,
+    post_content TEXT NOT NULL,
+    likes_count INT DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 9. TABLE: OFFICIAL_ADVISORIES
-CREATE TABLE official_advisories (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    author_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    title VARCHAR(200) NOT NULL,
-    severity VARCHAR(20) NOT NULL DEFAULT 'WARNING',
-    message TEXT NOT NULL,
-    is_active BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+-- 6. ตารางปักหมุดโรงสีข้าวและบริการชุมชน (รถไถ / รถดูดข้าว พร้อมรูปภาพและราคา/ชั่วโมง)
+CREATE TABLE community_map_pins (
+    pin_id VARCHAR(40) PRIMARY KEY,
+    pin_category VARCHAR(30) NOT NULL CHECK (pin_category IN ('MILL', 'TRACTOR', 'SUCTION', 'OTHER')),
+    category_label VARCHAR(100) NOT NULL,
+    pin_name VARCHAR(200) NOT NULL,
+    owner_name VARCHAR(150) NOT NULL,
+    phone_number VARCHAR(30),
+    price_rate VARCHAR(150) NOT NULL, -- เช่น 11,500 บาท/ตัน หรือ 450 บาท/ชั่วโมง
+    moisture_or_condition VARCHAR(200),
+    detail_description TEXT NOT NULL, -- แสดงรายละเอียดและราคา/ชั่วโมงในส่วนอธิบาย
+    image_data_url TEXT,
+    latitude DECIMAL(10, 6) NOT NULL,
+    longitude DECIMAL(10, 6) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 10. INDEXES
-CREATE INDEX idx_users_email ON users(email);
-CREATE INDEX idx_farms_user ON farms(user_id);
-CREATE INDEX idx_rice_cycles_farm ON rice_cycles(farm_id);
-CREATE INDEX idx_rice_activities_cycle ON rice_activities(cycle_id);
+-- 7. ตารางแนวโน้มราคาข้าว (ของวันนี้ และ วันพรุ่งนี้)
+CREATE TABLE rice_market_trends (
+    variety_code VARCHAR(30) PRIMARY KEY,
+    variety_name VARCHAR(150) NOT NULL,
+    price_today INT NOT NULL,
+    price_tomorrow INT NOT NULL,
+    price_per_kg DECIMAL(6, 2) NOT NULL,
+    trend_direction VARCHAR(20) CHECK (trend_direction IN ('UP', 'DOWN', 'STABLE')),
+    standard_moisture VARCHAR(30) DEFAULT '15%',
+    market_note TEXT,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
 
--- 11. SEED DATA (ศูนย์ข้าวชุมชนตำบลห้วยม้า)
--- Passwords hashed: 'password123'
-INSERT INTO users (id, email, password_hash, full_name, phone_number, role, is_email_verified) VALUES
-('11111111-1111-1111-1111-111111111111', 'somkhuan@huaima.org', '$2a$10$wT8zY8aVj1d6v6V/9g1fauO0fL8VqR5l0/G8A6Q0P9iVjKzXqL2eS', 'นายสมควร มีทรัพย์', '081-234-5678', 'FARMER', TRUE),
-('22222222-2222-2222-2222-222222222222', 'boonsong@huaima.org', '$2a$10$wT8zY8aVj1d6v6V/9g1fauO0fL8VqR5l0/G8A6Q0P9iVjKzXqL2eS', 'กำนันบุญส่ง รักษ์ดิน', '089-876-5432', 'LEADER', TRUE),
-('33333333-3333-3333-3333-333333333333', 'kanda@doae.go.th', '$2a$10$wT8zY8aVj1d6v6V/9g1fauO0fL8VqR5l0/G8A6Q0P9iVjKzXqL2eS', 'นส.กานดา สุขเกษม', '086-555-4321', 'ADVISOR', TRUE);
-
--- แปลงนาของลุงสมควร
-INSERT INTO farms (id, user_id, farm_name, size_sqm, terrain, soil_ph, gps_coordinates, perimeter_meters, awd_pipe_installed) VALUES
-('aaaa1111-aaaa-1111-aaaa-111111111111', '11111111-1111-1111-1111-111111111111', 'แปลงนาม่อนหินแก้ว 1 (ข้าว กข43)', 24000.00, 'CLAY_SOIL', 6.2, '[[18.2341, 100.1872], [18.2370, 100.1895], [18.2355, 100.1920], [18.2325, 100.1890]]'::jsonb, 680.0, TRUE),
-('bbbb2222-bbbb-2222-bbbb-222222222222', '11111111-1111-1111-1111-111111111111', 'แปลงนาม่อนหินแก้ว 2 (ข้าวหอมมะลิ 105)', 16000.00, 'CLAY_SOIL', 6.4, '[[18.2380, 100.1900], [18.2405, 100.1920], [18.2395, 100.1945], [18.2370, 100.1925]]'::jsonb, 540.0, TRUE);
+-- ข้อมูลเริ่มต้นแนวโน้มราคาข้าว (วันนี้ และ วันพรุ่งนี้)
+INSERT INTO rice_market_trends (variety_code, variety_name, price_today, price_tomorrow, price_per_kg, trend_direction, market_note) VALUES
+('RD6', 'ข้าวเหนียว กข6 (เมล็ดพันธุ์คัดพิเศษ)', 13500, 13800, 13.50, 'UP', 'ความต้องการเมล็ดพันธุ์ข้าวเหนียว กข6 สูงขึ้น แนวโน้มพรุ่งนี้ปรับขึ้น +300 บาท/ตัน'),
+('KDML105', 'ข้าวหอมมะลิ 105', 15200, 15450, 15.20, 'UP', 'โรงสีรับซื้อต่อเนื่อง แนวโน้มวันพรุ่งนี้ขยับขึ้น +250 บาท/ตัน'),
+('RD43', 'ข้าว กข43 (น้ำตาลต่ำ)', 12400, 12500, 12.40, 'UP', 'ราคาทรงตัวในเกณฑ์ดี วันพรุ่งนี้คาดการณ์ขยับขึ้น +100 บาท/ตัน'),
+('RD79', 'ข้าว กข79 (พื้นนุ่ม)', 11200, 11150, 11.20, 'STABLE', 'ราคาหน้าโรงสีนิ่ง แนะนำตากลดความชื้นไม่เกิน 15% เพื่อได้ราคาเต็ม');

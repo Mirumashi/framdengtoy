@@ -1,123 +1,122 @@
 /* ==========================================================================
-   SMART RICE & CROP FARM MANAGEMENT SYSTEM (ห้วยม้าโมเดล)
-   Interactive User Guide & Walkthrough System (คู่มือสอนใช้งานอัจฉริยะ)
+   ระบบสารสนเทศกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9
+   Interactive User Guide & Walkthrough System (5 บทเรียนครบทุกฟีเจอร์)
    ========================================================================== */
 
 let currentTourStep = 1;
-const totalTourSteps = 4;
+const totalTourSteps = 5;
 
 const tourStepsData = [
   {
     step: 1,
-    title: "บทที่ 1: แผนที่ดาวเทียม & การรังวัดแปลงนา (Smart GIS)",
-    badge: "การวัดพื้นที่ & ปักหมุดคันนา",
+    title: "บทที่ 1: แผนที่แปลงนา ปักหมุดโรงสี & บริการชุมชน (รถไถ/รถดูดข้าว)",
+    badge: "แผนที่ GIS & หมุดบริการในละแวก",
     icon: "🗺️",
-    accentColor: "emerald",
-    summary: "วิธีปักหมุดคันนา คำนวณ ไร่-งาน-วา และวัดความยาวแนวคันนาแบบแม่นยำสูง",
+    summary: "ดูแปลงนา ปักหมุดโรงสีข้าวพร้อมราคา และดูหมุดรถไถ/รถดูดข้าวพร้อมรูปภาพและราคา/ชั่วโมง",
     details: [
       {
-        bold: "คลิกปักหมุด 3 จุดขึ้นไป:",
-        text: "ระบบจะเชื่อมโยงเป็นแปลงนาและคำนวณพื้นที่ ไร่-งาน-วา และตารางเมตรตามมาตรฐาน WGS84 ทันที"
+        bold: "ดูโรงสีแต่ละที่ & ปักหมุดโรงสีข้าว:",
+        text: "คลิกที่หมุดโรงสี (🏭) เพื่อดูรายละเอียดราคารับซื้อข้าวแต่ละพันธุ์ ความชื้น และเงื่อนไขการให้ราคาพิเศษสำหรับสมาชิกกลุ่ม"
       },
       {
-        bold: "ปักหมุด 2 จุดเพื่อวัดแนวคันนา:",
-        text: "หากต้องการวัดความยาวขอบคันนาหรือร่องน้ำ ให้ปักหมุด 2 จุด ระบบจะวาดเส้นประสีฟ้าและวัดระยะทางแนวตรง (เมตร) ให้ทันที"
+        bold: "ปักหมุดบริการชุมชน (รถไถ / รถดูดข้าว / รถเกี่ยว):",
+        text: "คลิกที่หมุดบริการชุมชน (🚜 / 🚛) เพื่อดูรูปภาพจริง รายละเอียดคำอธิบาย และอัตราค่าบริการ (บาท/ชั่วโมง) พร้อมเบอร์โทรติดต่อ"
       },
       {
-        bold: "คลิกลากหมุด (Drag & Drop):",
-        text: "สามารถใช้เมาส์หรือนิ้วมือแตะลากหมุดหมายเลขเพื่อปรับขอบเขตแปลงให้ตรงกับแนวคันนาจริงในภาพถ่ายดาวเทียม"
+        bold: "เพิ่มหมุดใหม่พร้อมอัปโหลดรูปภาพจริง:",
+        text: "เลือกโหมด 'ปักหมุดโรงสี/บริการชุมชน' แล้วคลิกจุดบนแผนที่ อัปโหลดรูปภาพ ระบุราคา/ชั่วโมง และใส่รายละเอียดในส่วนคำอธิบายได้ทันที"
       },
       {
-        bold: "ปุ่ม 📍 พิกัด GPS จริงฉัน:",
-        text: "กดเพื่อจับสัญญาณดาวเทียมตำแหน่งที่คุณยืนอยู่ ณ แปลงนาจริง และแสดงรัศมีพิกัดความแม่นยำสูง"
+        bold: "วัดขนาดแปลงนา (ไร่-งาน-วา):",
+        text: "สลับเป็นโหมด 'วัดพื้นที่แปลงนา' เพื่อปักหมุดคันนาคำนวณจำนวนไร่และบันทึกเป็นแปลงของสมาชิกได้"
       }
     ],
-    actionText: "ไปที่หน้าแผนที่ GIS",
+    actionText: "ไปที่หน้าแผนที่โรงสี & บริการชุมชน",
     actionUrl: "index.html"
   },
   {
     step: 2,
-    title: "บทที่ 2: ราคาข้าวตลาดสด & คำนวณปุ๋ย-น้ำ AWD",
-    badge: "ราคาตลาดเรียลไทม์ & กำไรสุทธิ",
-    icon: "⚡",
-    accentColor: "amber",
-    summary: "ระบบคำนวณปุ๋ยเป็นกระสอบ การจัดการน้ำประหยัดต้นทุน 35% และราคาตลาดข้าวเปลือกสด",
+    title: "บทที่ 2: เช็คนาแต่ละไร่ & โครงสร้างบุคลากรกลุ่มบ้านทุ่งล้อม ม.9",
+    badge: "แอดมิน • ประธานอานุก • รองประธานวัชรา • สมาชิก 5 • เกษตรกร 20",
+    icon: "👥",
+    summary: "ตรวจสอบว่าสมาชิกแต่ละคนมีกี่ไร่ ปลูกพันธุ์อะไร และดูประวัติการทำนารายบุคคล",
     details: [
       {
-        bold: "ราคาตลาดข้าวเปลือกแบบ Real-time:",
-        text: "อิงราคามาตรฐานความชื้น 15% จากกรมการค้าภายใน & สมาคมโรงสีข้าวไทย เมื่อเปลี่ยนพันธุ์ข้าว ระบบจะดึงราคาตลาดวันนี้ให้อัตโนมัติ"
+        bold: "โครงสร้างบุคลากรครบถ้วน:",
+        text: "ประกอบด้วย แอดมิน, ประธานกลุ่ม (อานุก), รองประธานกลุ่ม (วัชรา เดชอุปการ), สมาชิกกลุ่ม 5 คน และเกษตรกร 20 คน"
       },
       {
-        bold: "คำนวณปุ๋ยเป็นกระสอบ (50 กก.):",
-        text: "คำนวณปุ๋ยสูตร 46-0-0 (แตกกอ) และ 15-15-15 (รับท้อง) พอดีกับขนาดแปลง ไม่ต้องซื้อปุ๋ยเกินความจำเป็น"
+        bold: "เช็คดูไร่นาสมาชิกแต่ละคน:",
+        text: "ค้นหาหรือกรองดูตามตำแหน่ง เพื่อเช็คว่าแต่ละคนมีกี่ไร่ กี่งาน ปลูกข้าวพันธุ์ใด และสถานะแปลงเป็นอย่างไร"
       },
       {
-        bold: "การจัดการน้ำแกล้งข้าว (AWD):",
-        text: "ปล่อยให้น้ำแห้งเองจนระดับน้ำในท่อ PVC ต่ำกว่า -15 ซม. จึงสูบน้ำเข้า ช่วยประหยัดค่าน้ำมันได้ 35% (ลดต้นทุน ฿210/ไร่)"
-      },
-      {
-        bold: "พิมพ์ใบสรุปแผนการทำนา (PDF):",
-        text: "กดปุ่ม 🖨️ เพื่อสร้างเอกสารรับรองมาตรฐาน A4 พร้อมช่องลงนาม 3 ฝ่าย (เกษตรกร, กำนัน, นักวิชาการเกษตร)"
+        bold: "ดูประวัติการปลูก & ประวัติปัญหา:",
+        text: "คลิกปุ่ม 'ดูประวัติ / ใบเช็คขายข้าว' ในตารางเพื่อดูรายละเอียดประวัติการทำนาของสมาชิกคนนั้นได้ทันที"
       }
     ],
-    actionText: "ไปที่หน้าคำนวณปุ๋ย & กำไร",
-    actionUrl: "smart-engine.html"
+    actionText: "ไปที่หน้าเช็คไร่นาสมาชิก",
+    actionUrl: "community.html"
   },
   {
     step: 3,
-    title: "บทที่ 3: สภาพอากาศสด & เกณฑ์ความปลอดภัยพ่นยา",
-    badge: "ดาวเทียม Open-Meteo & ปัญญาประดิษฐ์",
-    icon: "⛅",
-    accentColor: "sky",
-    summary: "ตรวจสอบความเร็วลมและโอกาสเกิดฝนตกสดตรงแปลงนา เพื่อป้องกันปุ๋ยยาถูกชะล้าง",
+    title: "บทที่ 3: บันทึกการทำนา แจ้งปัญหาปลูกข้าว & แบ่งปันข้อมูล",
+    badge: "แก้ปัญหาลืมบันทึก & รู้ว่าแปลงไหนมีปัญหาอะไร",
+    icon: "📋",
+    summary: "จดบันทึกสิ่งที่ทำในนา แจ้งปัญหาการปลูกข้าว และแลกเปลี่ยนความรู้กับเพื่อนสมาชิก",
     details: [
       {
-        bold: "ตรวจวัดสภาพอากาศสดระดับพิกัด:",
-        text: "ดึงข้อมูลอุณหภูมิ ความชื้นสัมพัทธ์ ความเร็วลม 10 เมตร และฝนสะสมจากดาวเทียมตรงจุดแปลงนาของคุณ"
+        bold: "บันทึกในการทำนาว่าจะทำอะไร (กันลืม):",
+        text: "ติ๊กเช็คหรือเพิ่มรายการบันทึกกิจกรรมในนา (เตรียมดิน, หว่านพันธุ์, ใส่ปุ๋ย, ถอนพันธุ์ปน) ข้อมูลจะถูกส่งไปแสดงในใบเช็คขายข้าวอัตโนมัติ"
       },
       {
-        bold: "เกณฑ์ความปลอดภัยการพ่นปุ๋ย/ยา:",
-        text: "วิเคราะห์แบบเรียลไทม์: ✓ ปลอดภัย (ลม < 15 กม./ชม., ไม่มีฝน), ⚠️ ระวัง (ลมแรงหรือร้อนจัด), ⛔ งดพ่นเด็ดขาด (ฝนตกชะล้างสูญเปล่า)"
+        bold: "แจ้งปัญหา / ดูว่าแปลงไหนมีปัญหาอะไรบ้าง:",
+        text: "บันทึกแจ้งปัญหาโรคข้าว แมลง หรือน้ำแล้ง และดูตารางประวัติย้อนหลังว่าแปลงไหนเคยมีปัญหาอะไรและแก้ไขอย่างไร"
       },
       {
-        bold: "ช่วงเวลาพ่นที่แนะนำ:",
-        text: "ควรพ่นช่วงเช้า 06:00 - 09:00 น. หรือช่วงเย็น 16:00 - 18:00 น. ซึ่งเป็นช่วงที่ปากใบข้าวเปิดรับสารอาหารได้ดีที่สุด"
-      },
-      {
-        bold: "พยากรณ์ล่วงหน้า 7 วัน:",
-        text: "ดูแนวโน้มฝนตกตลอดทั้งสัปดาห์เพื่อวางแผนการระบายน้ำหรือเตรียมการใส่ปุ๋ยล่วงหน้า"
+        bold: "แบ่งปันข้อมูลในการทำนา:",
+        text: "โพสต์แชร์เทคนิคการดูแลข้าวและวิธีแก้ปัญหาให้สมาชิกและเกษตรกรทั้งกลุ่มได้เรียนรู้ร่วมกัน"
       }
     ],
-    actionText: "ไปที่หน้าสภาพอากาศสด",
-    actionUrl: "weather.html"
+    actionText: "ไปที่หน้าบันทึกทำนา & แจ้งปัญหา",
+    actionUrl: "checklists.html"
   },
   {
     step: 4,
-    title: "บทที่ 4: เช็กลิสต์ประจำวัน & ทำเนียบสมาชิกชุมชน",
-    badge: "บันทึกความก้าวหน้า & ส่งออก Excel",
-    icon: "📋",
-    accentColor: "teal",
-    summary: "ระบบบันทึกงานตามอายุข้าวจริง และส่งออกทำเนียบสมาชิกกลุ่มเพื่อประสานงาน",
+    title: "บทที่ 4: แนวโน้มราคาข้าว (วันนี้/พรุ่งนี้) & สถานะฝนตก-ฝนแล้ง",
+    badge: "ข้อมูลตลาด & สภาพอากาศสด",
+    icon: "⛅",
+    summary: "เปรียบเทียบราคาข้าววันนี้กับวันพรุ่งนี้ พร้อมตรวจเช็คสถานะฝนตกและฝนแล้ง",
     details: [
       {
-        bold: "เช็กลิสต์ 7 กิจกรรมตามอายุข้าว:",
-        text: "ระบบคำนวณวันใส่ปุ๋ย วันตรวจระดับน้ำในท่อ วันระบายน้ำ และวันเกี่ยวข้าวโดยอัตโนมัติจากวันเริ่มปลูกของแปลงนั้นๆ"
+        bold: "แนวโน้มของราคาข้าว (วันนี้ และ วันพรุ่งนี้):",
+        text: "ดูราคารับซื้อวันนี้เทียบกับราคาคาดการณ์วันพรุ่งนี้ของแต่ละสายพันธุ์ เพื่อตัดสินใจจังหวะนำข้าวไปขายให้ได้ราคาดีที่สุด"
       },
       {
-        bold: "จดจำสถานะงานในเครื่องถาวร:",
-        text: "เมื่อติ๊กถูกบันทึกงาน ระบบจะบันทึกสถานะลงใน LocalStorage แยกตามรายแปลง ไม่หายแม้สลับหน้าหรือปิดเบราว์เซอร์"
-      },
-      {
-        bold: "ส่งออกรายชื่อสมาชิก (Excel/CSV):",
-        text: "กดปุ่มเพื่อดาวน์โหลดไฟล์รายชื่อสมาชิก พันธุ์ข้าว และขนาดพื้นที่เป็นไฟล์ .csv เข้ารหัส UTF-8 BOM เปิดใน Microsoft Excel ภาษาไทยได้ 100%"
-      },
-      {
-        bold: "พร้อมเริ่มต้นใช้งาน:",
-        text: "หากต้องการเปิดคู่มือนี้อีกครั้ง สามารถกดปุ่ม '🎓 สอนใช้งานระบบ' บนแถบเมนูด้านบนได้ตลอดเวลา"
+        bold: "สถานะฝนตก และ ฝนแล้ง:",
+        text: "ดึงข้อมูลดาวเทียมสดเพื่อแจ้งสถานะชัดเจนว่าวันนี้ 'ฝนตก', 'ปกติ' หรือ 'เฝ้าระวังฝนแล้ง' พร้อมพยากรณ์ล่วงหน้า 7 วัน"
       }
     ],
-    actionText: "เข้าใจแล้ว เริ่มใช้งานระบบเลย!",
-    actionUrl: ""
+    actionText: "ไปที่หน้าราคาข้าว & สถานะฝน",
+    actionUrl: "weather.html"
+  },
+  {
+    step: 5,
+    title: "บทที่ 5: ตัวเช็คประวัติเอาไปแสดงเวลาไปขายข้าว",
+    badge: "เพิ่มความน่าเชื่อถือต่อโรงสี",
+    icon: "🏅",
+    summary: "ดึงประวัติลิสต์การทำงานที่บันทึกไว้มาออกใบรับรองดิจิทัลสำหรับแสดงตอนขายข้าว",
+    details: [
+      {
+        bold: "ดึงข้อมูลจากลิสต์ประวัติการทำงานจริง:",
+        text: "แสดงชื่อเจ้าของแปลง จำนวนไร่ พันธุ์ข้าว รายการบันทึกการทำนา และประวัติการดูแลปัญหาแปลงนาอย่างโปร่งใส"
+      },
+      {
+        bold: "รับรองโดยประธานอานุก & รองประธานวัชรา:",
+        text: "มีตรารับรองกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9 สามารถเปิดบนจอมือถือให้โรงสีเช็คได้ทันที หรือกดสั่งพิมพ์ PDF ขนาด A4"
+      }
+    ],
+    actionText: "ไปที่หน้าตัวเช็คแสดงเวลาขายข้าว",
+    actionUrl: "smart-engine.html"
   }
 ];
 
@@ -139,7 +138,7 @@ function closeUserGuide() {
     modal.classList.add('hidden');
     modal.classList.remove('flex');
   }
-  localStorage.setItem('smart_rice_guide_shown', 'true');
+  localStorage.setItem('thunglom_guide_shown_v2', 'true');
 }
 
 function nextTourStep() {
@@ -148,7 +147,7 @@ function nextTourStep() {
     renderTourStep(currentTourStep);
   } else {
     closeUserGuide();
-    showToast("ขอให้มีความสุขกับการวางแผนทำนาอัจฉริยะ!");
+    showToast("พร้อมใช้งานระบบกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9!");
   }
 }
 
@@ -178,32 +177,30 @@ function renderTourStep(stepNum) {
   if (badgeEl) badgeEl.innerText = data.badge;
   if (iconEl) iconEl.innerText = data.icon;
   if (summaryEl) summaryEl.innerText = data.summary;
-  if (stepNumberEl) stepNumberEl.innerText = `ขั้นตอนที่ ${stepNum} จาก ${totalTourSteps}`;
+  if (stepNumberEl) stepNumberEl.innerText = `บทที่ ${stepNum} จาก ${totalTourSteps}`;
 
   if (contentEl) {
     contentEl.innerHTML = data.details.map((d, i) => `
-      <div class="flex items-start space-x-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80 hover:bg-emerald-50/40 hover:border-emerald-200 transition">
-        <span class="w-6 h-6 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center shrink-0 mt-0.5 shadow-2xs">
+      <div class="flex items-start space-x-3 p-3.5 rounded-xl bg-stone-50 border border-stone-200/90 hover:border-emerald-300 transition">
+        <span class="w-6 h-6 rounded-full bg-emerald-700 text-white font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
           ${i + 1}
         </span>
         <div class="text-xs leading-relaxed">
-          <strong class="text-slate-900 font-bold block sm:inline">${d.bold}</strong>
-          <span class="text-slate-600">${d.text}</span>
+          <strong class="text-stone-900 font-bold block sm:inline">${d.bold}</strong>
+          <span class="text-stone-600"> ${d.text}</span>
         </div>
       </div>
     `).join('');
   }
 
-  // Dots indicator
   if (dotsContainer) {
-    dotsContainer.innerHTML = [1, 2, 3, 4].map(s => `
-      <button onclick="openUserGuide(${s})" title="ขั้นตอนที่ ${s}" class="w-2.5 h-2.5 rounded-full transition-all duration-200 ${
-        s === stepNum ? 'w-8 bg-emerald-600' : 'bg-slate-300 hover:bg-slate-400'
+    dotsContainer.innerHTML = [1, 2, 3, 4, 5].map(s => `
+      <button onclick="openUserGuide(${s})" title="บทที่ ${s}" class="h-2.5 rounded-full transition-all duration-200 ${
+        s === stepNum ? 'w-8 bg-emerald-700' : 'w-2.5 bg-stone-300 hover:bg-stone-400'
       }"></button>
     `).join('');
   }
 
-  // Buttons state
   if (prevBtn) {
     if (stepNum === 1) {
       prevBtn.classList.add('opacity-40', 'pointer-events-none');
@@ -214,11 +211,11 @@ function renderTourStep(stepNum) {
 
   if (nextBtn) {
     if (stepNum === totalTourSteps) {
-      nextBtn.innerHTML = `<span>เริ่มใช้งานระบบ</span> <i data-lucide="check" class="w-4 h-4 ml-1"></i>`;
-      nextBtn.className = "px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition flex items-center shadow-md shadow-emerald-700/20";
+      nextBtn.innerHTML = `<span>เข้าใจแล้ว เริ่มใช้งาน</span> <i data-lucide="check" class="w-4 h-4 ml-1"></i>`;
+      nextBtn.className = "px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition flex items-center shadow-sm";
     } else {
-      nextBtn.innerHTML = `<span>ขั้นตอนถัดไป</span> <i data-lucide="arrow-right" class="w-4 h-4 ml-1"></i>`;
-      nextBtn.className = "px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition flex items-center shadow-md";
+      nextBtn.innerHTML = `<span>บทถัดไป</span> <i data-lucide="arrow-right" class="w-4 h-4 ml-1"></i>`;
+      nextBtn.className = "px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold transition flex items-center shadow-sm";
     }
   }
 
@@ -242,53 +239,45 @@ function ensureGuideModalExists() {
   if (document.getElementById('modalUserGuide')) return;
 
   const modalHtml = `
-    <div id="modalUserGuide" class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-xs items-center justify-center p-4">
-      <div class="relative bg-white w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden border border-slate-200 my-8 view-transition">
+    <div id="modalUserGuide" class="hidden fixed inset-0 z-50 overflow-y-auto bg-stone-950/75 backdrop-blur-xs items-center justify-center p-4">
+      <div class="relative bg-white w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden border border-stone-200 my-8 view-transition">
         
-        <!-- Modal Top Bar -->
-        <div class="bg-gradient-to-r from-emerald-900 via-teal-900 to-slate-900 text-white px-6 py-4 flex items-center justify-between">
+        <div class="bg-emerald-950 text-white px-6 py-4 flex items-center justify-between border-b border-emerald-800">
           <div class="flex items-center space-x-3">
             <span class="text-2xl" id="tourStepIcon">🗺️</span>
             <div>
-              <span class="text-[10px] uppercase font-bold tracking-wider text-emerald-300 block" id="tourStepBadge">การใช้งานระบบ</span>
-              <h3 class="font-display font-bold text-sm sm:text-base text-white tracking-tight" id="tourStepTitle">คู่มือสอนใช้งานระบบ</h3>
+              <span class="text-[11px] font-bold tracking-wide text-amber-300 block" id="tourStepBadge">กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9</span>
+              <h3 class="font-display font-bold text-sm sm:text-base text-white" id="tourStepTitle">คู่มือการใช้งานระบบ</h3>
             </div>
           </div>
-          <button onclick="closeUserGuide()" title="ปิดคู่มือ" class="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition">
+          <button onclick="closeUserGuide()" title="ปิดคู่มือ" class="p-1.5 rounded-lg text-stone-300 hover:text-white hover:bg-white/10 transition">
             <i data-lucide="x" class="w-5 h-5"></i>
           </button>
         </div>
 
-        <!-- Modal Body -->
-        <div class="p-6 text-slate-800 space-y-4">
+        <div class="p-6 text-stone-800 space-y-4">
           <div class="flex items-center justify-between text-xs">
-            <span class="font-bold text-emerald-800" id="tourStepIndicator">ขั้นตอนที่ 1 จาก 4</span>
+            <span class="font-bold text-emerald-800" id="tourStepIndicator">บทที่ 1 จาก 5</span>
             <div class="flex items-center space-x-1.5" id="tourDotsContainer"></div>
           </div>
 
-          <p class="text-xs text-slate-600 font-medium pb-2 border-b border-slate-100" id="tourStepSummary">
-            สรุปข้อมูล
-          </p>
+          <p class="text-xs text-stone-600 font-medium pb-2 border-b border-stone-100" id="tourStepSummary"></p>
 
-          <!-- Step Items Container -->
-          <div class="space-y-2.5 max-h-[50vh] overflow-y-auto custom-scroll pr-1" id="tourStepContent"></div>
+          <div class="space-y-2.5 max-h-[52vh] overflow-y-auto custom-scroll pr-1" id="tourStepContent"></div>
 
-          <!-- Bottom Action Buttons -->
-          <div class="pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-            <button id="tourJumpActionBtn" class="w-full sm:w-auto px-3.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-bold border border-emerald-200 transition text-center">
+          <div class="pt-4 border-t border-stone-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+            <button id="tourJumpActionBtn" class="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-bold border border-emerald-200 transition text-center">
               ไปยังหน้านี้
             </button>
             <div class="flex items-center space-x-2 w-full sm:w-auto justify-end">
-              <button id="tourPrevBtn" onclick="prevTourStep()" class="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50 transition">
+              <button id="tourPrevBtn" onclick="prevTourStep()" class="px-3.5 py-2 rounded-xl border border-stone-300 text-stone-700 font-semibold hover:bg-stone-50 transition">
                 ← ย้อนกลับ
               </button>
-              <button id="tourNextBtn" onclick="nextTourStep()" class="px-4 py-2 rounded-xl bg-slate-900 text-white font-bold transition flex items-center shadow-md">
-                <span>ขั้นตอนถัดไป</span>
-                <i data-lucide="arrow-right" class="w-4 h-4 ml-1"></i>
+              <button id="tourNextBtn" onclick="nextTourStep()" class="px-4 py-2 rounded-xl bg-stone-900 text-white font-bold transition flex items-center shadow-sm">
+                <span>บทถัดไป</span>
               </button>
             </div>
           </div>
-
         </div>
 
       </div>
