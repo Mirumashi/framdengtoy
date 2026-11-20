@@ -92,13 +92,18 @@ interface ThungLomContextValue {
     lockFrameOnManualSize: boolean;
     manualSizeNote: string;
   }) => Promise<void>;
+  handleUpdatePlotColor: (color: string) => void;
   handleChangePlotVisibility: (mode: HistoryVisibilityMode) => Promise<void>;
   handleToggleSingleLogVisibility: (log: FarmingActivityLog) => Promise<void>;
+  handleToggleLogDone: (logId: string) => void;
   handleAddActivityLog: (payload: {
     stage: string;
     title: string;
     note: string;
     isPublic: boolean;
+    date?: string;
+    done?: boolean;
+    photoUrl?: string;
   }) => void;
   handleSubmitIssueReport: (payload: {
     plotId: string;
@@ -492,6 +497,27 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  const handleUpdatePlotColor = (color: string) => {
+    if (!hasEditPermission) {
+      setStatusBanner('เฉพาะเจ้าของแปลงหรือแอดมินเท่านั้นที่เปลี่ยนสีสัญลักษณ์แปลงนาได้');
+      return;
+    }
+    setPlots((prev) =>
+      prev.map((p) => (p.id === selectedPlot.id ? { ...p, color, strokeColor: color } : p))
+    );
+    setStatusBanner(`เปลี่ยนสีสัญลักษณ์ของแปลง "${selectedPlot.name}" เป็น ${color} เรียบร้อยแล้ว`);
+  };
+
+  const handleToggleLogDone = (logId: string) => {
+    if (!hasEditPermission) {
+      setStatusBanner('ระบบป้องกันการแก้ไขข้ามเจ้าของ: ท่านไม่สามารถเปลี่ยนสถานะบันทึกของผู้อื่นได้');
+      return;
+    }
+    setActivityLogs((prev) =>
+      prev.map((item) => (item.id === logId ? { ...item, done: !item.done } : item))
+    );
+  };
+
   const handleChangePlotVisibility = async (mode: HistoryVisibilityMode) => {
     if (!hasEditPermission) {
       setStatusBanner('เฉพาะเจ้าของแปลงหรือแอดมินเท่านั้นที่ปรับระดับการเปิดเผยประวัติแปลงนาได้');
@@ -542,6 +568,9 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     title: string;
     note: string;
     isPublic: boolean;
+    date?: string;
+    done?: boolean;
+    photoUrl?: string;
   }) => {
     if (!hasEditPermission) {
       setStatusBanner('ไม่สามารถเพิ่มบันทึกกิจกรรมการทำนาในแปลงของสมาชิกรายอื่นได้');
@@ -552,12 +581,13 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     const createdLog: FarmingActivityLog = {
       id: `LOG-${Date.now().toString().slice(-5)}`,
       plotId: selectedPlot.id,
-      date: new Date().toISOString().slice(0, 10),
+      date: payload.date || new Date().toISOString().slice(0, 10),
       stage: payload.stage,
       title: payload.title.trim(),
       note: payload.note.trim() || 'ปฏิบัติตามมาตรฐานการผลิตเมล็ดพันธุ์ข้าวคุณภาพดี',
-      done: true,
+      done: payload.done ?? true,
       isPublic: payload.isPublic,
+      photoUrl: payload.photoUrl,
       by: activeActor.name.split(' (')[0],
       likes: 0,
       likedBy: [],
@@ -633,8 +663,10 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     handleCreateNewPlot,
     handleCreateNewPlotWithPoints,
     handleSaveManualSize,
+    handleUpdatePlotColor,
     handleChangePlotVisibility,
     handleToggleSingleLogVisibility,
+    handleToggleLogDone,
     handleAddActivityLog,
     handleSubmitIssueReport,
   };

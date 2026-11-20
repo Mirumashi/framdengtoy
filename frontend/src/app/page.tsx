@@ -61,7 +61,26 @@ export default function SatelliteMapWorkspacePage() {
     handleCreateNewPlot,
     handleCreateNewPlotWithPoints,
     handleSaveManualSize,
+    handleUpdatePlotColor,
   } = useThungLom();
+
+  const PRESET_PLOT_COLORS = [
+    '#059669',
+    '#2563eb',
+    '#d97706',
+    '#7c3aed',
+    '#e11d48',
+    '#0d9488',
+    '#ea580c',
+    '#16a34a',
+  ];
+
+  const adjustQuickRaiNgan = (dRai: number, dNgan: number) => {
+    let totalNgan = manualRai * 4 + manualNgan + dRai * 4 + dNgan;
+    if (totalNgan < 0) totalNgan = 0;
+    setManualRai(Math.floor(totalNgan / 4));
+    setManualNgan(totalNgan % 4);
+  };
 
   const [viewMode, setViewMode] = useState<IndexViewMode>('plots-map');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('list');
@@ -577,6 +596,76 @@ export default function SatelliteMapWorkspacePage() {
                         onChange={(e) => setManualWah(Number(e.target.value))}
                         className="mt-1 w-full rounded-lg border border-[#c5c9be] bg-white px-3 py-2 text-sm font-bold text-[#1c241e] disabled:bg-[#f3f4ef]"
                       />
+                    </div>
+                  </div>
+
+                  {/* ปุ่มปรับขนาดด่วน -1/+1 ไร่ และ -1/+1 งาน */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="font-semibold text-[#5a665c]">ปรับด่วน:</span>
+                    <button
+                      type="button"
+                      disabled={!hasEditPermission}
+                      onClick={() => adjustQuickRaiNgan(-1, 0)}
+                      className="rounded-md border border-[#cfd4c9] bg-white px-2 py-1 font-bold text-[#3d473f] hover:bg-[#f1f2ec] disabled:opacity-40"
+                    >
+                      -1 ไร่
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!hasEditPermission}
+                      onClick={() => adjustQuickRaiNgan(1, 0)}
+                      className="rounded-md border border-[#b7d9bf] bg-[#edf5ef] px-2 py-1 font-bold text-[#144718] hover:bg-[#dfeee2] disabled:opacity-40"
+                    >
+                      +1 ไร่
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!hasEditPermission}
+                      onClick={() => adjustQuickRaiNgan(0, -1)}
+                      className="rounded-md border border-[#cfd4c9] bg-white px-2 py-1 font-bold text-[#3d473f] hover:bg-[#f1f2ec] disabled:opacity-40"
+                    >
+                      -1 งาน
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!hasEditPermission}
+                      onClick={() => adjustQuickRaiNgan(0, 1)}
+                      className="rounded-md border border-[#b7d9bf] bg-[#edf5ef] px-2 py-1 font-bold text-[#144718] hover:bg-[#dfeee2] disabled:opacity-40"
+                    >
+                      +1 งาน
+                    </button>
+                  </div>
+
+                  {/* ตัวเลือกสีสัญลักษณ์ประจำแปลงเพาะปลูก + 8 สีมาตรฐาน */}
+                  <div className="rounded-lg border border-[#e4e7df] bg-[#fafaf7] p-3">
+                    <div className="mb-2 flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[#3d473f]">สีสัญลักษณ์ประจำแปลงบนแผนที่</span>
+                      <span className="font-mono text-[11px] text-[#5a665c]">{selectedPlot.color}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="color"
+                        aria-label="เลือกสีประจำแปลง"
+                        disabled={!hasEditPermission}
+                        value={selectedPlot.color || '#1b5e20'}
+                        onChange={(e) => handleUpdatePlotColor(e.target.value)}
+                        className="h-7 w-9 cursor-pointer rounded border border-[#cfd4c9] bg-white p-0.5 disabled:opacity-40"
+                      />
+                      {PRESET_PLOT_COLORS.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          disabled={!hasEditPermission}
+                          onClick={() => handleUpdatePlotColor(hex)}
+                          className={`h-6 w-6 rounded-full border-2 transition hover:scale-110 disabled:opacity-40 ${
+                            selectedPlot.color === hex
+                              ? 'border-[#1c241e] ring-2 ring-[#1b5e20]/30'
+                              : 'border-white shadow-xs'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                          title={`เลือกสี ${hex}`}
+                        />
+                      ))}
                     </div>
                   </div>
 

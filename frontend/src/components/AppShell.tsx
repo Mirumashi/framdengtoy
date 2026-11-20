@@ -316,9 +316,42 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="border-t border-[#eef0e9] bg-[#f8faf7] px-4 py-1.5 sm:px-6">
-            <div className="mx-auto flex max-w-[1400px] items-center gap-2 text-xs text-[#2c4a30]">
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#1b5e20]" />
-              <span className="truncate">{statusBanner}</span>
+            <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex min-w-0 items-center gap-2 text-[#2c4a30]">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#1b5e20]" />
+                <span className="truncate">{statusBanner}</span>
+              </div>
+              {/* ปุ่มสลับสิทธิ์ผู้ใช้งานด่วน 5 บทบาทในคลิกเดียว */}
+              <div className="hidden flex-wrap items-center gap-1 xl:flex">
+                <span className="mr-1 text-[11px] font-semibold text-[#5a665c]">สลับสิทธิ์ด่วน:</span>
+                {availableSessions.slice(0, 5).map((session) => {
+                  const isCurrent = session.userId === activeActor.userId;
+                  const shortLabel =
+                    session.role === 'PRESIDENT'
+                      ? 'ประธาน'
+                      : session.role === 'VICE_PRESIDENT'
+                      ? 'รองประธาน'
+                      : session.role === 'MEMBER'
+                      ? 'สมาชิก'
+                      : session.role === 'FARMER'
+                      ? 'เกษตรกร'
+                      : 'แอดมิน';
+                  return (
+                    <button
+                      key={session.userId}
+                      type="button"
+                      onClick={() => switchActor(session)}
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition ${
+                        isCurrent
+                          ? 'border-[#1b5e20] bg-[#1b5e20] text-white'
+                          : 'border-[#d4d8ce] bg-white text-[#3d473f] hover:bg-[#edf5ef]'
+                      }`}
+                    >
+                      {shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </header>
