@@ -263,9 +263,43 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
 
   const handleAddVertexAtLatLng = (point: LatLngTuple) => {
     const pts = selectedPlot.points;
+    if (pts.length < 3) {
+      updatePlotPoints(
+        [...pts, point],
+        `ปักหมุดพิกัดที่ #${pts.length + 1} (${point[0].toFixed(5)}, ${point[1].toFixed(5)})`
+      );
+      return;
+    }
+
+    // หาด้านของขอบแปลงที่ใกล้จุดที่คลิกมากที่สุด เพื่อแทรกหมุดไม่ให้เส้นขอบไขว้กัน
+    let bestEdgeIdx = pts.length - 1;
+    let bestDistSq = Number.POSITIVE_INFINITY;
+    const [px, py] = point;
+
+    for (let i = 0; i < pts.length; i++) {
+      const [ax, ay] = pts[i];
+      const [bx, by] = pts[(i + 1) % pts.length];
+      const abx = bx - ax;
+      const aby = by - ay;
+      const abLenSq = abx * abx + aby * aby;
+      const t =
+        abLenSq > 0
+          ? Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / abLenSq))
+          : 0;
+      const projX = ax + t * abx;
+      const projY = ay + t * aby;
+      const distSq = (px - projX) * (px - projX) + (py - projY) * (py - projY);
+      if (distSq < bestDistSq) {
+        bestDistSq = distSq;
+        bestEdgeIdx = i;
+      }
+    }
+
+    const nextPoints = [...pts];
+    nextPoints.splice(bestEdgeIdx + 1, 0, point);
     updatePlotPoints(
-      [...pts, point],
-      `ปักหมุดพิกัดที่ #${pts.length + 1} (${point[0].toFixed(5)}, ${point[1].toFixed(5)})`
+      nextPoints,
+      `ปักหมุดพิกัดใหม่ตรงจุด #${bestEdgeIdx + 2} (${point[0].toFixed(5)}, ${point[1].toFixed(5)})`
     );
   };
 

@@ -190,7 +190,22 @@ export default function InteractiveSatelliteMap({
 
     mapRef.current = map;
 
+    // ตรวจจับการเปลี่ยนขนาด/ตำแหน่งกล่องแผนที่อัตโนมัติ เพื่อให้พิกัดคลิกตรงกับตำแหน่งเมาส์ 100%
+    const resizeObserver = new ResizeObserver(() => {
+      if (mapRef.current) {
+        mapRef.current.invalidateSize({ animate: false });
+      }
+    });
+    resizeObserver.observe(mapContainerRef.current);
+
+    // เรียก invalidateSize หลังเบราว์เซอร์จัด layout เสร็จ
+    const rafId = window.requestAnimationFrame(() => {
+      map.invalidateSize({ animate: false });
+    });
+
     return () => {
+      window.cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
       tileLayerRef.current = null;
@@ -200,6 +215,21 @@ export default function InteractiveSatelliteMap({
       servicePinsLayerRef.current = null;
     };
   }, []);
+
+  // อัปเดตขนาดและปิด doubleClickZoom ขณะอยู่ในโหมดวาดหรือปักหมุด เพื่อไม่ให้พิกัดคลาดเคลื่อน
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (isDrawNewPlotMode || isAddPinMode) {
+      map.doubleClickZoom.disable();
+    } else {
+      map.doubleClickZoom.enable();
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      map.invalidateSize({ animate: false });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isDrawNewPlotMode, isAddPinMode]);
 
   // 2. สลับชั้นภาพพื้นหลัง (ตั้งค่า maxNativeZoom ป้องกันบัค "Map data not yet available" เมื่อซูมใกล้มาก)
   useEffect(() => {
@@ -274,6 +304,7 @@ export default function InteractiveSatelliteMap({
         fillColor: plot.color || '#1b5e20',
         fillOpacity: isSelected ? 0.42 : 0.25,
         dashArray: isSelected ? undefined : '4 3',
+        interactive: !isDrawNewPlotMode,
       });
 
       const tooltipHtml = `

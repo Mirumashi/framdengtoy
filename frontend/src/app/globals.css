@@ -65,6 +65,20 @@ textarea:focus-visible {
   background: #9fa89a;
 }
 
+/* Prevent Tailwind Preflight img rules from distorting Leaflet tiles/markers */
+.leaflet-container img,
+.leaflet-tile,
+.leaflet-marker-icon {
+  max-width: none !important;
+  max-height: none !important;
+}
+
+/* Remove Chrome/Edge rectangular SVG focus box when clicking tilted rice-plot polygons */
+.leaflet-interactive:focus,
+path.leaflet-interactive:focus {
+  outline: none !important;
+}
+
 /* Refined Leaflet tooltips & popups matching Editorial Agri-Tech */
 .leaflet-tooltip.thunglom-plot-tooltip {
   background: rgba(255, 255, 255, 0.96);
