@@ -253,7 +253,7 @@ export default function ChecklistsAndIssuesPage() {
   return (
     <AppShell>
       <div className="space-y-6">
-        {/* แถบนำทางด้านบน + เลือกแปลงนา + ปุ่มเปิดใบรับรอง */}
+        {/* แถบเลือกแปลงนา */}
         <section className="flex flex-col gap-3 rounded-xl border border-[#dde0d8] bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#3d473f]">
@@ -279,14 +279,6 @@ export default function ChecklistsAndIssuesPage() {
               ))}
             </select>
           </div>
-
-          <Link
-            href="/smart-engine"
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#1b5e20] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#144718]"
-          >
-            <FileCheck2 className="h-4 w-4" />
-            <span>เปิดใบรับรองประวัติการเพาะปลูกข้าว →</span>
-          </Link>
         </section>
 
         {/* ส่วนที่ 1: ระบบบันทึกกิจกรรมการทำนาตามระยะการเพาะปลูก (Progress Bar + แม่แบบด่วน + ภาพถ่าย 4 ระยะ + Privacy 3 โหมด) */}
@@ -505,7 +497,7 @@ export default function ChecklistsAndIssuesPage() {
                   ทะเบียนภาพถ่ายหลักฐานการเพาะปลูกแยกตามระยะ (4 ระยะสำคัญ)
                 </h3>
                 <p className="text-[11px] text-[#5a665c]">
-                  คลิกที่ภาพเพื่อตรวจสอบขนาดขยาย — เชื่อมโยงข้อมูลกับใบรับรองประวัติการเพาะปลูกข้าวโดยอัตโนมัติ
+                  คลิกที่ภาพเพื่อตรวจสอบขนาดขยายสำหรับเก็บเป็นประวัติการเพาะปลูกประจำแปลง
                 </p>
               </div>
             </div>

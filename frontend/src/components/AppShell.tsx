@@ -64,20 +64,13 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    groupLabel: 'ราคา ตลาด และใบรับรอง',
+    groupLabel: 'ราคาและสภาพอากาศ',
     items: [
       {
         href: '/weather',
         label: 'แนวโน้มราคาข้าวและสภาพอากาศ',
         shortDesc: 'ราคาวันนี้/พรุ่งนี้ และดาวเทียมอากาศ',
         icon: TrendingUp,
-      },
-      {
-        href: '/smart-engine',
-        matchPaths: ['/smart-engine', '/certificate'],
-        label: 'ใบรับรองประวัติการเพาะปลูกข้าว',
-        shortDesc: 'เอกสารยืนยันสำหรับนำไปแสดงขายข้าว',
-        icon: FileCheck2,
       },
     ],
   },
@@ -393,9 +386,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               </li>
               <li>
                 <strong>4. แนวโน้มราคาข้าวและสภาพอากาศ (/weather):</strong> ตรวจสอบราคาข้าวเปลือกวันนี้/พรุ่งนี้ 5 พันธุ์ พร้อมพยากรณ์อากาศดาวเทียมสด
-              </li>
-              <li>
-                <strong>5. ใบรับรองประวัติการเพาะปลูกข้าว (/smart-engine):</strong> ออกเอกสารรับรองประวัติการเพาะปลูกสำหรับพิมพ์ PDF นำไปแสดงเมื่อจำหน่ายผลผลิต
               </li>
             </ul>
             <div className="mt-5 flex justify-end">

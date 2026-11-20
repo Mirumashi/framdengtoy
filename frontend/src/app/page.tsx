@@ -378,13 +378,6 @@ export default function SatelliteMapWorkspacePage() {
                   <ClipboardList className="h-3.5 w-3.5 text-[#1b5e20]" />
                   <span>บันทึกการทำนาแปลงนี้</span>
                 </Link>
-                <Link
-                  href="/smart-engine"
-                  className="inline-flex items-center gap-1 rounded-md border border-[#d4d8ce] bg-[#fafaf7] px-2.5 py-1 font-semibold text-[#1c241e] hover:border-[#1b5e20] hover:text-[#1b5e20]"
-                >
-                  <FileCheck2 className="h-3.5 w-3.5 text-[#1b5e20]" />
-                  <span>ออกใบรับรอง</span>
-                </Link>
               </div>
             </div>
           </div>

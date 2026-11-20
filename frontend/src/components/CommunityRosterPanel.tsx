@@ -1579,7 +1579,7 @@ export default function CommunityRosterPanel({
                     <th className="px-3.5 py-3">พันธุ์ข้าว</th>
                     <th className="px-3.5 py-3">ประวัติกิจกรรมการทำนา</th>
                     <th className="px-3.5 py-3">ประวัติปัญหาในแปลงนา</th>
-                    <th className="px-3.5 py-3 text-right">ตรวจสอบ / ใบรับรองประวัติ</th>
+                    <th className="px-3.5 py-3 text-right">ตรวจสอบประวัติ</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#e6e8e1] bg-white">
@@ -1661,20 +1661,6 @@ export default function CommunityRosterPanel({
                             >
                               <Eye className="h-3.5 w-3.5 text-[#1b5e20]" />
                               <span>ดูประวัติ</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onOpenCertificate(member.name);
-                                onNotify(
-                                  `เปิดใบรับรองประวัติการเพาะปลูกข้าวของ ${member.name} เรียบร้อยแล้ว`
-                                );
-                              }}
-                              className="inline-flex items-center gap-1 rounded bg-[#1b5e20] px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#144718]"
-                              title="เปิดใบรับรองประวัติการเพาะปลูกข้าวสำหรับนำไปแสดงเมื่อจำหน่ายผลผลิต"
-                            >
-                              <FileCheck2 className="h-3.5 w-3.5" />
-                              <span>ใบรับรอง</span>
                             </button>
                           </div>
                         </td>
@@ -1786,21 +1772,6 @@ export default function CommunityRosterPanel({
                 className="rounded-md border border-[#c5c9be] bg-white px-4 py-2 text-xs font-semibold text-[#3d473f] hover:bg-[#f6f5f0]"
               >
                 ปิดหน้าต่าง
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const targetName = selectedMemberModal.name;
-                  setSelectedMemberModal(null);
-                  onOpenCertificate(targetName);
-                  onNotify(
-                    `เปิดใบรับรองประวัติการเพาะปลูกข้าวของ ${targetName} เรียบร้อยแล้ว`
-                  );
-                }}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#1b5e20] px-4 py-2 text-xs font-bold text-white hover:bg-[#144718]"
-              >
-                <Award className="h-4 w-4" />
-                <span>เปิดใบรับรองประวัติการเพาะปลูกข้าว</span>
               </button>
             </div>
           </div>

@@ -618,11 +618,11 @@ export default function WeatherMarketPanel({
             <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-center">
               <button
                 type="button"
-                onClick={() => onNavigateTab('certificate')}
+                onClick={() => onNavigateTab('map')}
                 className="inline-flex items-center gap-2 rounded-md bg-amber-400 px-4 py-2.5 text-xs font-bold text-[#1c241e] shadow-sm transition hover:bg-amber-300"
               >
-                <FileCheck2 className="h-4 w-4" />
-                <span>เปิดใบรับรองประวัติการเพาะปลูกข้าว</span>
+                <MapPin className="h-4 w-4" />
+                <span>ดูแผนที่พิกัดโรงสีข้าว</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
@@ -1105,14 +1105,6 @@ export default function WeatherMarketPanel({
                 >
                   <MapPin className="h-3.5 w-3.5 text-[#1b5e20]" />
                   <span>ดูพิกัดบนแผนที่</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('certificate')}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[#1b5e20] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#144718]"
-                >
-                  <FileCheck2 className="h-3.5 w-3.5" />
-                  <span>เปิดใบรับรองประวัติการเพาะปลูก</span>
                 </button>
               </div>
             </article>
