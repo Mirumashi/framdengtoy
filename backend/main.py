@@ -581,7 +581,7 @@ PINS_DB: Dict[str, dict] = {
 
 
 def can_actor_approve_pins(actor_role: str) -> bool:
-    return (actor_role or "FARMER").upper() in {"ADMIN", "PRESIDENT", "VICE_PRESIDENT", "MEMBER"}
+    return normalize_role_tier(actor_role) in {"admin", "president", "org_member"}
 
 
 @app.get(
