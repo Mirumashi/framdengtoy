@@ -17,7 +17,8 @@ export default function WeatherPage() {
       community: '/community',
       checklists: '/checklists',
       weather: '/weather',
-      certificate: '/certificate',
+      certificate: '/smart-engine',
+      'smart-engine': '/smart-engine',
     };
     router.push(routeMap[tab] ?? '/');
   };

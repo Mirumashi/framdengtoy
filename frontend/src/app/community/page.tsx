@@ -16,7 +16,7 @@ export default function CommunityPage() {
         currentSession={activeActor}
         onOpenCertificate={(memberLabel) => {
           setStatusBanner(`เปิดใบรับรองประวัติการเพาะปลูกข้าวสำหรับ: ${memberLabel}`);
-          router.push('/certificate');
+          router.push('/smart-engine');
         }}
         onNotify={(msg) => setStatusBanner(msg)}
       />

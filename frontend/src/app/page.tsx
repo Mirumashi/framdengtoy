@@ -15,10 +15,12 @@ import {
   Redo2,
   Search,
   SlidersHorizontal,
+  Store,
   Trash2,
   Undo2,
 } from 'lucide-react';
 import AppShell from '../components/AppShell';
+import VillageServicePinsPanel from '../components/VillageServicePinsPanel';
 import { useThungLom } from '../context/ThungLomContext';
 
 const InteractiveSatelliteMap = dynamic(
@@ -34,14 +36,17 @@ const InteractiveSatelliteMap = dynamic(
 );
 
 type InspectorTab = 'list' | 'edit';
+type IndexViewMode = 'plots-map' | 'service-pins';
 
 export default function SatelliteMapWorkspacePage() {
   const {
+    apiClient,
     activeActor,
     plots,
     selectedPlot,
     hasEditPermission,
     handleSelectPlot,
+    setStatusBanner,
     undoCount,
     redoCount,
     handleAddVertexPin,
@@ -55,6 +60,7 @@ export default function SatelliteMapWorkspacePage() {
     handleSaveManualSize,
   } = useThungLom();
 
+  const [viewMode, setViewMode] = useState<IndexViewMode>('plots-map');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('list');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showAddPlotForm, setShowAddPlotForm] = useState<boolean>(false);
@@ -130,6 +136,44 @@ export default function SatelliteMapWorkspacePage() {
   return (
     <AppShell>
       <div className="space-y-5">
+        {/* สวิตช์สลับมุมมองหลักของหน้า index: แผนที่แปลงนา GIS vs ระบบปักหมุดบริการหมู่บ้าน */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-xl border border-[#d4d8ce] bg-white p-1">
+            <button
+              type="button"
+              onClick={() => setViewMode('plots-map')}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-colors ${
+                viewMode === 'plots-map'
+                  ? 'bg-[#1b5e20] text-white'
+                  : 'text-[#4a554c] hover:bg-[#f4f5f0]'
+              }`}
+            >
+              <MapPin className="h-4 w-4" />
+              <span>แผนที่ดาวเทียมแปลงนาสมาชิก (GIS)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('service-pins')}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-colors ${
+                viewMode === 'service-pins'
+                  ? 'bg-[#1b5e20] text-white'
+                  : 'text-[#4a554c] hover:bg-[#f4f5f0]'
+              }`}
+            >
+              <Store className="h-4 w-4" />
+              <span>ปักหมุดโรงสีข้าวและบริการชุมชน (รถไถ / รถดูดข้าว)</span>
+            </button>
+          </div>
+        </div>
+
+        {viewMode === 'service-pins' ? (
+          <VillageServicePinsPanel
+            currentSession={activeActor}
+            apiClient={apiClient}
+            onNotify={(msg) => setStatusBanner(msg)}
+          />
+        ) : (
+          <>
         {/* แถบสรุปภาพรวมพื้นที่เพาะปลูก (Editorial Hairline KPI Strip) */}
         <section
           aria-label="สรุปข้อมูลพื้นที่เพาะปลูก"
@@ -310,7 +354,7 @@ export default function SatelliteMapWorkspacePage() {
                   <span>บันทึกการทำนาแปลงนี้</span>
                 </Link>
                 <Link
-                  href="/certificate"
+                  href="/smart-engine"
                   className="inline-flex items-center gap-1 rounded-md border border-[#d4d8ce] bg-[#fafaf7] px-2.5 py-1 font-semibold text-[#1c241e] hover:border-[#1b5e20] hover:text-[#1b5e20]"
                 >
                   <FileCheck2 className="h-3.5 w-3.5 text-[#1b5e20]" />
@@ -571,6 +615,8 @@ export default function SatelliteMapWorkspacePage() {
             )}
           </div>
         </section>
+          </>
+        )}
       </div>
     </AppShell>
   );

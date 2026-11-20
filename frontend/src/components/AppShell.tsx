@@ -7,13 +7,13 @@ import {
   CheckCircle2,
   ClipboardList,
   FileCheck2,
+  HelpCircle,
   LogIn,
   LogOut,
   MapPin,
   Menu,
   ShieldCheck,
   Sprout,
-  Store,
   TrendingUp,
   UserCheck,
   Users,
@@ -25,60 +25,58 @@ interface NavGroup {
   groupLabel: string;
   items: {
     href: string;
+    matchPaths?: string[];
     label: string;
     shortDesc: string;
     icon: React.ComponentType<{ className?: string }>;
   }[];
 }
 
+// จัดโครงสร้างหน้าหลัก 5 หน้าอ้างอิงตามสถาปัตยกรรมระบบเดิม (index, community, checklists, weather, smart-engine)
 const NAV_GROUPS: NavGroup[] = [
   {
-    groupLabel: 'พื้นที่และแผนที่',
+    groupLabel: 'แผนที่และพิกัดบริการ',
     items: [
       {
         href: '/',
-        label: 'แผนที่แปลงนา (GIS)',
-        shortDesc: 'ดาวเทียมและขอบเขตแปลงสมาชิก',
+        matchPaths: ['/', '/gis', '/pins'],
+        label: 'แผนที่โรงสีข้าวและบริการชุมชน',
+        shortDesc: 'แปลงนาสมาชิก (GIS) และหมุดบริการ',
         icon: MapPin,
-      },
-      {
-        href: '/pins',
-        label: 'หมุดบริการหมู่บ้าน',
-        shortDesc: 'โรงสี รถไถ รถดูดข้าว',
-        icon: Store,
       },
     ],
   },
   {
-    groupLabel: 'บริหารจัดการกลุ่ม',
+    groupLabel: 'ทะเบียนสมาชิกและแปลงนา',
     items: [
       {
         href: '/community',
-        label: 'ชุมชนและสมาชิก',
-        shortDesc: 'กระดานความรู้และทำเนียบ 28 คน',
+        label: 'ตรวจสอบข้อมูลพื้นที่เพาะปลูก',
+        shortDesc: 'ชุมชนและทำเนียบสมาชิก 28 คน',
         icon: Users,
       },
       {
         href: '/checklists',
-        label: 'บันทึกการทำนา',
-        shortDesc: 'กิจกรรมรายระยะและแจ้งปัญหา',
+        label: 'บันทึกกิจกรรมการทำนาและปัญหา',
+        shortDesc: 'บันทึกกันลืม (Privacy 3 โหมด) & แจ้งปัญหา',
         icon: ClipboardList,
       },
     ],
   },
   {
-    groupLabel: 'ตลาดและเอกสาร',
+    groupLabel: 'ราคา ตลาด และใบรับรอง',
     items: [
       {
         href: '/weather',
-        label: 'ราคาข้าวและอากาศ',
-        shortDesc: 'แนวโน้มราคาและพยากรณ์ดาวเทียม',
+        label: 'แนวโน้มราคาข้าวและสภาพอากาศ',
+        shortDesc: 'ราคาวันนี้/พรุ่งนี้ และดาวเทียมอากาศ',
         icon: TrendingUp,
       },
       {
-        href: '/certificate',
-        label: 'ใบรับรองประวัติข้าว',
-        shortDesc: 'เอกสารยืนยันสำหรับจำหน่ายผลผลิต',
+        href: '/smart-engine',
+        matchPaths: ['/smart-engine', '/certificate'],
+        label: 'ใบรับรองประวัติการเพาะปลูกข้าว',
+        shortDesc: 'เอกสารยืนยันสำหรับนำไปแสดงขายข้าว',
         icon: FileCheck2,
       },
     ],
@@ -87,34 +85,39 @@ const NAV_GROUPS: NavGroup[] = [
 
 const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   '/': {
-    title: 'แผนที่แปลงนาสมาชิก (Satellite GIS)',
-    subtitle: 'ตรวจสอบข้อมูลพื้นที่เพาะปลูกรายแปลง ปักหมุดขอบเขต และจัดการแปลงนาหลายแปลง',
+    title: 'แผนที่โรงสีข้าว บริการชุมชน และแปลงนาสมาชิก (GIS)',
+    subtitle: 'ตรวจสอบข้อมูลพื้นที่เพาะปลูกรายแปลง ปักหมุดขอบเขต และจัดการหมุดโรงสี/รถไถ/รถดูดข้าว',
   },
   '/pins': {
-    title: 'หมุดบริการหมู่บ้าน',
-    subtitle: 'ค้นหาและปักหมุดโรงสีข้าว รถไถ และบริการเกษตรในพื้นที่ใกล้เคียงพร้อมอัตราค่าบริการ',
+    title: 'ระบบปักหมุดโรงสีข้าวและบริการชุมชน',
+    subtitle: 'ค้นหาและปักหมุดโรงสีข้าว รถไถ และรถดูดข้าวเปลือกในพื้นที่ใกล้เคียงพร้อมอัตราค่าบริการ',
   },
   '/community': {
-    title: 'ชุมชนและทำเนียบสมาชิก (28 คน)',
-    subtitle: 'แลกเปลี่ยนองค์ความรู้และตรวจสอบจำนวนพื้นที่เพาะปลูกของสมาชิกรายบุคคล',
+    title: 'ตรวจสอบข้อมูลพื้นที่เพาะปลูก (28 คน) และชุมชน',
+    subtitle: 'แลกเปลี่ยนองค์ความรู้และตรวจสอบจำนวนพื้นที่เพาะปลูกและประวัติของสมาชิกรายบุคคล',
   },
   '/checklists': {
-    title: 'บันทึกกิจกรรมการทำนาและแจ้งปัญหา',
-    subtitle: 'บันทึกกิจกรรมตามระยะการเพาะปลูก ตั้งค่าความเป็นส่วนตัว 3 โหมด และแยกแจ้งปัญหา 2 ช่องทาง',
+    title: 'บันทึกกิจกรรมการทำนาและประวัติปัญหา',
+    subtitle: 'บันทึกกิจกรรมการทำนาตามระยะการเพาะปลูก ตั้งค่าความเป็นส่วนตัว 3 โหมด และแยกแจ้งปัญหา 2 ช่องทาง',
   },
   '/weather': {
     title: 'แนวโน้มราคาข้าวและสภาพอากาศดาวเทียม',
     subtitle: 'ติดตามราคารับซื้อข้าวเปลือกวันนี้และวันพรุ่งนี้ พร้อมข้อมูลพยากรณ์อากาศบ้านทุ่งล้อม ม.9',
   },
+  '/smart-engine': {
+    title: 'ใบรับรองประวัติการเพาะปลูกข้าว',
+    subtitle: 'สร้างและพิมพ์ใบรับรองประวัติการเพาะปลูกข้าวสำหรับนำไปแสดงเมื่อจำหน่ายผลผลิต',
+  },
   '/certificate': {
     title: 'ใบรับรองประวัติการเพาะปลูกข้าว',
-    subtitle: 'สร้างและพิมพ์เอกสารรับรองประวัติการเพาะปลูกสำหรับนำไปแสดงเมื่อจำหน่ายผลผลิต',
+    subtitle: 'สร้างและพิมพ์ใบรับรองประวัติการเพาะปลูกข้าวสำหรับนำไปแสดงเมื่อจำหน่ายผลผลิต',
   },
 };
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const {
     activeActor,
@@ -129,7 +132,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const SidebarContent = (
     <div className="flex h-full flex-col justify-between bg-white">
-      {/* ส่วนหัวแบรนด์ประจำกลุ่ม */}
       <div>
         <div className="flex items-center justify-between border-b border-[#e6e8e1] px-5 py-4">
           <Link href="/" className="flex items-center gap-2.5">
@@ -155,7 +157,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
 
-        {/* เมนูนำทางจัดกลุ่มตามงานจริง */}
         <nav aria-label="เมนูหลัก" className="space-y-5 px-3 py-4">
           {NAV_GROUPS.map((group) => (
             <div key={group.groupLabel}>
@@ -165,7 +166,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               <ul className="space-y-1">
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const isActive = pathname === item.href;
+                  const isActive = item.matchPaths
+                    ? item.matchPaths.includes(pathname)
+                    : pathname === item.href;
                   return (
                     <li key={item.href}>
                       <Link
@@ -204,11 +207,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
       </div>
 
-      {/* ส่วนท้าย Sidebar: บัญชีผู้ใช้ปัจจุบัน + สลับบทบาท + เข้า/ออกจากระบบ */}
+      {/* ส่วนท้าย Sidebar: สลับบทบาท 5 ระดับ + เข้าสู่ระบบ / ออกจากระบบ */}
       <div className="border-t border-[#e6e8e1] bg-[#fafaf7] p-3.5">
         <div className="flex items-center gap-2 text-[11px] font-semibold text-[#4a554c]">
           <UserCheck className="h-3.5 w-3.5 text-[#1b5e20]" />
-          <span>บัญชีที่ใช้งานอยู่</span>
+          <span>บัญชีที่ใช้งานอยู่ (5 บทบาท)</span>
         </div>
         <select
           id="actor-role-switcher"
@@ -250,12 +253,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen bg-[#f6f5f0] text-[#1c241e]">
-      {/* แถบเมนูด้านซ้ายสำหรับหน้าจอเดสก์ท็อป */}
       <aside className="hidden w-64 shrink-0 border-r border-[#dde0d8] bg-white lg:fixed lg:inset-y-0 lg:left-0 lg:block print:hidden">
         {SidebarContent}
       </aside>
 
-      {/* ลิ้นชักเมนูสำหรับมือถือ/แท็บเล็ต */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden print:hidden">
           <div
@@ -268,9 +269,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* พื้นที่เนื้อหาหลักฝั่งขวา */}
       <div className="flex min-w-0 flex-1 flex-col lg:pl-64 print:pl-0">
-        {/* แถบหัวเรื่องบางกระชับ (Slim Context Bar) */}
         <header className="sticky top-0 z-30 border-b border-[#dde0d8] bg-white/95 backdrop-blur-sm print:hidden">
           <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-4 px-4 py-3 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
@@ -292,10 +291,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
 
-            {/* ป้ายสิทธิ์การเข้าถึงแปลงปัจจุบัน */}
-            <div className="hidden shrink-0 items-center gap-2 md:flex">
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setGuideOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#d4d8ce] bg-[#fafaf7] px-2.5 py-1.5 text-xs font-semibold text-[#3d473f] transition-colors hover:bg-[#eef1ea]"
+              >
+                <HelpCircle className="h-3.5 w-3.5 text-[#1b5e20]" />
+                <span className="hidden sm:inline">คู่มือการใช้งาน</span>
+              </button>
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold ${
+                className={`hidden items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold md:inline-flex ${
                   hasEditPermission
                     ? 'border-[#b7d9bf] bg-[#edf5ef] text-[#144718]'
                     : 'border-[#e4d5b7] bg-[#fdf8ed] text-[#7c5615]'
@@ -303,13 +309,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
                 <span>
-                  {hasEditPermission ? 'สิทธิ์เจ้าของแปลง / แอดมิน' : 'โหมดผู้เข้าชม (อ่านอย่างเดียว)'}
+                  {hasEditPermission ? 'สิทธิ์เจ้าของแปลง / แอดมิน' : 'โหมดผู้เข้าชม'}
                 </span>
               </span>
             </div>
           </div>
 
-          {/* แถบสถานะการทำงานแบบบางกระชับ */}
           <div className="border-t border-[#eef0e9] bg-[#f8faf7] px-4 py-1.5 sm:px-6">
             <div className="mx-auto flex max-w-[1400px] items-center gap-2 text-xs text-[#2c4a30]">
               <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#1b5e20]" />
@@ -318,11 +323,60 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {/* พื้นที่แสดงเนื้อหาของแต่ละหน้า */}
         <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6">
           {children}
         </main>
       </div>
+
+      {/* โมดอลคู่มือการใช้งานระบบ 5 โมดูล */}
+      {guideOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1c241e]/45 p-4 print:hidden">
+          <div className="w-full max-w-lg rounded-xl border border-[#d4d8ce] bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#e6e8e1] pb-3">
+              <div className="flex items-center gap-2">
+                <HelpCircle className="h-5 w-5 text-[#1b5e20]" />
+                <h2 className="font-heading text-base font-bold text-[#1c241e]">
+                  คู่มือการใช้งานระบบสารสนเทศบ้านทุ่งล้อม ม.9
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGuideOpen(false)}
+                className="rounded-md p-1 text-[#5a665c] hover:bg-[#f1f2ec]"
+                aria-label="ปิดคู่มือ"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <ul className="mt-4 space-y-2.5 text-xs leading-relaxed text-[#3d473f]">
+              <li>
+                <strong>1. แผนที่โรงสีข้าวและบริการชุมชน (/):</strong> แสดงแปลงนาสมาชิกทุกคนบนภาพถ่ายดาวเทียมจริง คลิกเลือกแปลง ลากหมุดมุมแปลง หรือสลับไปยังมุมมองปักหมุดบริการหมู่บ้าน (โรงสี รถไถ รถดูดข้าว)
+              </li>
+              <li>
+                <strong>2. ตรวจสอบข้อมูลพื้นที่เพาะปลูก (/community):</strong> ดูทำเนียบสมาชิก 28 คน ค้นหาจำนวนไร่ แลกเปลี่ยนองค์ความรู้ และส่งออกรายงาน CSV
+              </li>
+              <li>
+                <strong>3. บันทึกกิจกรรมการทำนาและปัญหา (/checklists):</strong> บันทึกการทำนาตามระยะ ปรับความเป็นส่วนตัวได้ 3 โหมด และแยกแจ้งปัญหาถึงกลุ่มหรือแอดมิน
+              </li>
+              <li>
+                <strong>4. แนวโน้มราคาข้าวและสภาพอากาศ (/weather):</strong> ตรวจสอบราคาข้าวเปลือกวันนี้/พรุ่งนี้ 5 พันธุ์ พร้อมพยากรณ์อากาศดาวเทียมสด
+              </li>
+              <li>
+                <strong>5. ใบรับรองประวัติการเพาะปลูกข้าว (/smart-engine):</strong> ออกเอกสารรับรองประวัติการเพาะปลูกสำหรับพิมพ์ PDF นำไปแสดงเมื่อจำหน่ายผลผลิต
+              </li>
+            </ul>
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setGuideOpen(false)}
+                className="rounded-lg bg-[#1b5e20] px-4 py-2 text-xs font-semibold text-white hover:bg-[#144718]"
+              >
+                เข้าใจแล้ว เริ่มใช้งาน
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
