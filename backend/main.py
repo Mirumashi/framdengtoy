@@ -21,6 +21,9 @@ from backend.schemas import (
     FarmPlotSizeManualUpdate,
     IssueReportCreate,
     IssueReportResponse,
+    ServicePinApprovalUpdate,
+    ServicePinCreate,
+    ServicePinResponse,
 )
 
 app = FastAPI(
@@ -389,3 +392,158 @@ def list_issues(target_audience: Optional[str] = Query(default=None)) -> List[di
     if target_audience and target_audience != "ALL":
         items = [i for i in items if i["target_audience"] == target_audience]
     return items
+
+
+PIN_CATEGORY_LABELS = {
+    "MILL": "โรงสีข้าวแต่ละแห่ง",
+    "TRACTOR": "รถไถรับจ้าง",
+    "SUCTION": "รถดูดข้าวเปลือก",
+    "OTHER": "บริการชุมชนอื่นๆ",
+}
+
+PINS_DB: Dict[str, dict] = {
+    "pin-mill-01": {
+        "id": "pin-mill-01",
+        "category": "MILL",
+        "category_label": "โรงสีข้าวแต่ละแห่ง",
+        "name": "โรงสีข้าวสหกรณ์บ้านทุ่งล้อม ม.9",
+        "owner_name": "คณะกรรมการกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9",
+        "phone": "081-234-5601",
+        "price_rate": "รับซื้อ 12,000 บาท / ตัน (กข43)",
+        "description": "รับซื้อข้าวเปลือกและเมล็ดพันธุ์จากสมาชิกกลุ่ม ม.9 ให้ราคาพิเศษเมื่อแสดงใบรับรองประวัติการเพาะปลูกข้าว",
+        "lat": 19.3182,
+        "lng": 99.9845,
+        "photo_url": "",
+        "approval_status": "APPROVED",
+        "created_by": "นายอานุก (ประธานกลุ่ม)",
+        "approved_by": "นายอานุก (ประธานกลุ่ม)",
+        "created_at": "2026-10-15",
+    },
+    "pin-tractor-01": {
+        "id": "pin-tractor-01",
+        "category": "TRACTOR",
+        "category_label": "รถไถรับจ้าง",
+        "name": "รถไถคูโบต้า 50 แรงม้า (พี่หนาน ม.9)",
+        "owner_name": "นายสมชาย ใจดี",
+        "phone": "089-554-1122",
+        "price_rate": "500 บาท / ชั่วโมง",
+        "description": "บริการไถดะ ไถแปร ตีเทือก และปรับระดับหน้าดินในพื้นที่ใกล้เคียงบ้านทุ่งล้อม ม.9",
+        "lat": 19.3171,
+        "lng": 99.9858,
+        "photo_url": "",
+        "approval_status": "APPROVED",
+        "created_by": "นายวัชรา เดชอุปการ",
+        "approved_by": "นายวัชรา เดชอุปการ",
+        "created_at": "2026-10-18",
+    },
+    "pin-suction-01": {
+        "id": "pin-suction-01",
+        "category": "SUCTION",
+        "category_label": "รถดูดข้าวเปลือก",
+        "name": "รถดูดข้าวและเป่าทำความสะอาด (ลุงคำ ม.9)",
+        "owner_name": "นายคำมูล รักษ์นา",
+        "phone": "086-771-3344",
+        "price_rate": "600 บาท / ชั่วโมง",
+        "description": "บริการดูดข้าวเปลือกขึ้นรถบรรทุกหรือขึ้นยุ้งฉางในพื้นที่ใกล้เคียง รวดเร็ว สะอาด ลดเมล็ดข้าวแตกหัก",
+        "lat": 19.3163,
+        "lng": 99.9871,
+        "photo_url": "",
+        "approval_status": "APPROVED",
+        "created_by": "นายสมศักดิ์ รักนา",
+        "approved_by": "นายสมศักดิ์ รักนา",
+        "created_at": "2026-10-20",
+    },
+}
+
+
+def can_actor_approve_pins(actor_role: str) -> bool:
+    return (actor_role or "FARMER").upper() in {"ADMIN", "PRESIDENT", "VICE_PRESIDENT", "MEMBER"}
+
+
+@app.get(
+    "/api/v1/pins",
+    response_model=List[ServicePinResponse],
+    tags=["Village Service Pins & Approval Queue"],
+)
+def list_service_pins(
+    category: Optional[str] = Query(default=None),
+    approval_status: Optional[str] = Query(default=None),
+) -> List[dict]:
+    items = list(PINS_DB.values())
+    if category and category != "ALL":
+        items = [p for p in items if p["category"] == category]
+    if approval_status and approval_status != "ALL":
+        items = [p for p in items if p["approval_status"] == approval_status]
+    return items
+
+
+@app.post(
+    "/api/v1/pins",
+    response_model=ServicePinResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Village Service Pins & Approval Queue"],
+)
+def create_service_pin(
+    payload: ServicePinCreate,
+    x_actor_role: str = Header(default="FARMER"),
+    x_actor_name: str = Header(default="สมาชิกกลุ่มบ้านทุ่งล้อม ม.9"),
+) -> dict:
+    pin_id = f"pin-{int(time.time() * 1000)}"
+    auto_approved = can_actor_approve_pins(x_actor_role)
+    record = payload.model_dump()
+    record.update(
+        {
+            "id": pin_id,
+            "category_label": PIN_CATEGORY_LABELS.get(payload.category, "บริการชุมชนอื่นๆ"),
+            "approval_status": "APPROVED" if auto_approved else "PENDING",
+            "created_by": x_actor_name,
+            "approved_by": x_actor_name if auto_approved else None,
+            "created_at": date.today().isoformat(),
+        }
+    )
+    PINS_DB[pin_id] = record
+    return record
+
+
+@app.patch(
+    "/api/v1/pins/{pin_id}/approval",
+    response_model=ServicePinResponse,
+    tags=["Village Service Pins & Approval Queue"],
+)
+def approve_or_reject_service_pin(
+    pin_id: str,
+    payload: ServicePinApprovalUpdate,
+    x_actor_role: str = Header(default="FARMER"),
+    x_actor_name: str = Header(default="แอดมินระบบ"),
+) -> dict:
+    if not can_actor_approve_pins(x_actor_role):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="เฉพาะแอดมิน ประธาน รองประธาน และสมาชิกกลุ่มหลักเท่านั้นที่สามารถอนุมัติหมุดบริการหมู่บ้านได้",
+        )
+    pin = PINS_DB.get(pin_id)
+    if not pin:
+        raise HTTPException(status_code=404, detail="ไม่พบหมุดบริการที่ระบุ")
+    pin["approval_status"] = payload.approval_status
+    pin["approved_by"] = x_actor_name
+    return pin
+
+
+@app.delete(
+    "/api/v1/pins/{pin_id}",
+    tags=["Village Service Pins & Approval Queue"],
+)
+def delete_service_pin(
+    pin_id: str,
+    x_actor_role: str = Header(default="FARMER"),
+) -> dict:
+    if not can_actor_approve_pins(x_actor_role):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="เฉพาะแอดมิน ประธาน รองประธาน และสมาชิกกลุ่มหลักเท่านั้นที่สามารถลบหมุดบริการได้",
+        )
+    if pin_id not in PINS_DB:
+        raise HTTPException(status_code=404, detail="ไม่พบหมุดบริการที่ต้องการลบ")
+    del PINS_DB[pin_id]
+    return {"deleted": True, "pin_id": pin_id}
+

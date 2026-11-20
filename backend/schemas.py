@@ -112,3 +112,33 @@ class IssueReportResponse(IssueReportCreate):
     target_label: str
     status: str = "กำลังติดตาม"
     likes: int = 0
+
+
+PinCategoryType = Literal["MILL", "TRACTOR", "SUCTION", "OTHER"]
+PinApprovalStatus = Literal["APPROVED", "PENDING", "REJECTED"]
+
+
+class ServicePinCreate(BaseModel):
+    category: PinCategoryType = Field(default="TRACTOR")
+    name: str = Field(..., min_length=2, max_length=200)
+    owner_name: str = Field(..., min_length=2, max_length=150)
+    phone: str = Field(default="", max_length=40)
+    price_rate: str = Field(..., min_length=2, max_length=120)
+    description: str = Field(..., min_length=2, max_length=1000)
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lng: float = Field(..., ge=-180.0, le=180.0)
+    photo_url: Optional[str] = Field(default="")
+
+
+class ServicePinApprovalUpdate(BaseModel):
+    approval_status: PinApprovalStatus
+
+
+class ServicePinResponse(ServicePinCreate):
+    id: str
+    category_label: str
+    approval_status: PinApprovalStatus
+    created_by: str
+    approved_by: Optional[str] = None
+    created_at: str
+

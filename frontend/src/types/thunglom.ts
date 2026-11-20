@@ -9,7 +9,29 @@ export type HistoryVisibilityMode = 'PUBLIC_ALL' | 'PRIVATE_ALL' | 'SELECTIVE';
 
 export type IssueTargetAudience = 'GROUP_ORG' | 'SYSTEM_ADMIN';
 
+export type PinCategory = 'MILL' | 'TRACTOR' | 'SUCTION' | 'OTHER';
+
+export type PinApprovalStatus = 'APPROVED' | 'PENDING' | 'REJECTED';
+
 export type LatLngTuple = [number, number];
+
+export interface VillageServicePin {
+  id: string;
+  category: PinCategory;
+  categoryLabel: string;
+  name: string;
+  ownerName: string;
+  phone: string;
+  priceRate: string;
+  description: string;
+  lat: number;
+  lng: number;
+  photoUrl?: string;
+  approvalStatus: PinApprovalStatus;
+  createdBy: string;
+  approvedBy?: string | null;
+  createdAt: string;
+}
 
 export interface ActorSession {
   userId: string;
@@ -306,6 +328,101 @@ export function canViewActivityLog(
   return Boolean(log.isPublic);
 }
 
+export function canApproveServicePins(actor: ActorSession): boolean {
+  return ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT', 'MEMBER'].includes(actor.role);
+}
+
+export const PIN_CATEGORY_META: Record<
+  PinCategory,
+  { label: string; color: string; badgeBg: string; badgeText: string; badgeBorder: string }
+> = {
+  MILL: {
+    label: 'โรงสีข้าวแต่ละแห่ง',
+    color: '#047857',
+    badgeBg: 'bg-emerald-50',
+    badgeText: 'text-emerald-900',
+    badgeBorder: 'border-emerald-200',
+  },
+  TRACTOR: {
+    label: 'รถไถรับจ้าง',
+    color: '#b45309',
+    badgeBg: 'bg-amber-50',
+    badgeText: 'text-amber-900',
+    badgeBorder: 'border-amber-200',
+  },
+  SUCTION: {
+    label: 'รถดูดข้าวเปลือก',
+    color: '#4338ca',
+    badgeBg: 'bg-indigo-50',
+    badgeText: 'text-indigo-900',
+    badgeBorder: 'border-indigo-200',
+  },
+  OTHER: {
+    label: 'บริการชุมชนอื่นๆ',
+    color: '#be123c',
+    badgeBg: 'bg-rose-50',
+    badgeText: 'text-rose-900',
+    badgeBorder: 'border-rose-200',
+  },
+};
+
+export const INITIAL_SERVICE_PINS: VillageServicePin[] = [
+  {
+    id: 'pin-mill-01',
+    category: 'MILL',
+    categoryLabel: 'โรงสีข้าวแต่ละแห่ง',
+    name: 'โรงสีข้าวสหกรณ์บ้านทุ่งล้อม ม.9',
+    ownerName: 'คณะกรรมการกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9',
+    phone: '081-234-5601',
+    priceRate: 'รับซื้อ 12,000 บาท / ตัน (กข43)',
+    description:
+      'รับซื้อข้าวเปลือกและเมล็ดพันธุ์จากสมาชิกกลุ่ม ม.9 ให้ราคาพิเศษเมื่อแสดงใบรับรองประวัติการเพาะปลูกข้าว',
+    lat: 19.3182,
+    lng: 99.9845,
+    photoUrl: '',
+    approvalStatus: 'APPROVED',
+    createdBy: 'นายสมศักดิ์ รักนา (เจ้าของแปลง ม.9)',
+    approvedBy: 'นายสมศักดิ์ รักนา (เจ้าของแปลง ม.9)',
+    createdAt: '2026-10-15',
+  },
+  {
+    id: 'pin-tractor-01',
+    category: 'TRACTOR',
+    categoryLabel: 'รถไถรับจ้าง',
+    name: 'รถไถคูโบต้า 50 แรงม้า (พี่หนาน ม.9)',
+    ownerName: 'นายสมชาย ใจดี',
+    phone: '089-554-1122',
+    priceRate: '500 บาท / ชั่วโมง',
+    description:
+      'บริการไถดะ ไถแปร ตีเทือก และปรับระดับหน้าดินในพื้นที่ใกล้เคียงบ้านทุ่งล้อม ม.9',
+    lat: 19.3171,
+    lng: 99.9858,
+    photoUrl: '',
+    approvalStatus: 'APPROVED',
+    createdBy: 'แอดมินส่วนกลาง (ผู้ดูแลระบบสารสนเทศ)',
+    approvedBy: 'แอดมินส่วนกลาง (ผู้ดูแลระบบสารสนเทศ)',
+    createdAt: '2026-10-18',
+  },
+  {
+    id: 'pin-suction-01',
+    category: 'SUCTION',
+    categoryLabel: 'รถดูดข้าวเปลือก',
+    name: 'รถดูดข้าวและเป่าทำความสะอาด (ลุงคำ ม.9)',
+    ownerName: 'นายคำมูล รักษ์นา',
+    phone: '086-771-3344',
+    priceRate: '600 บาท / ชั่วโมง',
+    description:
+      'บริการดูดข้าวเปลือกขึ้นรถบรรทุกหรือขึ้นยุ้งฉางในพื้นที่ใกล้เคียง รวดเร็ว สะอาด ลดเมล็ดข้าวแตกหัก',
+    lat: 19.3163,
+    lng: 99.9871,
+    photoUrl: '',
+    approvalStatus: 'APPROVED',
+    createdBy: 'นายสมศักดิ์ รักนา (เจ้าของแปลง ม.9)',
+    approvedBy: 'นายสมศักดิ์ รักนา (เจ้าของแปลง ม.9)',
+    createdAt: '2026-10-20',
+  },
+];
+
 export class ThungLomApiClient {
   constructor(private readonly baseUrl: string = 'http://localhost:8000') {}
 
@@ -533,6 +650,82 @@ export class ThungLomApiClient {
       return { data: { ...fallbackReport, ...remoteData }, syncedWithBackend: true };
     } catch {
       return { data: fallbackReport, syncedWithBackend: false };
+    }
+  }
+
+  async createServicePin(
+    payload: Omit<
+      VillageServicePin,
+      'id' | 'categoryLabel' | 'approvalStatus' | 'createdBy' | 'approvedBy' | 'createdAt'
+    >,
+    actor: ActorSession
+  ): Promise<{ data: VillageServicePin; syncedWithBackend: boolean }> {
+    const autoApprove = canApproveServicePins(actor);
+    const fallbackPin: VillageServicePin = {
+      ...payload,
+      id: `pin-${Date.now().toString().slice(-6)}`,
+      categoryLabel: PIN_CATEGORY_META[payload.category]?.label ?? 'บริการชุมชนอื่นๆ',
+      approvalStatus: autoApprove ? 'APPROVED' : 'PENDING',
+      createdBy: actor.name,
+      approvedBy: autoApprove ? actor.name : null,
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/pins`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Actor-Role': actor.role,
+          'X-Actor-Name': actor.name,
+        },
+        body: JSON.stringify({
+          category: payload.category,
+          name: payload.name,
+          owner_name: payload.ownerName,
+          phone: payload.phone,
+          price_rate: payload.priceRate,
+          description: payload.description,
+          lat: payload.lat,
+          lng: payload.lng,
+          photo_url: payload.photoUrl ?? '',
+        }),
+      });
+      if (!res.ok) {
+        return { data: fallbackPin, syncedWithBackend: false };
+      }
+      const remote = (await res.json()) as Record<string, unknown>;
+      return {
+        data: {
+          ...fallbackPin,
+          id: String(remote.id ?? fallbackPin.id),
+          approvalStatus: (remote.approval_status as PinApprovalStatus) ?? fallbackPin.approvalStatus,
+        },
+        syncedWithBackend: true,
+      };
+    } catch {
+      return { data: fallbackPin, syncedWithBackend: false };
+    }
+  }
+
+  async updateServicePinApproval(
+    pinId: string,
+    approvalStatus: PinApprovalStatus,
+    actor: ActorSession
+  ): Promise<{ syncedWithBackend: boolean }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/pins/${encodeURIComponent(pinId)}/approval`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Actor-Role': actor.role,
+          'X-Actor-Name': actor.name,
+        },
+        body: JSON.stringify({ approval_status: approvalStatus }),
+      });
+      return { syncedWithBackend: res.ok };
+    } catch {
+      return { syncedWithBackend: false };
     }
   }
 }

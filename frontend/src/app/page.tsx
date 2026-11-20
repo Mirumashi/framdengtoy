@@ -35,6 +35,7 @@ import {
   canManagePlot,
   canViewActivityLog,
 } from '../types/thunglom';
+import VillageServicePinsPanel from '../components/VillageServicePinsPanel';
 
 const apiClient = new ThungLomApiClient('http://localhost:8000');
 
@@ -1268,6 +1269,13 @@ export default function ThungLomDashboardPage() {
             </div>
           </div>
         </section>
+
+        {/* ส่วนที่ 3: ระบบปักหมุดโรงสีข้าวและบริการชุมชนในหมู่บ้าน (รถไถ / รถดูดข้าว + คิวอนุมัติ) */}
+        <VillageServicePinsPanel
+          currentSession={activeActor}
+          apiClient={apiClient}
+          onNotify={(msg) => setStatusBanner(msg)}
+        />
       </main>
     </div>
   );
