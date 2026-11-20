@@ -44,7 +44,7 @@ interface InteractiveSatelliteMapProps {
   ) => Promise<void>;
 }
 
-type BasemapType = 'satellite' | 'street';
+type BasemapType = 'google-hybrid' | 'esri-satellite' | 'street';
 
 export default function InteractiveSatelliteMap({
   plots,
@@ -67,7 +67,7 @@ export default function InteractiveSatelliteMap({
   const servicePinsLayerRef = useRef<L.LayerGroup | null>(null);
   const lastFocusedPlotIdRef = useRef<string | null>(null);
 
-  const [basemap, setBasemap] = useState<BasemapType>('satellite');
+  const [basemap, setBasemap] = useState<BasemapType>('google-hybrid');
   const [ownerFilter, setOwnerFilter] = useState<string>('ALL');
   const [showServicePins, setShowServicePins] = useState<boolean>(true);
   const [showAllLabels, setShowAllLabels] = useState<boolean>(true);
@@ -164,6 +164,7 @@ export default function InteractiveSatelliteMap({
     const map = L.map(mapContainerRef.current, {
       center: [19.3142, 99.9845],
       zoom: 15,
+      maxZoom: 21,
       zoomControl: true,
       attributionControl: true,
     });
@@ -200,7 +201,7 @@ export default function InteractiveSatelliteMap({
     };
   }, []);
 
-  // 2. สลับชั้นภาพพื้นหลัง (ดาวเทียม / ถนน)
+  // 2. สลับชั้นภาพพื้นหลัง (ตั้งค่า maxNativeZoom ป้องกันบัค "Map data not yet available" เมื่อซูมใกล้มาก)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -209,19 +210,32 @@ export default function InteractiveSatelliteMap({
       map.removeLayer(tileLayerRef.current);
     }
 
-    const tileUrl =
-      basemap === 'satellite'
-        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-        : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+    const tileConfig: Record<
+      BasemapType,
+      { url: string; maxNativeZoom: number; attribution: string }
+    > = {
+      'google-hybrid': {
+        url: 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+        maxNativeZoom: 19,
+        attribution: '&copy; Google Satellite — ภาพถ่ายดาวเทียมความละเอียดสูง บ้านทุ่งล้อม ม.9',
+      },
+      'esri-satellite': {
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        maxNativeZoom: 17,
+        attribution: 'Tiles &copy; Esri — ภาพถ่ายดาวเทียมบ้านทุ่งล้อม หมู่ที่ 9',
+      },
+      street: {
+        url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+        maxNativeZoom: 18,
+        attribution: '&copy; OpenStreetMap contributors',
+      },
+    };
 
-    const attribution =
-      basemap === 'satellite'
-        ? 'Tiles &copy; Esri — ภาพถ่ายดาวเทียมบ้านทุ่งล้อม หมู่ที่ 9'
-        : '&copy; OpenStreetMap contributors';
-
-    tileLayerRef.current = L.tileLayer(tileUrl, {
-      maxZoom: 19,
-      attribution,
+    const cfg = tileConfig[basemap];
+    tileLayerRef.current = L.tileLayer(cfg.url, {
+      maxNativeZoom: cfg.maxNativeZoom,
+      maxZoom: 21,
+      attribution: cfg.attribution,
     }).addTo(map);
   }, [basemap]);
 
@@ -760,27 +774,38 @@ export default function InteractiveSatelliteMap({
         <div className="absolute right-2.5 top-2.5 z-[400] inline-flex rounded-lg border border-[#cfd4c9] bg-white/95 p-0.5 shadow-sm backdrop-blur-xs">
           <button
             type="button"
-            onClick={() => setBasemap('satellite')}
+            onClick={() => setBasemap('google-hybrid')}
             className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-              basemap === 'satellite'
+              basemap === 'google-hybrid'
                 ? 'bg-[#1b5e20] text-white'
                 : 'text-[#3d473f] hover:bg-[#f1f2ec]'
             }`}
           >
             <Satellite className="h-3.5 w-3.5" />
-            <span>ดาวเทียม</span>
+            <span>ดาวเทียมชัด</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setBasemap('esri-satellite')}
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+              basemap === 'esri-satellite'
+                ? 'bg-[#1b5e20] text-white'
+                : 'text-[#3d473f] hover:bg-[#f1f2ec]'
+            }`}
+          >
+            <span>Esri</span>
           </button>
           <button
             type="button"
             onClick={() => setBasemap('street')}
-            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition ${
               basemap === 'street'
                 ? 'bg-[#1b5e20] text-white'
                 : 'text-[#3d473f] hover:bg-[#f1f2ec]'
             }`}
           >
             <MapIcon className="h-3.5 w-3.5" />
-            <span>แผนที่ถนน</span>
+            <span>ถนน</span>
           </button>
         </div>
 
