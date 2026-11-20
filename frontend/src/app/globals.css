@@ -5,19 +5,77 @@
 :root {
   --surface-paper: #f6f5f0;
   --surface-card: #ffffff;
+  --surface-subtle: #f1f2ec;
   --ink-primary: #1c241e;
   --ink-secondary: #4a554c;
-  --border-hairline: #d8dad3;
+  --ink-muted: #667268;
+  --border-hairline: #dde0d8;
   --accent-paddy: #1b5e20;
+  --accent-paddy-hover: #144718;
   --accent-grain: #8d6e63;
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 body {
   font-family: 'Sarabun', 'IBM Plex Sans Thai', sans-serif;
   background-color: var(--surface-paper);
   color: var(--ink-primary);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
 }
 
-h1, h2, h3, h4, .font-heading {
+h1,
+h2,
+h3,
+h4,
+.font-heading {
   font-family: 'IBM Plex Sans Thai', 'Sarabun', sans-serif;
+  letter-spacing: -0.01em;
+}
+
+/* Keyboard accessibility focus states (WCAG AA/AAA) */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent-paddy);
+  outline-offset: 2px;
+}
+
+/* Subtle custom scrollbars for panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c8cdc2;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9fa89a;
+}
+
+/* Refined Leaflet tooltips & popups matching Editorial Agri-Tech */
+.leaflet-tooltip.thunglom-plot-tooltip {
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #cfd4c9;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(28, 36, 30, 0.12);
+  padding: 6px 10px;
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: 10px;
+  border: 1px solid #d8dcd3;
+  box-shadow: 0 6px 20px rgba(28, 36, 30, 0.14);
 }

@@ -491,10 +491,10 @@ export default function InteractiveSatelliteMap({
       </div>
 
       {/* กล่องแสดงแผนที่ดาวเทียม Leaflet จริง */}
-      <div className="relative overflow-hidden rounded-lg border border-[#b8beb2] shadow-inner">
+      <div className="relative overflow-hidden rounded-lg border border-[#cfd4c9]">
         <div
           ref={mapContainerRef}
-          className={`h-[380px] w-full z-0 ${isClickToPinMode ? 'cursor-crosshair' : ''}`}
+          className={`h-[480px] w-full z-0 ${isClickToPinMode ? 'cursor-crosshair' : ''}`}
           aria-label="แผนที่ดาวเทียมแสดงแปลงนาของสมาชิกกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม หมู่ที่ 9"
         />
 
