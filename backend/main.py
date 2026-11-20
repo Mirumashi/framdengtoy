@@ -33,19 +33,26 @@ app = FastAPI(
     ),
 )
 
+NEXTJS_CORS_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:8000",
+    "*",
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=NEXTJS_CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# In-memory store pre-seeded for immediate execution (can be swapped with SQLAlchemy session)
+# In-memory store pre-seeded for immediate execution with Next.js frontend (can be swapped with SQLAlchemy session)
 PLOTS_DB: Dict[str, dict] = {
     "plot-01": {
         "id": "plot-01",
-        "name": "แปลงต้นแบบประธานอานุก (ทุ่งล้อมเหนือ)",
+        "name": "แปลงที่ 1: แปลงต้นแบบประธานอานุก (ทุ่งล้อมเหนือ)",
         "member_id": "TL-PRE-01",
         "owner_name": "นายอานุก (ประธานกลุ่ม)",
         "owner_role": "ประธานกลุ่ม",
@@ -60,7 +67,43 @@ PLOTS_DB: Dict[str, dict] = {
         "lock_frame_on_manual_size": False,
         "manual_size_note": "",
         "history_visibility": "PUBLIC_ALL",
-    }
+    },
+    "plot-02": {
+        "id": "plot-02",
+        "name": "แปลงที่ 2: แปลงขยายพันธุ์ข้าวเหนียว กข6 (คลองชลประทาน)",
+        "member_id": "TL-PRE-01",
+        "owner_name": "นายอานุก (ประธานกลุ่ม)",
+        "owner_role": "ประธานกลุ่ม",
+        "rice_variety": "RD6",
+        "color": "#2563eb",
+        "rai": 12,
+        "ngan": 1,
+        "wah": 20,
+        "decimal_rai": 12.3,
+        "area_sqm": 19680.0,
+        "points": [[18.2335, 100.1880], [18.2355, 100.1880], [18.2355, 100.1912], [18.2335, 100.1912]],
+        "lock_frame_on_manual_size": True,
+        "manual_size_note": "อ้างอิงขนาดตามโฉนดเลขที่ 4821 (ล็อกกรอบหมุดแผนที่คงเดิม)",
+        "history_visibility": "SELECTIVE",
+    },
+    "plot-03": {
+        "id": "plot-03",
+        "name": "แปลงนาสมาชิก: แปลงข้าวหอมมะลิ 105 (ท้ายหมู่บ้าน ม.9)",
+        "member_id": "TL-MEM-09",
+        "owner_name": "นางสาวมะลิ บ้านทุ่งล้อม",
+        "owner_role": "สมาชิกกลุ่ม",
+        "rice_variety": "KDML105",
+        "color": "#d97706",
+        "rai": 9,
+        "ngan": 0,
+        "wah": 0,
+        "decimal_rai": 9.0,
+        "area_sqm": 14400.0,
+        "points": [[18.2310, 100.1850], [18.2330, 100.1850], [18.2330, 100.1875], [18.2310, 100.1875]],
+        "lock_frame_on_manual_size": False,
+        "manual_size_note": "",
+        "history_visibility": "PUBLIC_ALL",
+    },
 }
 
 LOGS_DB: Dict[str, dict] = {
