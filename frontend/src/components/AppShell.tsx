@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -111,6 +111,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const isFirstBannerRef = useRef(true);
 
   const {
     activeActor,
@@ -120,6 +122,34 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     statusBanner,
     hasEditPermission,
   } = useThungLom();
+
+  // แสดง Toast ลอยมุมขวาล่างทุกครั้งที่ statusBanner เปลี่ยนแปลง (ตอบสนองผู้ใช้ทันที)
+  useEffect(() => {
+    if (isFirstBannerRef.current) {
+      isFirstBannerRef.current = false;
+      return;
+    }
+    if (!statusBanner) return;
+    setToastMessage(statusBanner);
+    const timer = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 3600);
+    return () => window.clearTimeout(timer);
+  }, [statusBanner]);
+
+  const actorInitials = activeActor.name
+    .replace(/^(นาย|นางสาว|นาง|น\.ส\.)/, '')
+    .trim()
+    .slice(0, 2);
+
+  const roleBadgeStyle =
+    activeActor.role === 'ADMIN'
+      ? 'bg-[#1c241e] text-white'
+      : activeActor.role === 'PRESIDENT' || activeActor.role === 'VICE_PRESIDENT'
+      ? 'bg-[#fef3c7] text-[#92400e] border border-[#fcd34d]'
+      : activeActor.role === 'MEMBER'
+      ? 'bg-[#dbeafe] text-[#1e40af] border border-[#bfdbfe]'
+      : 'bg-[#e8efe9] text-[#144718] border border-[#c8dfd0]';
 
   const currentMeta = PAGE_META[pathname] ?? PAGE_META['/'];
 
@@ -200,11 +230,25 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
       </div>
 
-      {/* ส่วนท้าย Sidebar: สลับบทบาท 5 ระดับ + เข้าสู่ระบบ / ออกจากระบบ */}
+      {/* ส่วนท้าย Sidebar: การ์ดโปรไฟล์ผู้ใช้ + สลับบทบาท 5 ระดับ + เข้า/ออกจากระบบ */}
       <div className="border-t border-[#e6e8e1] bg-[#fafaf7] p-3.5">
-        <div className="flex items-center gap-2 text-[11px] font-semibold text-[#4a554c]">
+        <div className="flex items-center gap-2.5 pb-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#b7d9bf] bg-[#edf5ef] font-heading text-xs font-bold text-[#144718]">
+            {actorInitials}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-xs font-bold text-[#1c241e]">{activeActor.name}</div>
+            <span
+              className={`mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${roleBadgeStyle}`}
+            >
+              {activeActor.roleLabel}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#5a665c]">
           <UserCheck className="h-3.5 w-3.5 text-[#1b5e20]" />
-          <span>บัญชีที่ใช้งานอยู่ (5 บทบาท)</span>
+          <span>สลับบัญชีทดสอบสิทธิ์:</span>
         </div>
         <select
           id="actor-role-switcher"
@@ -214,7 +258,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             const found = availableSessions.find((s) => s.userId === e.target.value);
             if (found) switchActor(found);
           }}
-          className="mt-1.5 w-full rounded-md border border-[#cfd4c9] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1c241e] focus:border-[#1b5e20]"
+          className="mt-1.5 w-full rounded-lg border border-[#cfd4c9] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1c241e] focus:border-[#1b5e20]"
         >
           {availableSessions.map((session) => (
             <option key={session.userId} value={session.userId}>
@@ -226,7 +270,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <div className="mt-2.5 grid grid-cols-2 gap-1.5">
           <Link
             href="/login"
-            className="inline-flex items-center justify-center gap-1 rounded-md border border-[#cfd4c9] bg-white px-2 py-1.5 text-[11px] font-semibold text-[#1b5e20] transition-colors hover:bg-[#edf5ef]"
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#cfd4c9] bg-white px-2 py-1.5 text-[11px] font-semibold text-[#1b5e20] transition-colors hover:bg-[#edf5ef]"
           >
             <LogIn className="h-3.5 w-3.5" />
             <span>เข้าสู่ระบบ</span>
@@ -234,7 +278,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={handleLogout}
-            className="inline-flex items-center justify-center gap-1 rounded-md border border-[#e5cccc] bg-white px-2 py-1.5 text-[11px] font-semibold text-[#991b1b] transition-colors hover:bg-[#fef2f2]"
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#e5cccc] bg-white px-2 py-1.5 text-[11px] font-semibold text-[#991b1b] transition-colors hover:bg-[#fef2f2]"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>ออกจากระบบ</span>
@@ -398,6 +442,25 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {/* Toast Notification ลอยมุมขวาล่าง ตอบสนองทุกการกระทำของผู้ใช้ */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="animate-toast-in fixed bottom-5 right-5 z-50 flex max-w-md items-center gap-2.5 rounded-xl border border-[#b7d9bf] bg-white px-4 py-3 text-xs font-semibold text-[#144718] shadow-lg print:hidden"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#1b5e20]" />
+          <span className="leading-snug">{toastMessage}</span>
+          <button
+            type="button"
+            onClick={() => setToastMessage(null)}
+            className="ml-1 rounded p-0.5 text-[#5a665c] hover:bg-[#f1f2ec]"
+            aria-label="ปิดการแจ้งเตือน"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
     </div>

@@ -8,6 +8,7 @@ import {
   Crosshair,
   Eye,
   Layers,
+  LocateFixed,
   Map as MapIcon,
   MapPin,
   Maximize2,
@@ -564,6 +565,24 @@ export default function InteractiveSatelliteMap({
     });
   };
 
+  const handleLocateMyGps = () => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          map.flyTo([pos.coords.latitude, pos.coords.longitude], 17, { duration: 0.5 });
+        },
+        () => {
+          map.flyTo([19.3142, 99.9845], 16, { duration: 0.5 });
+        },
+        { timeout: 4000 }
+      );
+    } else {
+      map.flyTo([19.3142, 99.9845], 16, { duration: 0.5 });
+    }
+  };
+
   const handleStartDrawNewPlot = () => {
     setIsAddPinMode(false);
     setIsDrawNewPlotMode(true);
@@ -716,6 +735,16 @@ export default function InteractiveSatelliteMap({
             title="ซูมไปยังแปลงที่เลือก"
           >
             <Crosshair className="h-3.5 w-3.5 text-[#1b5e20]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleLocateMyGps}
+            className="inline-flex items-center gap-1 rounded-md border border-[#b7d9bf] bg-[#edf5ef] px-2 py-1.5 text-[11px] font-semibold text-[#144718] hover:bg-[#dfeee2]"
+            title="ไปยังพิกัด GPS ปัจจุบัน"
+          >
+            <LocateFixed className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">GPS</span>
           </button>
         </div>
       </div>

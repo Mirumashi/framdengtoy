@@ -199,11 +199,14 @@ export default function SatelliteMapWorkspacePage() {
         {/* แถบสรุปภาพรวมพื้นที่เพาะปลูก (Editorial Hairline KPI Strip) */}
         <section
           aria-label="สรุปข้อมูลพื้นที่เพาะปลูก"
-          className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+          className="grid grid-cols-2 gap-3.5 lg:grid-cols-4"
         >
-          <div className="rounded-xl border border-[#dde0d8] bg-white px-4 py-3.5">
-            <div className="text-xs font-medium text-[#5a665c]">แปลงนาทั้งหมดในแผนที่</div>
-            <div className="mt-1 flex items-baseline gap-1.5">
+          <div className="agri-surface rounded-xl px-4 py-3.5">
+            <div className="flex items-center justify-between text-xs font-medium text-[#5a665c]">
+              <span>แปลงนาทั้งหมดในแผนที่</span>
+              <Layers className="h-4 w-4 text-[#1b5e20]/70" />
+            </div>
+            <div className="mt-1.5 flex items-baseline gap-1.5">
               <span className="font-heading text-2xl font-bold text-[#1c241e]">
                 {kpiSummary.totalPlots}
               </span>
@@ -213,9 +216,12 @@ export default function SatelliteMapWorkspacePage() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-[#dde0d8] bg-white px-4 py-3.5">
-            <div className="text-xs font-medium text-[#5a665c]">พื้นที่เพาะปลูกรวมทั้งหมด</div>
-            <div className="mt-1 flex items-baseline gap-1.5">
+          <div className="agri-surface rounded-xl px-4 py-3.5">
+            <div className="flex items-center justify-between text-xs font-medium text-[#5a665c]">
+              <span>พื้นที่เพาะปลูกรวมทั้งหมด</span>
+              <MapPin className="h-4 w-4 text-[#1b5e20]/70" />
+            </div>
+            <div className="mt-1.5 flex items-baseline gap-1.5">
               <span className="font-heading text-2xl font-bold text-[#1b5e20]">
                 {kpiSummary.totalRai}
               </span>
@@ -223,9 +229,12 @@ export default function SatelliteMapWorkspacePage() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-[#dde0d8] bg-white px-4 py-3.5">
-            <div className="text-xs font-medium text-[#5a665c]">แปลงในความดูแลของท่าน</div>
-            <div className="mt-1 flex items-baseline gap-1.5">
+          <div className="agri-surface rounded-xl px-4 py-3.5">
+            <div className="flex items-center justify-between text-xs font-medium text-[#5a665c]">
+              <span>แปลงในความดูแลของท่าน</span>
+              <ClipboardList className="h-4 w-4 text-[#1b5e20]/70" />
+            </div>
+            <div className="mt-1.5 flex items-baseline gap-1.5">
               <span className="font-heading text-2xl font-bold text-[#1c241e]">
                 {kpiSummary.myPlotsCount}
               </span>
@@ -233,9 +242,15 @@ export default function SatelliteMapWorkspacePage() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-[#dde0d8] bg-white px-4 py-3.5">
-            <div className="text-xs font-medium text-[#5a665c]">แปลงที่กำลังเลือกตรวจสอบ</div>
-            <div className="mt-1 truncate font-heading text-sm font-bold text-[#1b5e20]">
+          <div className="agri-surface rounded-xl px-4 py-3.5">
+            <div className="flex items-center justify-between text-xs font-medium text-[#5a665c]">
+              <span>แปลงที่กำลังเลือกตรวจสอบ</span>
+              <span
+                className="h-3 w-3 rounded-full border border-black/15"
+                style={{ backgroundColor: selectedPlot.color || '#1b5e20' }}
+              />
+            </div>
+            <div className="mt-1.5 truncate font-heading text-sm font-bold text-[#1b5e20]">
               {selectedPlot.name}
             </div>
             <div className="mt-0.5 text-[11px] text-[#5a665c]">

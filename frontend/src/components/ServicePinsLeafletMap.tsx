@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Crosshair, Map as MapIcon, Maximize2, Satellite } from 'lucide-react';
+import { Crosshair, LocateFixed, Map as MapIcon, Maximize2, Satellite } from 'lucide-react';
 import { PIN_CATEGORY_META, VillageServicePin } from '../types/thunglom';
 
 interface ServicePinsLeafletMapProps {
@@ -199,6 +199,26 @@ export default function ServicePinsLeafletMap({
     map.flyTo([draftLat, draftLng], 17, { duration: 0.45 });
   };
 
+  const handleUseMyGpsForPin = () => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const latVal = Number(pos.coords.latitude.toFixed(6));
+          const lngVal = Number(pos.coords.longitude.toFixed(6));
+          callbacksRef.current.onPickDraftLatLng(latVal, lngVal);
+          map.flyTo([latVal, lngVal], 17, { duration: 0.5 });
+        },
+        () => {
+          callbacksRef.current.onPickDraftLatLng(19.3172, 99.9858);
+          map.flyTo([19.3172, 99.9858], 16, { duration: 0.5 });
+        },
+        { timeout: 4000 }
+      );
+    }
+  };
+
   return (
     <div className="relative overflow-hidden rounded-lg border border-[#cfd4c9]">
       <div
@@ -246,8 +266,17 @@ export default function ServicePinsLeafletMap({
         </button>
       </div>
 
-      {/* ปุ่มดูรวม / โฟกัสจุดใหม่ มุมล่างขวา */}
+      {/* ปุ่มดูรวม / โฟกัสจุดใหม่ / ใช้พิกัด GPS มุมล่างขวา */}
       <div className="absolute bottom-2.5 right-2.5 z-[400] flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={handleUseMyGpsForPin}
+          className="inline-flex items-center gap-1 rounded-md border border-[#b7d9bf] bg-[#edf5ef]/95 px-2.5 py-1 text-[11px] font-semibold text-[#144718] shadow-sm hover:bg-[#dfeee2]"
+          title="ดึงพิกัด GPS ปัจจุบันมาเป็นจุดปักหมุด"
+        >
+          <LocateFixed className="h-3.5 w-3.5" />
+          <span>ใช้ GPS ฉัน</span>
+        </button>
         <button
           type="button"
           onClick={handleFocusDraftPin}
