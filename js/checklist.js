@@ -9,6 +9,8 @@ let selectedLogPlotFilter = 'ALL';
 let pendingNewLogPhotoDataUrl = null;
 let targetUploadLogId = null;
 let targetUploadStageName = null;
+let activeIssueTargetFilter = 'ALL';
+let selectedIssueTargetAudience = 'GROUP_ORG';
 
 function getSampleStagePhotoUrl(stageKey) {
   switch (stageKey) {
@@ -153,6 +155,122 @@ function onChangeLogPlotFilter(plotId) {
   renderActivityLogsSection();
 }
 
+function getTargetPlotForPrivacyControl(user) {
+  if (selectedLogPlotFilter && selectedLogPlotFilter !== 'ALL' && selectedLogPlotFilter !== 'MY_OWN') {
+    return userPlots.find(p => p.id === selectedLogPlotFilter) || null;
+  }
+  const owned = userPlots.filter(p => typeof canAccessOrEditMemberHistory === 'function' ? canAccessOrEditMemberHistory(p, user) : true);
+  return owned[0] || userPlots[0] || null;
+}
+
+function renderPlotPrivacyControlBox(user) {
+  const box = document.getElementById('plotHistoryPrivacyControlBox');
+  if (!box) return;
+
+  const esc = typeof escapeHtml === 'function' ? escapeHtml : (s => String(s || ''));
+  const targetPlot = getTargetPlotForPrivacyControl(user);
+  if (!targetPlot) {
+    box.innerHTML = '';
+    return;
+  }
+
+  const isOwnerOrAdmin = typeof canAccessOrEditMemberHistory === 'function' ? canAccessOrEditMemberHistory(targetPlot, user) : true;
+  const currentMode = targetPlot.historyVisibility || 'PUBLIC_ALL';
+
+  const modeLabels = {
+    PUBLIC_ALL: 'เปิดให้สมาชิกคนอื่นดูบันทึกทั้งหมดของแปลงนี้',
+    SELECTIVE: 'เปิดให้ดูเฉพาะบางบันทึก (เลือกเปิด/ปิดรายบันทึก)',
+    PRIVATE_ALL: 'ปิดซ่อนบันทึกทั้งหมดของแปลงนี้ (เฉพาะเจ้าของแปลงและแอดมิน)'
+  };
+
+  if (!isOwnerOrAdmin) {
+    box.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span class="font-bold text-stone-900">สถานะการเปิดเผยบันทึกของแปลง "${esc(targetPlot.name)}" (${esc(targetPlot.ownerName)}):</span>
+          <span class="ml-1.5 px-2.5 py-0.5 rounded-md bg-white border border-stone-300 font-bold text-emerald-900">${modeLabels[currentMode] || modeLabels.PUBLIC_ALL}</span>
+        </div>
+        <span class="text-[11px] text-stone-500">ป้องกันการแก้ไข: เกษตรกรและสมาชิกอื่นไม่สามารถแก้ไขบันทึกของแปลงนี้ได้</span>
+      </div>
+    `;
+    return;
+  }
+
+  box.innerHTML = `
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div class="space-y-0.5">
+        <div class="font-bold text-emerald-950 flex items-center space-x-1.5">
+          <span>ตั้งค่าการเปิดให้คนอื่นดูบันทึกนาของแปลง: "${esc(targetPlot.name)}"</span>
+        </div>
+        <p class="text-[11px] text-stone-600">
+          เกษตรกรคนอื่นไม่สามารถแก้ไขบันทึกของคุณได้ และคุณสามารถเลือกเปิดให้ดูทั้งหมด ปิดทั้งหมด หรือเปิดเฉพาะบางบันทึกได้
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button type="button" onclick="setPlotHistoryVisibility('${esc(targetPlot.id)}', 'PUBLIC_ALL')" class="px-3 py-1.5 rounded-md text-[11px] font-bold transition ${
+          currentMode === 'PUBLIC_ALL' ? 'bg-emerald-800 text-white shadow-2xs' : 'bg-white text-stone-700 border border-stone-300 hover:bg-stone-100'
+        }">
+          เปิดให้ดูทั้งหมด
+        </button>
+        <button type="button" onclick="setPlotHistoryVisibility('${esc(targetPlot.id)}', 'SELECTIVE')" class="px-3 py-1.5 rounded-md text-[11px] font-bold transition ${
+          currentMode === 'SELECTIVE' ? 'bg-amber-600 text-white shadow-2xs' : 'bg-white text-stone-700 border border-stone-300 hover:bg-stone-100'
+        }">
+          เปิดเฉพาะบางบันทึก
+        </button>
+        <button type="button" onclick="setPlotHistoryVisibility('${esc(targetPlot.id)}', 'PRIVATE_ALL')" class="px-3 py-1.5 rounded-md text-[11px] font-bold transition ${
+          currentMode === 'PRIVATE_ALL' ? 'bg-stone-800 text-white shadow-2xs' : 'bg-white text-stone-700 border border-stone-300 hover:bg-stone-100'
+        }">
+          ปิดซ่อนทั้งหมด
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function setPlotHistoryVisibility(plotId, visibilityMode) {
+  const plot = userPlots.find(p => p.id === plotId);
+  if (!plot) return;
+  if (typeof canAccessOrEditMemberHistory === 'function' && !canAccessOrEditMemberHistory(plot)) {
+    if (typeof alert === 'function') {
+      alert("เฉพาะเจ้าของแปลงนาและแอดมินเท่านั้นที่สามารถเปลี่ยนการตั้งค่าความเป็นส่วนตัวของบันทึกนาได้");
+    }
+    return;
+  }
+
+  plot.historyVisibility = visibilityMode;
+  if (typeof communityRoster !== 'undefined' && Array.isArray(communityRoster)) {
+    const member = communityRoster.find(m => m.id === plot.memberId || m.code === plot.memberId);
+    if (member) member.historyVisibility = visibilityMode;
+  }
+
+  saveAllState();
+  renderActivityLogsSection();
+  const modeMsg = visibilityMode === 'PUBLIC_ALL'
+    ? 'เปิดให้สมาชิกคนอื่นดูบันทึกทั้งหมดของแปลงนี้แล้ว'
+    : (visibilityMode === 'SELECTIVE' ? 'ตั้งค่าเป็นโหมดเปิดเฉพาะบางบันทึก (กดสลับเปิด/ซ่อนที่แต่ละรายการได้เลย)' : 'ปิดซ่อนบันทึกทั้งหมดของแปลงนี้จากผู้อื่นแล้ว');
+  showToast(modeMsg);
+}
+
+function toggleActivityLogPublicVisibility(logId) {
+  const item = activityLogs.find(l => l.id === logId);
+  if (!item) return;
+  const plot = userPlots.find(p => p.id === item.plotId);
+  if (plot && typeof canAccessOrEditMemberHistory === 'function' && !canAccessOrEditMemberHistory(plot)) {
+    if (typeof alert === 'function') {
+      alert("เฉพาะเจ้าของแปลงนาและแอดมินเท่านั้นที่สามารถเปิด/ปิดการมองเห็นของแต่ละบันทึกได้");
+    }
+    return;
+  }
+
+  item.isPublic = item.isPublic === false ? true : false;
+  if (plot && !item.isPublic && plot.historyVisibility === 'PUBLIC_ALL') {
+    plot.historyVisibility = 'SELECTIVE';
+  }
+  saveAllState();
+  renderActivityLogsSection();
+  showToast(item.isPublic ? `เปิดให้คนอื่นดูบันทึก "${item.title}" ได้แล้ว` : `ซ่อนบันทึก "${item.title}" เป็นส่วนตัวแล้ว (คนอื่นจะไม่เห็นรายการนี้)`);
+}
+
 // =========================================================
 // 1. บันทึกในการทำนาว่าจะทำอะไร (ACTIVITY LOGS)
 // =========================================================
@@ -164,6 +282,8 @@ function renderActivityLogsSection() {
   const user = typeof getActiveSessionUser === 'function' ? getActiveSessionUser() : (typeof currentUser !== 'undefined' ? currentUser : null);
   const currentUserId = user && user.id ? user.id : 'usr-president';
 
+  renderPlotPrivacyControlBox(user);
+
   let viewingOtherBannerHtml = '';
   if (selectedLogPlotFilter !== 'ALL' && selectedLogPlotFilter !== 'MY_OWN') {
     const targetPlot = userPlots.find(p => p.id === selectedLogPlotFilter);
@@ -172,7 +292,7 @@ function renderActivityLogsSection() {
       viewingOtherBannerHtml = `
         <div class="p-3.5 rounded-lg bg-stone-100 border border-stone-200 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div class="flex items-center space-x-2 text-stone-800">
-            <span>กำลังตรวจสอบบันทึกกิจกรรมการทำนาของ <strong>${esc(targetPlot.ownerName)} (${esc(targetPlot.name)})</strong> — สามารถตรวจสอบรูปหลักฐานและกดถูกใจให้กำลังใจได้ (การเพิ่ม/แก้ไขสงวนสิทธิ์เฉพาะเจ้าของแปลงและแอดมิน)</span>
+            <span>กำลังตรวจสอบบันทึกกิจกรรมการทำนาของ <strong>${esc(targetPlot.ownerName)} (${esc(targetPlot.name)})</strong> — แสดงเฉพาะรายการที่เจ้าของแปลงเปิดให้ดูเท่านั้น (ห้ามแก้ไขบันทึกของผู้อื่น)</span>
           </div>
           <button type="button" onclick="onChangeLogPlotFilter('MY_OWN');populateChecklistPlotSelectors();" class="px-3 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-[11px] transition shrink-0">
             สลับดูเฉพาะแปลงของฉัน
@@ -182,17 +302,26 @@ function renderActivityLogsSection() {
     }
   }
 
-  let filtered = activityLogs;
+  let rawFiltered = activityLogs;
   if (selectedLogPlotFilter === 'ALL') {
-    filtered = activityLogs;
+    rawFiltered = activityLogs;
   } else if (selectedLogPlotFilter === 'MY_OWN') {
-    filtered = activityLogs.filter(l => {
+    rawFiltered = activityLogs.filter(l => {
       const p = userPlots.find(item => item.id === l.plotId);
       return p && (typeof canAccessOrEditMemberHistory === 'function' ? canAccessOrEditMemberHistory(p, user) : true);
     });
   } else {
-    filtered = activityLogs.filter(l => l.plotId === selectedLogPlotFilter);
+    rawFiltered = activityLogs.filter(l => l.plotId === selectedLogPlotFilter);
   }
+
+  // Enforce privacy visibility filter for non-owners
+  let hiddenCount = 0;
+  const filtered = rawFiltered.filter(l => {
+    const p = userPlots.find(item => item.id === l.plotId);
+    const canSee = typeof canViewActivityLogItem === 'function' ? canViewActivityLogItem(l, p, user) : true;
+    if (!canSee) hiddenCount += 1;
+    return canSee;
+  });
 
   const doneCount = filtered.filter(l => l.done).length;
   const totalCount = filtered.length;
@@ -206,11 +335,18 @@ function renderActivityLogsSection() {
   renderStagePhotoAlbum(filtered, user);
 
   if (filtered.length === 0) {
-    container.innerHTML = viewingOtherBannerHtml + `<div class="p-6 text-center text-xs text-stone-500">ยังไม่มีรายการบันทึกสำหรับตัวกรองนี้ สามารถเพิ่มรายการบันทึกด้านบนได้ทันที</div>`;
+    const emptyMsg = hiddenCount > 0
+      ? `เจ้าของแปลงได้ตั้งค่าปิดซ่อนบันทึกการทำนาไว้ (${hiddenCount} รายการเป็นบันทึกส่วนตัว)`
+      : `ยังไม่มีรายการบันทึกสำหรับตัวกรองนี้ สามารถเพิ่มรายการบันทึกด้านบนได้ทันที`;
+    container.innerHTML = viewingOtherBannerHtml + `<div class="p-6 text-center text-xs text-stone-500 bg-stone-50 rounded-lg border border-stone-200">${emptyMsg}</div>`;
     return;
   }
 
-  container.innerHTML = viewingOtherBannerHtml + filtered.map(log => {
+  const hiddenNoticeHtml = hiddenCount > 0
+    ? `<div class="px-3.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs">มีบันทึกส่วนตัวที่เจ้าของแปลงปิดซ่อนไว้ ${hiddenCount} รายการ (แสดงเฉพาะรายการที่เจ้าของเปิดให้ดู)</div>`
+    : '';
+
+  container.innerHTML = viewingOtherBannerHtml + hiddenNoticeHtml + filtered.map(log => {
     const plot = userPlots.find(p => p.id === log.plotId);
     const plotLabel = plot ? `${plot.name} (${plot.ownerName})` : 'แปลงนาสมาชิก ม.9';
     const canModify = !plot || (typeof canAccessOrEditMemberHistory === 'function' ? canAccessOrEditMemberHistory(plot, user) : true);
@@ -218,6 +354,7 @@ function renderActivityLogsSection() {
     const likesCount = typeof log.likes === 'number' ? log.likes : 0;
     const likedBy = Array.isArray(log.likedBy) ? log.likedBy : [];
     const isLiked = likedBy.includes(currentUserId);
+    const isItemPublic = log.isPublic !== false && (!plot || plot.historyVisibility !== 'PRIVATE_ALL');
 
     return `
       <div class="p-4 rounded-lg border transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
@@ -242,7 +379,11 @@ function renderActivityLogsSection() {
                 ${log.done ? 'ดำเนินการแล้ว' : 'รอดำเนินการ'}
               </span>
               <span class="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 font-semibold text-[11px]">${esc(log.stage)}</span>
-              <span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200 font-bold text-[10px]">มีรูปหลักฐาน</span>
+              <span class="px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                isItemPublic ? 'bg-emerald-50 text-emerald-900 border border-emerald-200' : 'bg-stone-800 text-white'
+              }">
+                ${isItemPublic ? 'เปิดให้สมาชิกดูได้' : 'ซ่อนเฉพาะฉัน'}
+              </span>
               <span class="text-[11px] text-stone-500">${esc(log.date)} • ${esc(plotLabel)}</span>
             </div>
             <h4 class="font-bold text-sm ${log.done ? 'text-stone-900' : 'text-amber-950'}">${esc(log.title)}</h4>
@@ -261,13 +402,20 @@ function renderActivityLogsSection() {
             ดูรูปหลักฐาน
           </button>
           ${canModify ? `
+            <button type="button" onclick="toggleActivityLogPublicVisibility('${esc(log.id)}')" class="px-2.5 py-1.5 rounded-md border text-[11px] font-bold transition ${
+              log.isPublic !== false
+                ? 'bg-white hover:bg-stone-100 text-stone-700 border-stone-300'
+                : 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300'
+            }" title="สลับการเปิดหรือซ่อนบันทึกนี้จากผู้อื่น">
+              ${log.isPublic !== false ? 'ซ่อนบันทึกนี้' : 'เปิดให้คนอื่นดู'}
+            </button>
             <button type="button" onclick="triggerExistingLogPhotoUpload('${esc(log.id)}')" class="px-2.5 py-1.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold transition">
               เปลี่ยนรูป
             </button>
             <button type="button" onclick="deleteActivityLog('${esc(log.id)}')" title="ลบรายการ" class="p-1.5 rounded-md text-stone-400 hover:text-rose-600 hover:bg-rose-50 transition">
               <i data-lucide="trash-2" class="w-4 h-4"></i>
             </button>
-          ` : `<span class="text-[10px] text-stone-400 font-semibold">แก้ไขได้เฉพาะเจ้าของ</span>`}
+          ` : `<span class="text-[10px] text-stone-400 font-semibold">ห้ามผู้อื่นแก้ไข</span>`}
         </div>
       </div>
     `;
@@ -452,6 +600,8 @@ function addNewActivityLog(event) {
   const title = document.getElementById('newLogTitle').value.trim();
   const note = document.getElementById('newLogNote').value.trim();
   const isDone = document.getElementById('newLogDoneStatus').checked;
+  const isPublicEl = document.getElementById('newLogIsPublicStatus');
+  const isPublic = isPublicEl ? isPublicEl.checked : true;
 
   if (!title) {
     if (typeof alert === 'function') {
@@ -470,6 +620,7 @@ function addNewActivityLog(event) {
     title,
     note: note || "บันทึกตามแผนการดูแลแปลงนา (พร้อมรูปภาพหลักฐาน)",
     done: isDone,
+    isPublic,
     by: currentUser ? currentUser.fullName : "สมาชิกกลุ่มบ้านทุ่งล้อม ม.9",
     photoUrl
   };
@@ -515,8 +666,33 @@ function syncPlotLogsToRoster(plotId) {
 }
 
 // =========================================================
-// 2. แจ้งปัญหา / ดูว่าแปลงไหนมีปัญหาอะไรบ้าง (CROP ISSUES)
+// 2. แจ้งปัญหาแปลงนาให้กลุ่มองค์กร หรือ แจ้งปัญหาระบบ/เสนอแนะให้แอดมิน (พร้อมส่งแปลงนาต้นทาง)
 // =========================================================
+function onChangeIssueTargetAudience(targetKey) {
+  selectedIssueTargetAudience = targetKey;
+  const typeSelect = document.getElementById('newIssueType');
+  if (typeSelect) {
+    if (targetKey === 'SYSTEM_ADMIN') {
+      typeSelect.value = 'แจ้งปัญหาระบบ / พิกัดแผนที่คลาดเคลื่อน';
+    } else {
+      typeSelect.value = 'โรคใบไหม้ / โรคใบจุดสีน้ำตาล';
+    }
+  }
+}
+
+function filterCropIssuesByTarget(targetKey) {
+  activeIssueTargetFilter = targetKey;
+  ['ALL', 'GROUP_ORG', 'SYSTEM_ADMIN'].forEach(k => {
+    const btn = document.getElementById(`btnFilterIssue_${k}`);
+    if (btn) {
+      btn.className = (k === targetKey)
+        ? "px-2.5 py-1 rounded-md bg-emerald-800 text-white font-bold"
+        : "px-2.5 py-1 rounded-md bg-white border border-stone-300 text-stone-700 font-semibold";
+    }
+  });
+  renderCropIssuesSection();
+}
+
 function renderCropIssuesSection() {
   const container = document.getElementById('cropIssuesContainer');
   if (!container) return;
@@ -525,32 +701,48 @@ function renderCropIssuesSection() {
   const user = typeof getActiveSessionUser === 'function' ? getActiveSessionUser() : (typeof currentUser !== 'undefined' ? currentUser : null);
   const currentUserId = user && user.id ? user.id : 'usr-president';
 
-  container.innerHTML = cropIssues.map(iss => {
+  const filteredIssues = cropIssues.filter(iss => {
+    const aud = iss.targetAudience || 'GROUP_ORG';
+    if (activeIssueTargetFilter !== 'ALL' && aud !== activeIssueTargetFilter) return false;
+    return true;
+  });
+
+  if (filteredIssues.length === 0) {
+    container.innerHTML = `<div class="p-4 text-center text-xs text-stone-500 bg-stone-50 rounded-lg border border-stone-200">ยังไม่มีรายการแจ้งในหมวดนี้</div>`;
+    return;
+  }
+
+  container.innerHTML = filteredIssues.map(iss => {
     let badgeClass = "bg-emerald-100 text-emerald-900 border-emerald-300";
     if (iss.status === 'กำลังติดตาม') badgeClass = "bg-amber-100 text-amber-900 border-amber-300";
     const likesCount = typeof iss.likes === 'number' ? iss.likes : 0;
     const likedBy = Array.isArray(iss.likedBy) ? iss.likedBy : [];
     const isLiked = likedBy.includes(currentUserId);
+    const isSystemAdminTarget = iss.targetAudience === 'SYSTEM_ADMIN';
+    const targetBadgeHtml = isSystemAdminTarget
+      ? `<span class="px-2 py-0.5 rounded-md bg-stone-800 text-white text-[10px] font-bold">ส่งถึง: แอดมินดูแลระบบ (ปัญหาระบบ/ข้อเสนอแนะ)</span>`
+      : `<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200 text-[10px] font-bold">ส่งถึง: กลุ่มเมล็ดพันธุ์ข้าว/กรรมการกลุ่ม</span>`;
 
     return `
       <div class="p-4 rounded-lg bg-white border border-stone-200 space-y-2 text-xs">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center space-x-2">
+          <div class="flex flex-wrap items-center gap-1.5">
             <span class="px-2.5 py-0.5 rounded-md text-[11px] font-bold border ${badgeClass}">
               ${iss.status === 'กำลังติดตาม' ? 'กำลังติดตาม' : esc(iss.status)}
             </span>
+            ${targetBadgeHtml}
             <strong class="text-stone-900 font-display text-sm">${esc(iss.issueType)}</strong>
           </div>
-          <span class="text-[11px] text-stone-500">${esc(iss.date)} • ความรุนแรง: <strong>${esc(iss.severity)}</strong></span>
+          <span class="text-[11px] text-stone-500">${esc(iss.date)} • ความสำคัญ: <strong>${esc(iss.severity)}</strong></span>
         </div>
 
         <div class="text-[11px] text-emerald-900 font-semibold">
-          แปลง: ${esc(iss.plotName)} • เจ้าของ: ${esc(iss.ownerName)}
+          แปลงต้นทางที่แนบมา: ${esc(iss.plotName)} ${iss.plotRaiInfo ? `(${esc(iss.plotRaiInfo)})` : ''} • ผู้แจ้ง: ${esc(iss.ownerName)}
         </div>
 
         <div class="p-3 rounded-md bg-stone-50 border border-stone-200/80 space-y-1">
-          <p class="text-stone-700"><strong>อาการ/ปัญหาที่พบ:</strong> ${esc(iss.detail)}</p>
-          <p class="text-emerald-800"><strong>การดูแลแก้ไข:</strong> ${esc(iss.solution)}</p>
+          <p class="text-stone-700"><strong>รายละเอียดที่แจ้ง/ข้อเสนอแนะ:</strong> ${esc(iss.detail)}</p>
+          <p class="text-emerald-800"><strong>การดำเนินการ/สิ่งที่ต้องการให้ช่วยเหลือ:</strong> ${esc(iss.solution)}</p>
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -563,9 +755,9 @@ function renderCropIssuesSection() {
           </button>
           ${iss.status === 'กำลังติดตาม' ? `
             <button type="button" onclick="markIssueResolved('${esc(iss.id)}')" class="px-3 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold transition">
-              บันทึกว่าแก้ไขเรียบร้อยแล้ว
+              บันทึกว่าดำเนินการแก้ไขเรียบร้อยแล้ว
             </button>
-          ` : `<span class="text-[11px] font-bold text-emerald-700">บันทึกในประวัติแปลงเรียบร้อย</span>`}
+          ` : `<span class="text-[11px] font-bold text-emerald-700">ดำเนินการเรียบร้อยแล้ว</span>`}
         </div>
       </div>
     `;
@@ -586,7 +778,7 @@ function likeCropIssue(issueId) {
   } else {
     iss.likedBy.push(userId);
     iss.likes += 1;
-    showToast(`👍 ส่งกำลังใจให้แปลง "${iss.plotName}" แล้ว!`);
+    showToast(`รับทราบรายการของแปลง "${iss.plotName}" แล้ว`);
   }
   saveAllState();
   renderCropIssuesSection();
@@ -599,10 +791,19 @@ function addNewCropIssue(event) {
   const issueType = document.getElementById('newIssueType').value;
   const severity = document.getElementById('newIssueSeverity').value;
   const detail = document.getElementById('newIssueDetail').value.trim();
-  const solution = document.getElementById('newIssueSolution').value.trim() || "แจ้งประธานอานุกและรองประธานวัชราเพื่อร่วมตรวจสอบและแนะนำวิธีแก้ไข";
+
+  const radioAdmin = document.getElementById('issueTarget_ADMIN');
+  const isSystemAdmin = (radioAdmin && radioAdmin.checked) || issueType.includes('ระบบ') || issueType.includes('ข้อเสนอแนะ');
+  const targetAudience = isSystemAdmin ? 'SYSTEM_ADMIN' : 'GROUP_ORG';
+  const targetLabel = isSystemAdmin ? 'แจ้งปัญหาระบบ / ข้อเสนอแนะถึงแอดมิน' : 'แจ้งปัญหาแปลงนาถึงกลุ่มเมล็ดพันธุ์ข้าว';
+
+  const defaultSolution = isSystemAdmin
+    ? "ส่งเรื่องพร้อมข้อมูลแปลงเพาะปลูกต้นทางให้แอดมินตรวจสอบและปรับปรุงระบบ"
+    : "แจ้งประธานอานุกและรองประธานวัชราเพื่อร่วมตรวจสอบแปลงและแนะนำวิธีแก้ไข";
+  const solution = document.getElementById('newIssueSolution').value.trim() || defaultSolution;
 
   if (!detail) {
-    alert("กรุณาระบุอาการหรือรายละเอียดปัญหาที่พบในแปลงนา");
+    alert("กรุณาระบุรายละเอียดปัญหาหรือข้อเสนอแนะ");
     return;
   }
 
@@ -610,8 +811,11 @@ function addNewCropIssue(event) {
     id: "iss-" + Date.now(),
     plotId: plot ? plot.id : "plot-01",
     plotName: plot ? plot.name : "แปลงสมาชิก ม.9",
+    plotRaiInfo: plot ? `${plot.rai} ไร่ ${plot.ngan} งาน` : "",
     ownerName: plot ? plot.ownerName : (currentUser ? currentUser.fullName : "เกษตรกร ม.9"),
     date: new Date().toISOString().split('T')[0],
+    targetAudience,
+    targetLabel,
     issueType,
     severity,
     status: "กำลังติดตาม",
@@ -625,7 +829,7 @@ function addNewCropIssue(event) {
   document.getElementById('newIssueDetail').value = '';
   document.getElementById('newIssueSolution').value = '';
   renderCropIssuesSection();
-  showToast(`บันทึกแจ้งปัญหา "${issueType}" ลงประวัติแปลงนาเรียบร้อย!`);
+  showToast(`ส่งรายงาน (${targetLabel}) พร้อมแนบข้อมูลแปลง "${newIss.plotName}" เรียบร้อยแล้ว`);
 }
 
 function markIssueResolved(issueId) {

@@ -1062,7 +1062,13 @@ function renderCommunityTable() {
         </td>
         <td class="px-4 py-3.5 text-xs font-semibold text-stone-800">${esc(riceTitle)}</td>
         <td class="px-4 py-3.5 max-w-xs">
-          <p class="text-[11px] text-stone-700 leading-relaxed line-clamp-2">${esc(m.historySummary)}</p>
+          ${(() => {
+            const visMode = typeof getPlotHistoryVisibilityMode === 'function' ? getPlotHistoryVisibilityMode(m) : (m.historyVisibility || 'PUBLIC_ALL');
+            if (!canViewAndEditHistory && visMode === 'PRIVATE_ALL') {
+              return `<p class="text-[11px] text-stone-400 italic">เจ้าของแปลงตั้งค่าปิดซ่อนบันทึกการทำนา (ส่วนตัว)</p>`;
+            }
+            return `<p class="text-[11px] text-stone-700 leading-relaxed line-clamp-2">${esc(m.historySummary)}</p>`;
+          })()}
           <div class="flex flex-wrap items-center gap-1.5 mt-1">
             <button type="button" onclick="likeMemberHistory('${esc(m.id)}')" class="px-2 py-0.5 rounded-md border text-[10px] font-bold transition flex items-center space-x-1 ${
               mIsLiked

@@ -9,6 +9,8 @@ let polygonLayer = null;
 let polylineLayer = null;
 let vertexMarkers = [];
 let plotPoints = [];
+let vertexUndoStack = [];
+let vertexRedoStack = [];
 let mapTileLayers = {};
 let gpsUserMarker = null;
 let gpsAccuracyCircle = null;
@@ -1047,7 +1049,7 @@ function selectPlotForDetail(plotId, panToMap = true) {
   localStorage.setItem('thunglom_active_plot_v2', activePlotId);
 
   const expectedSqm = plot.areaSqm || ((plot.rai || 0) * 1600 + (plot.ngan || 0) * 400 + (plot.wah || 0) * 4);
-  if (typeof scalePolygonPointsToAreaSqm === 'function' && Array.isArray(plot.points) && plot.points.length >= 3 && expectedSqm > 0) {
+  if (!plot.lockFrameOnManualSize && typeof scalePolygonPointsToAreaSqm === 'function' && Array.isArray(plot.points) && plot.points.length >= 3 && expectedSqm > 0) {
     plot.points = scalePolygonPointsToAreaSqm(plot.points, expectedSqm);
     plot.areaSqm = expectedSqm;
   }
@@ -1057,10 +1059,18 @@ function selectPlotForDetail(plotId, panToMap = true) {
   const colorInput = document.getElementById('gisPlotColor');
   const hexLabel = document.getElementById('gisPlotColorHexLabel');
   const ownerBadge = document.getElementById('selectedPlotOwnerBadge');
+  const lockCheck = document.getElementById('gisLockPolygonFrameCheckbox');
+  const sizeNoteInput = document.getElementById('gisManualSizeNoteInput');
 
   if (nameInput) nameInput.value = plot.name;
   if (varietySelect && plot.riceVariety) varietySelect.value = plot.riceVariety;
-  if (ownerBadge) ownerBadge.innerText = `👤 ${plot.ownerName || 'สมาชิก ม.9'}`;
+  if (ownerBadge) {
+    ownerBadge.innerText = plot.lockFrameOnManualSize
+      ? `${plot.ownerName || 'สมาชิก ม.9'} • ล็อกกรอบหมุด (ขนาดตามระบุ)`
+      : `${plot.ownerName || 'สมาชิก ม.9'}`;
+  }
+  if (lockCheck) lockCheck.checked = !!plot.lockFrameOnManualSize;
+  if (sizeNoteInput) sizeNoteInput.value = plot.manualSizeNote || '';
 
   const plotColor = plot.color || getOwnerDefaultColor(plot.memberId || plot.ownerName);
   if (colorInput) colorInput.value = plotColor;
@@ -1138,7 +1148,7 @@ function startEditingPlot(plotId) {
   return true;
 }
 
-function applyManualPlotSizeEdit() {
+function applyManualPlotSizeEdit(forceKeepFrame) {
   const plot = userPlots.find(p => p.id === activePlotId) || userPlots[0];
   if (!plot) return false;
 
@@ -1156,6 +1166,13 @@ function applyManualPlotSizeEdit() {
   const raiInput = document.getElementById('gisManualRaiInput');
   const nganInput = document.getElementById('gisManualNganInput');
   const wahInput = document.getElementById('gisManualWahInput');
+  const lockCheck = document.getElementById('gisLockPolygonFrameCheckbox');
+  const sizeNoteInput = document.getElementById('gisManualSizeNoteInput');
+
+  const keepFrameUnchanged = (forceKeepFrame === true) || (lockCheck && lockCheck.checked);
+  if (forceKeepFrame === true && lockCheck) {
+    lockCheck.checked = true;
+  }
 
   const rai = Math.max(0, parseInt(raiInput ? raiInput.value : plot.rai, 10) || 0);
   const ngan = Math.max(0, Math.min(3, parseInt(nganInput ? nganInput.value : plot.ngan, 10) || 0));
@@ -1169,9 +1186,14 @@ function applyManualPlotSizeEdit() {
   plot.wah = wah;
   plot.areaSqm = areaSqm;
   plot.decimalRai = decimalRai;
+  plot.lockFrameOnManualSize = keepFrameUnchanged;
+  if (sizeNoteInput) {
+    plot.manualSizeNote = sizeNoteInput.value.trim();
+  }
 
-  // Scale polygon boundary points around centroid so the visual frame on the map matches the new size 100%!
-  if (typeof scalePolygonPointsToAreaSqm === 'function' && Array.isArray(plot.points) && plot.points.length >= 3 && areaSqm > 0) {
+  // Only scale polygon boundary points if keepFrameUnchanged is FALSE
+  if (!keepFrameUnchanged && typeof scalePolygonPointsToAreaSqm === 'function' && Array.isArray(plot.points) && plot.points.length >= 3 && areaSqm > 0) {
+    pushVertexUndoSnapshot();
     plot.points = scalePolygonPointsToAreaSqm(plot.points, areaSqm);
   }
 
@@ -1185,22 +1207,47 @@ function applyManualPlotSizeEdit() {
     redrawPolygonAndCalculate(true);
   }
 
-  // Sync to communityRoster if linked
-  if (typeof communityRoster !== 'undefined' && Array.isArray(communityRoster)) {
-    const member = communityRoster.find(m => m.id === plot.memberId || m.code === plot.memberId);
-    if (member) {
-      member.rai = rai;
-      member.ngan = ngan;
-      member.decimalRai = decimalRai;
-    }
-  }
+  // Sync total Rai to communityRoster for all plots owned by this member
+  syncOwnerTotalRaiToRoster(plot.memberId, plot.ownerName);
 
   updateAreaDisplayUI(areaSqm, decimalRai, rai, ngan, wah);
   saveAllState();
   renderAllPlotsOnMap();
   renderPlotsListUI();
-  showToast(`✓ แก้ไขขนาดแปลง "${plot.name}" เป็น ${rai} ไร่ ${ngan} งาน ${wah} ตร.วา (ปรับกรอบแปลงบนแผนที่ตรงขนาดแล้ว!)`);
+  if (keepFrameUnchanged) {
+    showToast(`บันทึกตัวเลขขนาดแปลง "${plot.name}" เป็น ${rai} ไร่ ${ngan} งาน ${wah} ตร.วา (โดยคงกรอบหมุดบนแผนที่ไว้ตามเดิม)`);
+  } else {
+    showToast(`แก้ไขขนาดแปลง "${plot.name}" เป็น ${rai} ไร่ ${ngan} งาน ${wah} ตร.วา (ปรับกรอบแปลงบนแผนที่ตามขนาดแล้ว)`);
+  }
   return true;
+}
+
+function syncOwnerTotalRaiToRoster(memberId, ownerName) {
+  if (typeof communityRoster === 'undefined' || !Array.isArray(communityRoster)) return;
+  const member = communityRoster.find(m =>
+    (memberId && (m.id === memberId || m.code === memberId)) ||
+    (ownerName && m.name && (m.name.includes(ownerName) || ownerName.includes(m.name)))
+  );
+  if (!member) return;
+
+  const memberPlots = userPlots.filter(p =>
+    p.memberId === member.id || p.memberId === member.code ||
+    (p.ownerName && member.name && (p.ownerName.includes(member.name) || member.name.includes(p.ownerName)))
+  );
+  if (memberPlots.length > 0) {
+    const totalDecimal = parseFloat(memberPlots.reduce((acc, p) => acc + (parseFloat(p.decimalRai) || 0), 0).toFixed(2));
+    const totalSqm = Math.round(totalDecimal * 1600);
+    const totalRai = Math.floor(totalSqm / 1600);
+    const totalNgan = Math.floor((totalSqm - totalRai * 1600) / 400);
+    member.rai = totalRai;
+    member.ngan = totalNgan;
+    member.decimalRai = totalDecimal;
+    if (memberPlots.length > 1) {
+      member.plotName = `${memberPlots[0].name} (และอีก ${memberPlots.length - 1} แปลง)`;
+    } else {
+      member.plotName = memberPlots[0].name;
+    }
+  }
 }
 
 function handlePlotProfilePhotoUpload(event) {
@@ -1316,7 +1363,7 @@ function loadPlotOntoMap(plotId, showMsg = true) {
   localStorage.setItem('thunglom_active_plot_v2', activePlotId);
 
   const expectedSqm = plot.areaSqm || ((plot.rai || 0) * 1600 + (plot.ngan || 0) * 400 + (plot.wah || 0) * 4);
-  if (typeof scalePolygonPointsToAreaSqm === 'function' && Array.isArray(plot.points) && plot.points.length >= 3 && expectedSqm > 0) {
+  if (!plot.lockFrameOnManualSize && typeof scalePolygonPointsToAreaSqm === 'function' && Array.isArray(plot.points) && plot.points.length >= 3 && expectedSqm > 0) {
     plot.points = scalePolygonPointsToAreaSqm(plot.points, expectedSqm);
     plot.areaSqm = expectedSqm;
   }
@@ -1327,10 +1374,14 @@ function loadPlotOntoMap(plotId, showMsg = true) {
   const hexLabel = document.getElementById('gisPlotColorHexLabel');
   const btnSave = document.getElementById('btnSavePlot');
   const ownerBadge = document.getElementById('selectedPlotOwnerBadge');
+  const lockCheck = document.getElementById('gisLockPolygonFrameCheckbox');
+  const sizeNoteInput = document.getElementById('gisManualSizeNoteInput');
 
   if (nameInput) nameInput.value = plot.name;
   if (varietySelect && plot.riceVariety) varietySelect.value = plot.riceVariety;
-  if (ownerBadge) ownerBadge.innerText = `👤 ${plot.ownerName || 'สมาชิก ม.9'}`;
+  if (ownerBadge) ownerBadge.innerText = `${plot.ownerName || 'สมาชิก ม.9'}`;
+  if (lockCheck) lockCheck.checked = !!plot.lockFrameOnManualSize;
+  if (sizeNoteInput) sizeNoteInput.value = plot.manualSizeNote || '';
 
   const plotColor = plot.color || getOwnerDefaultColor(plot.memberId || plot.ownerName);
   if (colorInput) colorInput.value = plotColor;
@@ -1344,6 +1395,8 @@ function loadPlotOntoMap(plotId, showMsg = true) {
   if (manualNgan) manualNgan.value = plot.ngan || 0;
   if (manualWah) manualWah.value = plot.wah || 0;
 
+  vertexUndoStack = [];
+  vertexRedoStack = [];
   clearPolygonMapOnly();
   plotPoints = plot.points.map(pt => [...pt]);
 
@@ -1355,6 +1408,7 @@ function loadPlotOntoMap(plotId, showMsg = true) {
   }
 
   redrawPolygonAndCalculate(true);
+  updateVertexToolbarStatus();
   updateAreaDisplayUI(expectedSqm, plot.decimalRai || (expectedSqm / 1600), plot.rai || 0, plot.ngan || 0, plot.wah || 0);
   refreshPagePermissionsUI();
   renderPlotsListUI();
@@ -1366,18 +1420,155 @@ function loadPlotOntoMap(plotId, showMsg = true) {
   }
 }
 
+function pushVertexUndoSnapshot() {
+  vertexUndoStack.push(plotPoints.map(pt => [pt[0], pt[1]]));
+  if (vertexUndoStack.length > 40) vertexUndoStack.shift();
+  vertexRedoStack = [];
+  updateVertexToolbarStatus();
+}
+
+function updateVertexToolbarStatus() {
+  const statusEl = document.getElementById('vertexCountStatusText');
+  if (statusEl) {
+    statusEl.innerText = `หมุดแนวเขต ${plotPoints.length} จุด • Undo (${vertexUndoStack.length})`;
+  }
+}
+
+function rebuildVertexMarkersFromPlotPoints() {
+  if (mapInstance) {
+    vertexMarkers.forEach(m => mapInstance.removeLayer(m));
+  }
+  vertexMarkers = [];
+  plotPoints.forEach((pt, idx) => {
+    createDraggableVertexMarker(pt[0], pt[1], idx);
+  });
+  const lockCheck = document.getElementById('gisLockPolygonFrameCheckbox');
+  const keepNumbers = lockCheck && lockCheck.checked;
+  redrawPolygonAndCalculate(keepNumbers);
+  updateVertexToolbarStatus();
+}
+
+function undoPlotVertexAction() {
+  if (vertexUndoStack.length === 0) {
+    if (typeof showToast === 'function') showToast("ไม่มีประวัติการวางหมุดให้ย้อนกลับแล้ว");
+    return false;
+  }
+  vertexRedoStack.push(plotPoints.map(pt => [pt[0], pt[1]]));
+  plotPoints = vertexUndoStack.pop();
+  rebuildVertexMarkersFromPlotPoints();
+  if (typeof showToast === 'function') showToast(`ย้อนกลับจุดหมุดแล้ว (เหลือ ${plotPoints.length} จุด)`);
+  return true;
+}
+
+function redoPlotVertexAction() {
+  if (vertexRedoStack.length === 0) {
+    if (typeof showToast === 'function') showToast("ไม่มีรายการทำซ้ำ (Redo)");
+    return false;
+  }
+  vertexUndoStack.push(plotPoints.map(pt => [pt[0], pt[1]]));
+  plotPoints = vertexRedoStack.pop();
+  rebuildVertexMarkersFromPlotPoints();
+  if (typeof showToast === 'function') showToast(`ทำซ้ำจุดหมุดแล้ว (${plotPoints.length} จุด)`);
+  return true;
+}
+
+function removeLastPlotVertex() {
+  if (plotPoints.length === 0) {
+    if (typeof showToast === 'function') showToast("ไม่มีจุดหมุดให้ลบ");
+    return false;
+  }
+  pushVertexUndoSnapshot();
+  plotPoints.pop();
+  rebuildVertexMarkersFromPlotPoints();
+  if (typeof showToast === 'function') showToast(`ลบจุดหมุดล่าสุดแล้ว (เหลือ ${plotPoints.length} จุด)`);
+  return true;
+}
+
+function removePlotVertexAt(index) {
+  if (index < 0 || index >= plotPoints.length) return false;
+  pushVertexUndoSnapshot();
+  plotPoints.splice(index, 1);
+  rebuildVertexMarkersFromPlotPoints();
+  if (typeof showToast === 'function') showToast(`ลบจุดหมุดที่ ${index + 1} แล้ว (เหลือ ${plotPoints.length} จุด)`);
+  return true;
+}
+
+function nudgeActivePlotPolygon(dLat, dLng) {
+  if (plotPoints.length === 0) {
+    if (typeof showToast === 'function') showToast("กรุณาเลือกแปลงนาหรือปักหมุดก่อนขยับกรอบ");
+    return false;
+  }
+  pushVertexUndoSnapshot();
+  plotPoints = plotPoints.map(pt => [
+    parseFloat((pt[0] + dLat).toFixed(6)),
+    parseFloat((pt[1] + dLng).toFixed(6))
+  ]);
+  if (activePlotId) {
+    const activePlot = userPlots.find(p => p.id === activePlotId);
+    if (activePlot && (typeof canEditPlotSize !== 'function' || canEditPlotSize(activePlot))) {
+      activePlot.points = plotPoints.map(pt => [...pt]);
+      saveAllState();
+      renderAllPlotsOnMap();
+    }
+  }
+  rebuildVertexMarkersFromPlotPoints();
+  return true;
+}
+
+function startNewUserPlotCreation() {
+  setMapInteractionMode('MEASURE_PLOT');
+  vertexUndoStack = [];
+  vertexRedoStack = [];
+  clearPolygonMapOnly();
+  updateAreaDisplayUI(0, 0, 0, 0, 0);
+
+  activePlotId = null;
+  const user = typeof getActiveSessionUser === 'function' ? getActiveSessionUser() : (typeof currentUser !== 'undefined' ? currentUser : null);
+  const myExistingPlots = userPlots.filter(p => isPlotOwnedByCurrentUser(p));
+  const nextNum = myExistingPlots.length + 1;
+  const cleanUser = user && user.fullName ? user.fullName.split('(')[0].trim() : 'สมาชิก ม.9';
+
+  const nameInput = document.getElementById('gisPlotName');
+  const btnSave = document.getElementById('btnSavePlot');
+  const ownerBadge = document.getElementById('selectedPlotOwnerBadge');
+  const lockCheck = document.getElementById('gisLockPolygonFrameCheckbox');
+  const sizeNoteInput = document.getElementById('gisManualSizeNoteInput');
+
+  if (nameInput) nameInput.value = `แปลงนาของ${cleanUser} (แปลงที่ ${nextNum})`;
+  if (btnSave) btnSave.innerText = 'บันทึกแปลงนาใหม่';
+  if (ownerBadge) ownerBadge.innerText = `สร้างแปลงที่ ${nextNum} ของ ${cleanUser}`;
+  if (lockCheck) lockCheck.checked = false;
+  if (sizeNoteInput) sizeNoteInput.value = '';
+
+  const defaultColor = getOwnerDefaultColor(user ? (user.memberCode || user.fullName) : null);
+  const colorInput = document.getElementById('gisPlotColor');
+  const hexLabel = document.getElementById('gisPlotColorHexLabel');
+  if (colorInput) colorInput.value = defaultColor;
+  if (hexLabel) hexLabel.innerText = defaultColor;
+  updateActiveSwatchHighlight(defaultColor);
+  updateVertexToolbarStatus();
+  renderPlotsListUI();
+
+  if (typeof showToast === 'function') {
+    showToast(`พร้อมสร้างแปลงที่ ${nextNum} ของคุณ: คลิกปักหมุดรอบแนวเขตแปลงบนแผนที่ 3 จุดขึ้นไปได้เลย`);
+  }
+}
+
 function addVertexPoint(lat, lng) {
+  pushVertexUndoSnapshot();
   const index = plotPoints.length;
   plotPoints.push([lat, lng]);
   createDraggableVertexMarker(lat, lng, index);
-  redrawPolygonAndCalculate();
+  const lockCheck = document.getElementById('gisLockPolygonFrameCheckbox');
+  redrawPolygonAndCalculate(lockCheck && lockCheck.checked);
+  updateVertexToolbarStatus();
 }
 
 function createDraggableVertexMarker(lat, lng, index) {
   if (!mapInstance) return;
   const icon = L.divIcon({
     className: 'vertex-marker',
-    html: `<span>${index + 1}</span>`,
+    html: `<span title="ลากเพื่อขยับ หรือคลิกขวาเพื่อลบจุดที่ ${index + 1}">${index + 1}</span>`,
     iconSize: [24, 24],
     iconAnchor: [12, 12]
   });
@@ -1385,10 +1576,19 @@ function createDraggableVertexMarker(lat, lng, index) {
   const marker = L.marker([lat, lng], { icon, draggable: true }).addTo(mapInstance);
   marker.vertexIndex = index;
 
+  marker.on('dragstart', () => {
+    pushVertexUndoSnapshot();
+  });
+
   marker.on('drag', (e) => {
     const pos = e.target.getLatLng();
     plotPoints[marker.vertexIndex] = [pos.lat, pos.lng];
-    redrawPolygonAndCalculate();
+    const lockCheck = document.getElementById('gisLockPolygonFrameCheckbox');
+    redrawPolygonAndCalculate(lockCheck && lockCheck.checked);
+  });
+
+  marker.on('contextmenu', () => {
+    removePlotVertexAt(marker.vertexIndex);
   });
 
   vertexMarkers.push(marker);
@@ -1536,12 +1736,28 @@ function saveMeasuredPlot() {
 
   const name = document.getElementById('gisPlotName').value.trim() || `แปลงนาบ้านทุ่งล้อม ม.9`;
   const variety = document.getElementById('gisRiceVariety').value;
-  const areaSqm = computeGeodesicPolygonArea(plotPoints);
-  const decimalRai = parseFloat((areaSqm / 1600).toFixed(2));
-  const rai = Math.floor(decimalRai);
-  const remAfterRai = areaSqm - (rai * 1600);
-  const ngan = Math.floor(remAfterRai / 400);
-  const wah = Math.round((remAfterRai - (ngan * 400)) / 4);
+  const lockCheck = document.getElementById('gisLockPolygonFrameCheckbox');
+  const sizeNoteInput = document.getElementById('gisManualSizeNoteInput');
+  const keepFrameUnchanged = !!(lockCheck && lockCheck.checked);
+  const manualSizeNote = sizeNoteInput ? sizeNoteInput.value.trim() : '';
+
+  let areaSqm = computeGeodesicPolygonArea(plotPoints);
+  let decimalRai = parseFloat((areaSqm / 1600).toFixed(2));
+  let rai = Math.floor(decimalRai);
+  let remAfterRai = areaSqm - (rai * 1600);
+  let ngan = Math.floor(remAfterRai / 400);
+  let wah = Math.round((remAfterRai - (ngan * 400)) / 4);
+
+  if (keepFrameUnchanged) {
+    const manualRaiEl = document.getElementById('gisManualRaiInput');
+    const manualNganEl = document.getElementById('gisManualNganInput');
+    const manualWahEl = document.getElementById('gisManualWahInput');
+    rai = Math.max(0, parseInt(manualRaiEl ? manualRaiEl.value : rai, 10) || 0);
+    ngan = Math.max(0, Math.min(3, parseInt(manualNganEl ? manualNganEl.value : ngan, 10) || 0));
+    wah = Math.max(0, Math.min(99, parseInt(manualWahEl ? manualWahEl.value : wah, 10) || 0));
+    areaSqm = (rai * 1600) + (ngan * 400) + (wah * 4);
+    decimalRai = parseFloat((areaSqm / 1600).toFixed(2));
+  }
 
   const colorInput = document.getElementById('gisPlotColor');
   const chosenColor = colorInput ? colorInput.value : null;
@@ -1565,7 +1781,10 @@ function saveMeasuredPlot() {
     existingPlot.color = plotColor;
     existingPlot.strokeColor = plotColor;
     existingPlot.fillOpacity = (existingPlot.fillOpacity !== undefined) ? existingPlot.fillOpacity : 0.35;
+    existingPlot.lockFrameOnManualSize = keepFrameUnchanged;
+    existingPlot.manualSizeNote = manualSizeNote;
 
+    syncOwnerTotalRaiToRoster(existingPlot.memberId, existingPlot.ownerName);
     saveAllState();
     renderAllPlotsOnMap();
     renderPlotsListUI();
@@ -1592,11 +1811,15 @@ function saveMeasuredPlot() {
     decimalRai,
     rai,
     ngan,
-    wah
+    wah,
+    lockFrameOnManualSize: keepFrameUnchanged,
+    manualSizeNote,
+    historyVisibility: "PUBLIC_ALL"
   };
 
   userPlots.push(newPlot);
   activePlotId = newPlot.id;
+  syncOwnerTotalRaiToRoster(newPlot.memberId, newPlot.ownerName);
   saveAllState();
   localStorage.setItem('thunglom_active_plot_v2', activePlotId);
   renderAllPlotsOnMap();

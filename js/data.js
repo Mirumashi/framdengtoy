@@ -1348,6 +1348,10 @@ function initLocalStorage() {
         p.fillOpacity = (p.fillOpacity !== undefined) ? p.fillOpacity : 0.35;
         migrated = true;
       }
+      if (!p.historyVisibility) {
+        p.historyVisibility = 'PUBLIC_ALL';
+        migrated = true;
+      }
     });
     if (migrated) {
       localStorage.setItem('thunglom_plots_v2', JSON.stringify(userPlots));
@@ -1355,8 +1359,11 @@ function initLocalStorage() {
   }
 
   // Calibrate polygon points so every plot's boundary frame (กรอบแปลง) matches its exact rai/ngan/wah (areaSqm)
+  // UNLESS the user explicitly locked the boundary frame (lockFrameOnManualSize === true)
   let plotsCalibrated = false;
   userPlots.forEach(p => {
+    if (!p.historyVisibility) p.historyVisibility = 'PUBLIC_ALL';
+    if (p.lockFrameOnManualSize === true) return;
     const expectedSqm = p.areaSqm || ((p.rai || 0) * 1600 + (p.ngan || 0) * 400 + (p.wah || 0) * 4);
     if (expectedSqm > 0 && Array.isArray(p.points) && p.points.length >= 3) {
       const actualSqm = computePolygonAreaSqm(p.points);
@@ -1398,6 +1405,7 @@ function initLocalStorage() {
   communityRoster.forEach((m, idx) => {
     if (typeof m.likes !== 'number') m.likes = (idx % 6) + 4;
     if (!Array.isArray(m.likedBy)) m.likedBy = [];
+    if (!m.historyVisibility) m.historyVisibility = 'PUBLIC_ALL';
   });
 
   // Map Pins (Mills, Tractors, Suction trucks, etc.)
@@ -1441,6 +1449,9 @@ function initLocalStorage() {
     if (!Array.isArray(log.likedBy)) {
       log.likedBy = [];
     }
+    if (typeof log.isPublic !== 'boolean') {
+      log.isPublic = true;
+    }
   });
 
   // Crop Issues
@@ -1461,6 +1472,12 @@ function initLocalStorage() {
   cropIssues.forEach((iss, idx) => {
     if (typeof iss.likes !== 'number') iss.likes = (idx % 4) + 2;
     if (!Array.isArray(iss.likedBy)) iss.likedBy = [];
+    if (!iss.targetAudience) iss.targetAudience = 'GROUP_ORG';
+    if (!iss.targetLabel) {
+      iss.targetLabel = iss.targetAudience === 'SYSTEM_ADMIN'
+        ? 'แจ้งปัญหาระบบ / ข้อเสนอแนะถึงแอดมิน'
+        : 'แจ้งปัญหาแปลงนาถึงกลุ่มเมล็ดพันธุ์ข้าว';
+    }
   });
 
   // Knowledge Sharing Posts (Discussion Feed)

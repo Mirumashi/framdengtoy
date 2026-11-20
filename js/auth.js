@@ -186,13 +186,46 @@ function isRecordOwnedByUser(record, user) {
   return false;
 }
 
-// กฎข้อที่ 3: ดูหรือเพิ่ม/แก้ไขประวัติการทำนาได้เฉพาะ แอดมิน (ADMIN) กับ User เจ้าของนั้นๆ เอง (ไม่สามารถดู/เพิ่ม/แก้ประวัติคนอื่นได้)
+// กฎข้อที่ 3: เพิ่ม/แก้ไข/ลบประวัติการทำนาได้เฉพาะ แอดมิน (ADMIN) กับ User เจ้าของนั้นๆ เอง (ห้ามเกษตรกรหรือสมาชิกคนอื่นมาแก้บันทึกของเราเด็ดขาด)
 function canAccessOrEditMemberHistory(record, user) {
   const u = user || getActiveSessionUser();
   if (!u) return true;
   const role = String(u.role || '').toUpperCase();
   if (role === 'ADMIN') return true;
   return isRecordOwnedByUser(record, u);
+}
+
+// กฎข้อที่ 4: การเปิด/ปิดสิทธิ์ให้คนอื่นเข้ามาดูบันทึกการทำนาของแปลงเรา
+// historyVisibility: 'PUBLIC_ALL' (เปิดให้ดูทั้งหมด), 'PRIVATE_ALL' (ปิดซ่อนทั้งหมด), 'SELECTIVE' (เปิดเฉพาะบางบันทึกที่ตั้ง isPublic = true)
+function getPlotHistoryVisibilityMode(plotOrMember) {
+  if (!plotOrMember) return 'PUBLIC_ALL';
+  if (plotOrMember.historyVisibility) return plotOrMember.historyVisibility;
+  if (typeof userPlots !== 'undefined' && Array.isArray(userPlots)) {
+    const linked = userPlots.find(p => p.id === plotOrMember.plotId || p.id === plotOrMember.id || p.memberId === plotOrMember.id || p.memberId === plotOrMember.code);
+    if (linked && linked.historyVisibility) return linked.historyVisibility;
+  }
+  return 'PUBLIC_ALL';
+}
+
+function canViewActivityLogItem(logItem, plotOrMember, user) {
+  const u = user || getActiveSessionUser();
+  if (!u) return true;
+  // เจ้าของแปลงหรือแอดมิน ดูบันทึกของตัวเองได้เสมอทุกโหมด
+  if (canAccessOrEditMemberHistory(plotOrMember || logItem, u)) {
+    return true;
+  }
+  const mode = getPlotHistoryVisibilityMode(plotOrMember);
+  if (mode === 'PRIVATE_ALL') {
+    return false;
+  }
+  if (mode === 'SELECTIVE') {
+    return logItem && logItem.isPublic !== false;
+  }
+  // กรณี PUBLIC_ALL แต่ถ้ารายการนั้นถูกเจ้าของกดซ่อนเฉพาะรายการ (isPublic === false) ก็ซ่อนให้ด้วย
+  if (logItem && logItem.isPublic === false) {
+    return false;
+  }
+  return true;
 }
 
 function updateRoleSwitchButtonsUI() {

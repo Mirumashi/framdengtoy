@@ -169,6 +169,9 @@
         </div>
       </div>
 
+      <!-- Plot History Privacy Control Bar (ตั้งค่าการเปิด/ปิดให้คนอื่นดูบันทึกนาของแปลงเรา) -->
+      <div id="plotHistoryPrivacyControlBox" class="p-4 rounded-lg bg-emerald-50/70 border border-emerald-200 space-y-2.5 text-xs"></div>
+
       <!-- Add New Activity Log Form -->
       <form onsubmit="addNewActivityLog(event)" class="p-4 rounded-lg bg-stone-50 border border-stone-200 space-y-3 text-xs">
         <div class="font-display font-bold text-stone-900 text-xs flex flex-wrap items-center justify-between gap-2">
@@ -206,10 +209,16 @@
             <input type="date" id="newLogDate" value="2026-10-29" class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs">
           </div>
           <div class="flex items-end pb-1">
-            <label class="flex items-center space-x-2 cursor-pointer font-bold text-emerald-900">
-              <input type="checkbox" id="newLogDoneStatus" checked class="w-4 h-4 rounded text-emerald-700">
-              <span>ดำเนินการเสร็จสิ้นแล้ว</span>
-            </label>
+            <div class="flex flex-col space-y-1">
+              <label class="flex items-center space-x-2 cursor-pointer font-bold text-emerald-900">
+                <input type="checkbox" id="newLogDoneStatus" checked class="w-4 h-4 rounded text-emerald-700">
+                <span>ดำเนินการเสร็จสิ้นแล้ว</span>
+              </label>
+              <label class="flex items-center space-x-2 cursor-pointer font-semibold text-stone-700">
+                <input type="checkbox" id="newLogIsPublicStatus" checked class="w-4 h-4 rounded text-emerald-700">
+                <span>เปิดให้สมาชิกอื่นดูบันทึกนี้ได้</span>
+              </label>
+            </div>
           </div>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
@@ -288,39 +297,71 @@
         </div>
 
         <form onsubmit="addNewCropIssue(event)" class="p-4 rounded-lg bg-stone-50 border border-stone-200 space-y-3 text-xs">
-          <div class="font-bold text-stone-900">บันทึกแจ้งปัญหาในแปลงเพาะปลูก:</div>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-bold text-stone-900">เลือกประเภทและปลายทางการแจ้ง:</span>
+            <span class="text-[11px] text-emerald-800 font-semibold">ระบบจะแนบข้อมูลแปลงเพาะปลูกต้นทางไปด้วยเสมอ</span>
+          </div>
+
+          <!-- Dual Target Audience Selector -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label class="flex items-start space-x-2 p-2.5 rounded-lg border border-stone-300 bg-white cursor-pointer hover:border-emerald-700 transition">
+              <input type="radio" name="issueTargetAudience" id="issueTarget_GROUP" value="GROUP_ORG" checked onchange="onChangeIssueTargetAudience('GROUP_ORG')" class="mt-0.5 text-emerald-800">
+              <div>
+                <span class="font-bold text-stone-900 block">1. แจ้งปัญหาการเพาะปลูกถึงกลุ่ม / องค์กร</span>
+                <span class="text-[11px] text-stone-500">ส่งถึงประธาน รองประธาน และสมาชิกกลุ่มเพื่อร่วมตรวจสอบแปลงนา</span>
+              </div>
+            </label>
+            <label class="flex items-start space-x-2 p-2.5 rounded-lg border border-stone-300 bg-white cursor-pointer hover:border-emerald-700 transition">
+              <input type="radio" name="issueTargetAudience" id="issueTarget_ADMIN" value="SYSTEM_ADMIN" onchange="onChangeIssueTargetAudience('SYSTEM_ADMIN')" class="mt-0.5 text-emerald-800">
+              <div>
+                <span class="font-bold text-stone-900 block">2. แจ้งปัญหาระบบ / เสนอแนะระบบถึงแอดมิน</span>
+                <span class="text-[11px] text-stone-500">แจ้งพิกัดหมุดคลาดเคลื่อน แก้ไขข้อมูลระบบ หรือเสนอแนะฟีเจอร์ใหม่พร้อมระบุแปลงนา</span>
+              </div>
+            </label>
+          </div>
+
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div>
-              <label class="block font-semibold text-stone-700 mb-1">แปลงเพาะปลูกที่พบปัญหา:</label>
+              <label class="block font-semibold text-stone-700 mb-1">แปลงเพาะปลูกต้นทาง (แนบไปพร้อมรายงาน):</label>
               <select id="newIssuePlotId" class="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white text-xs"></select>
             </div>
             <div>
-              <label class="block font-semibold text-stone-700 mb-1">ประเภทปัญหา:</label>
+              <label class="block font-semibold text-stone-700 mb-1">ประเภทเรื่องที่แจ้ง:</label>
               <select id="newIssueType" class="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white text-xs font-semibold">
-                <option value="โรคใบไหม้ / โรคใบจุดสีน้ำตาล">โรคใบไหม้ / โรคใบจุดสีน้ำตาล</option>
-                <option value="เพลี้ยไฟ / เพลี้ยกระโดดสีน้ำตาล">เพลี้ยไฟ / เพลี้ยกระโดดสีน้ำตาล</option>
-                <option value="หอยเชอรี่กัดกินต้นกล้า">หอยเชอรี่กัดกินต้นกล้า</option>
-                <option value="ฝนแล้ง / ขาดแคลนน้ำในแปลง">ฝนแล้ง / ขาดแคลนน้ำในแปลง</option>
-                <option value="น้ำท่วมขัง / ต้นข้าวล้ม">น้ำท่วมขัง / ต้นข้าวล้ม</option>
-                <option value="ข้าวดีด / พันธุ์ปน / วัชพืช">ข้าวดีด / พันธุ์ปน / วัชพืช</option>
+                <option value="โรคใบไหม้ / โรคใบจุดสีน้ำตาล">[แปลงนา] โรคใบไหม้ / โรคใบจุดสีน้ำตาล</option>
+                <option value="เพลี้ยไฟ / เพลี้ยกระโดดสีน้ำตาล">[แปลงนา] เพลี้ยไฟ / เพลี้ยกระโดดสีน้ำตาล</option>
+                <option value="หอยเชอรี่กัดกินต้นกล้า">[แปลงนา] หอยเชอรี่กัดกินต้นกล้า</option>
+                <option value="ฝนแล้ง / ขาดแคลนน้ำในแปลง">[แปลงนา] ฝนแล้ง / ขาดแคลนน้ำในแปลง</option>
+                <option value="น้ำท่วมขัง / ต้นข้าวล้ม">[แปลงนา] น้ำท่วมขัง / ต้นข้าวล้ม</option>
+                <option value="ข้าวดีด / พันธุ์ปน / วัชพืช">[แปลงนา] ข้าวดีด / พันธุ์ปน / วัชพืช</option>
+                <option value="แจ้งปัญหาระบบ / พิกัดแผนที่คลาดเคลื่อน">[ระบบ/แอดมิน] แจ้งปัญหาระบบ / พิกัดแผนที่คลาดเคลื่อน</option>
+                <option value="ข้อเสนอแนะพัฒนาระบบสารสนเทศ">[ระบบ/แอดมิน] ข้อเสนอแนะพัฒนาระบบสารสนเทศ</option>
               </select>
             </div>
             <div>
-              <label class="block font-semibold text-stone-700 mb-1">ระดับความรุนแรง:</label>
+              <label class="block font-semibold text-stone-700 mb-1">ระดับความสำคัญ / ความรุนแรง:</label>
               <select id="newIssueSeverity" class="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white text-xs">
-                <option value="ต่ำ (พบจุดเล็กน้อย)">ต่ำ (พบจุดเล็กน้อย)</option>
-                <option value="ปานกลาง (ต้องรีบดูแล)">ปานกลาง (ต้องรีบดูแล)</option>
-                <option value="สูง (ระบาดหนัก)">สูง (ระบาดหนัก)</option>
+                <option value="ต่ำ (พบจุดเล็กน้อย / ข้อเสนอแนะทั่วไป)">ต่ำ (พบจุดเล็กน้อย / ข้อเสนอแนะทั่วไป)</option>
+                <option value="ปานกลาง (ต้องรีบดูแล / ปรับปรุงข้อมูล)">ปานกลาง (ต้องรีบดูแล / ปรับปรุงข้อมูล)</option>
+                <option value="สูง (ระบาดหนัก / เร่งด่วน)">สูง (ระบาดหนัก / เร่งด่วน)</option>
               </select>
             </div>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <input type="text" id="newIssueDetail" required placeholder="รายละเอียดอาการที่พบ เช่น พบแผลจุดสีน้ำตาลบนใบข้าวบริเวณท้ายแปลง..." class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs">
-            <input type="text" id="newIssueSolution" placeholder="แนวทางการจัดการเบื้องต้น เช่น ฉีดพ่นชีวภัณฑ์ / ปรับระดับน้ำในแปลง..." class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs">
+            <input type="text" id="newIssueDetail" required placeholder="รายละเอียดปัญหาที่พบ หรือเรื่องที่ต้องการแจ้ง/เสนอแนะ..." class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs">
+            <input type="text" id="newIssueSolution" placeholder="แนวทางการจัดการเบื้องต้น หรือสิ่งที่ต้องการให้กลุ่ม/แอดมินดำเนินการ..." class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs">
           </div>
-          <button type="submit" class="w-full py-2 px-4 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-bold text-xs transition">
-            บันทึกประวัติปัญหาแปลงนา
-          </button>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center space-x-1.5 text-[11px]">
+              <span class="text-stone-500 font-semibold">กรองรายการด้านล่าง:</span>
+              <button type="button" id="btnFilterIssue_ALL" onclick="filterCropIssuesByTarget('ALL')" class="px-2.5 py-1 rounded-md bg-emerald-800 text-white font-bold">ทั้งหมด</button>
+              <button type="button" id="btnFilterIssue_GROUP_ORG" onclick="filterCropIssuesByTarget('GROUP_ORG')" class="px-2.5 py-1 rounded-md bg-white border border-stone-300 text-stone-700 font-semibold">แจ้งกลุ่ม/องค์กร</button>
+              <button type="button" id="btnFilterIssue_SYSTEM_ADMIN" onclick="filterCropIssuesByTarget('SYSTEM_ADMIN')" class="px-2.5 py-1 rounded-md bg-white border border-stone-300 text-stone-700 font-semibold">แจ้งแอดมิน/เสนอแนะระบบ</button>
+            </div>
+            <button type="submit" class="py-2 px-4 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-bold text-xs transition">
+              ส่งรายงานพร้อมข้อมูลแปลงเพาะปลูก
+            </button>
+          </div>
         </form>
 
         <div id="cropIssuesContainer" class="space-y-3"></div>

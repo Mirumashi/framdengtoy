@@ -86,10 +86,19 @@ function onVerificationSelectionChange() {
 }
 
 function getMemberActivityLogsList(member) {
-  // Find plot linked to member, or generate structured activity checklist from member's historySummary
-  const linkedPlot = userPlots.find(p => p.memberId === member.id);
-  if (linkedPlot) {
-    const plotLogs = activityLogs.filter(l => l.plotId === linkedPlot.id);
+  const user = typeof getActiveSessionUser === 'function' ? getActiveSessionUser() : (typeof currentUser !== 'undefined' ? currentUser : null);
+  const canEdit = typeof canAccessOrEditMemberHistory === 'function' ? canAccessOrEditMemberHistory(member, user) : true;
+  // Find all plots linked to member (supports multi-plot per member)
+  const linkedPlots = userPlots.filter(p => p.memberId === member.id || p.memberId === member.code);
+  if (linkedPlots.length > 0) {
+    const plotIds = linkedPlots.map(p => p.id);
+    let plotLogs = activityLogs.filter(l => plotIds.includes(l.plotId));
+    if (!canEdit && typeof canViewActivityLogItem === 'function') {
+      plotLogs = plotLogs.filter(l => {
+        const p = linkedPlots.find(item => item.id === l.plotId);
+        return canViewActivityLogItem(l, p || member, user);
+      });
+    }
     if (plotLogs.length > 0) {
       return plotLogs.map(l => ({
         ...l,
