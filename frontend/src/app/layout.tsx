@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import { ThungLomProvider } from '../context/ThungLomContext';
 
 export const metadata: Metadata = {
   title: 'ระบบสารสนเทศกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9 | Next.js GIS Workspace',
@@ -23,7 +24,7 @@ export default function RootLayout({
         />
       </head>
       <body className="bg-[#f6f5f0] text-[#1c241e] antialiased selection:bg-[#1b5e20] selection:text-white">
-        {children}
+        <ThungLomProvider>{children}</ThungLomProvider>
       </body>
     </html>
   );

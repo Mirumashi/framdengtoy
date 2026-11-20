@@ -1,0 +1,504 @@
+"use client";
+
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import {
+  ActorSession,
+  FarmPlot,
+  FarmingActivityLog,
+  HistoryVisibilityMode,
+  INITIAL_ACTIVITY_LOGS,
+  INITIAL_FARM_PLOTS,
+  INITIAL_ISSUE_REPORTS,
+  INITIAL_SESSIONS,
+  IssueOrSystemFeedbackReport,
+  IssueTargetAudience,
+  LatLngTuple,
+  ThungLomApiClient,
+  canManagePlot,
+} from '../types/thunglom';
+
+export const ACTIVE_SESSION_STORAGE_KEY = 'thunglom_nextjs_active_session_v1';
+export const EXPLICIT_LOGOUT_SESSION_KEY = 'thunglom_explicit_logout';
+
+export const apiClient = new ThungLomApiClient('http://localhost:8000');
+
+interface ThungLomContextValue {
+  apiClient: ThungLomApiClient;
+  activeActor: ActorSession;
+  availableSessions: ActorSession[];
+  switchActor: (session: ActorSession) => void;
+  handleLogout: () => void;
+  plots: FarmPlot[];
+  selectedPlot: FarmPlot;
+  hasEditPermission: boolean;
+  handleSelectPlot: (plot: FarmPlot) => void;
+  activityLogs: FarmingActivityLog[];
+  issueReports: IssueOrSystemFeedbackReport[];
+  statusBanner: string;
+  setStatusBanner: (msg: string) => void;
+  undoCount: number;
+  redoCount: number;
+  handleAddVertexPin: () => void;
+  handleAddVertexAtLatLng: (point: LatLngTuple) => void;
+  handleMoveVertex: (vertexIndex: number, newPoint: LatLngTuple) => void;
+  handleRemoveLastPin: () => void;
+  handleShiftFrame: (dLat: number, dLng: number, directionLabel: string) => void;
+  handleUndoPin: () => void;
+  handleRedoPin: () => void;
+  handleCreateNewPlot: (plotName: string, riceVariety: string) => Promise<void>;
+  handleSaveManualSize: (payload: {
+    rai: number;
+    ngan: number;
+    wah: number;
+    lockFrameOnManualSize: boolean;
+    manualSizeNote: string;
+  }) => Promise<void>;
+  handleChangePlotVisibility: (mode: HistoryVisibilityMode) => Promise<void>;
+  handleToggleSingleLogVisibility: (log: FarmingActivityLog) => Promise<void>;
+  handleAddActivityLog: (payload: {
+    stage: string;
+    title: string;
+    note: string;
+    isPublic: boolean;
+  }) => void;
+  handleSubmitIssueReport: (payload: {
+    plotId: string;
+    targetAudience: IssueTargetAudience;
+    issueType: string;
+    severity: string;
+    detail: string;
+    solution: string;
+  }) => Promise<void>;
+}
+
+const ThungLomContext = createContext<ThungLomContextValue | null>(null);
+
+export function ThungLomProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
+
+  const [activeActor, setActiveActor] = useState<ActorSession>(INITIAL_SESSIONS[0]);
+  const [plots, setPlots] = useState<FarmPlot[]>(INITIAL_FARM_PLOTS);
+  const [selectedPlotId, setSelectedPlotId] = useState<string>(INITIAL_FARM_PLOTS[0].id);
+  const [activityLogs, setActivityLogs] = useState<FarmingActivityLog[]>(INITIAL_ACTIVITY_LOGS);
+  const [issueReports, setIssueReports] =
+    useState<IssueOrSystemFeedbackReport[]>(INITIAL_ISSUE_REPORTS);
+  const [undoStackByPlot, setUndoStackByPlot] = useState<Record<string, LatLngTuple[][]>>({});
+  const [redoStackByPlot, setRedoStackByPlot] = useState<Record<string, LatLngTuple[][]>>({});
+  const [statusBanner, setStatusBanner] = useState<string>(
+    'พร้อมใช้งาน: ระบบตรวจสอบข้อมูลพื้นที่เพาะปลูกรายแปลงและบันทึกกิจกรรมการทำนาตามระยะการเพาะปลูก'
+  );
+
+  // โหลดเซสชันผู้ใช้งานจาก localStorage และบังคับไปหน้า /login หากเพิ่งกดออกจากระบบ
+  useEffect(() => {
+    try {
+      const explicitLogout = window.sessionStorage.getItem(EXPLICIT_LOGOUT_SESSION_KEY);
+      const savedSessionRaw = window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+      if (explicitLogout === 'true' && !savedSessionRaw && pathname !== '/login') {
+        router.replace('/login');
+        return;
+      }
+      if (savedSessionRaw) {
+        const parsed = JSON.parse(savedSessionRaw) as ActorSession;
+        if (parsed && parsed.userId && parsed.role) {
+          setActiveActor(parsed);
+        }
+      }
+    } catch {
+      // คงค่าเริ่มต้นหากไม่สามารถอ่าน session ได้
+    }
+  }, [pathname, router]);
+
+  const availableSessions = useMemo(() => {
+    const exists = INITIAL_SESSIONS.some((s) => s.userId === activeActor.userId);
+    return exists ? INITIAL_SESSIONS : [activeActor, ...INITIAL_SESSIONS];
+  }, [activeActor]);
+
+  const selectedPlot = useMemo(
+    () => plots.find((p) => p.id === selectedPlotId) ?? plots[0],
+    [plots, selectedPlotId]
+  );
+
+  const hasEditPermission = useMemo(
+    () => canManagePlot(activeActor, selectedPlot),
+    [activeActor, selectedPlot]
+  );
+
+  const switchActor = (session: ActorSession) => {
+    setActiveActor(session);
+    try {
+      window.localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(session));
+      window.sessionStorage.removeItem(EXPLICIT_LOGOUT_SESSION_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setStatusBanner(
+      `สลับผู้ใช้งานเป็น "${session.name}" (${session.roleLabel}) — ระบบตรวจสอบสิทธิ์การเข้าถึงรายแปลงอัตโนมัติ`
+    );
+  };
+
+  const handleLogout = () => {
+    try {
+      window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+      window.sessionStorage.setItem(EXPLICIT_LOGOUT_SESSION_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+    router.push('/login');
+  };
+
+  const handleSelectPlot = (plot: FarmPlot) => {
+    setSelectedPlotId(plot.id);
+    setStatusBanner(`เลือกตรวจสอบแปลง "${plot.name}" (เจ้าของ: ${plot.ownerName})`);
+  };
+
+  const pushUndoSnapshot = (plotId: string, currentPoints: LatLngTuple[]) => {
+    setUndoStackByPlot((prev) => ({
+      ...prev,
+      [plotId]: [...(prev[plotId] ?? []), currentPoints.map((pt) => [pt[0], pt[1]])],
+    }));
+    setRedoStackByPlot((prev) => ({
+      ...prev,
+      [plotId]: [],
+    }));
+  };
+
+  const updatePlotPoints = (newPoints: LatLngTuple[], actionDescription: string) => {
+    if (!hasEditPermission) {
+      setStatusBanner(
+        'ระบบป้องกันการแก้ไขข้ามเจ้าของ (Ownership Guard): ท่านไม่มีสิทธิ์แก้ไขพิกัดหมุดแปลงนาของสมาชิกรายอื่น'
+      );
+      return;
+    }
+    pushUndoSnapshot(selectedPlot.id, selectedPlot.points);
+    setPlots((prev) =>
+      prev.map((p) => (p.id === selectedPlot.id ? { ...p, points: newPoints } : p))
+    );
+    setStatusBanner(`${actionDescription} บนแปลง "${selectedPlot.name}" เรียบร้อยแล้ว`);
+  };
+
+  const handleAddVertexPin = () => {
+    const pts = selectedPlot.points;
+    const last = pts[pts.length - 1] ?? [19.315, 99.982];
+    const first = pts[0] ?? [19.316, 99.983];
+    const midLat = Number(((last[0] + first[0]) / 2 + 0.00045).toFixed(6));
+    const midLng = Number(((last[1] + first[1]) / 2 + 0.00035).toFixed(6));
+    updatePlotPoints([...pts, [midLat, midLng]], `ปักหมุดพิกัดที่ #${pts.length + 1} เพิ่มเติม`);
+  };
+
+  const handleAddVertexAtLatLng = (point: LatLngTuple) => {
+    const pts = selectedPlot.points;
+    updatePlotPoints(
+      [...pts, point],
+      `ปักหมุดพิกัดที่ #${pts.length + 1} (${point[0].toFixed(5)}, ${point[1].toFixed(5)})`
+    );
+  };
+
+  const handleMoveVertex = (vertexIndex: number, newPoint: LatLngTuple) => {
+    const nextPoints = selectedPlot.points.map<LatLngTuple>((pt, idx) =>
+      idx === vertexIndex ? newPoint : pt
+    );
+    updatePlotPoints(
+      nextPoints,
+      `ลากปรับพิกัดหมุด #${vertexIndex + 1} ไปยัง (${newPoint[0].toFixed(5)}, ${newPoint[1].toFixed(5)})`
+    );
+  };
+
+  const handleRemoveLastPin = () => {
+    if (selectedPlot.points.length <= 3) {
+      setStatusBanner('รูปหลายเหลี่ยมของแปลงนาต้องมีหมุดพิกัดอย่างน้อย 3 จุด');
+      return;
+    }
+    updatePlotPoints(selectedPlot.points.slice(0, -1), 'ลบหมุดพิกัดจุดล่าสุด');
+  };
+
+  const handleShiftFrame = (dLat: number, dLng: number, directionLabel: string) => {
+    const shifted = selectedPlot.points.map<LatLngTuple>(([lat, lng]) => [
+      Number((lat + dLat).toFixed(6)),
+      Number((lng + dLng).toFixed(6)),
+    ]);
+    updatePlotPoints(shifted, `ขยับกรอบหมุดแปลงนาไปทาง${directionLabel}`);
+  };
+
+  const handleUndoPin = () => {
+    if (!hasEditPermission) return;
+    const stack = undoStackByPlot[selectedPlot.id] ?? [];
+    if (stack.length === 0) return;
+    const previousPoints = stack[stack.length - 1];
+    setUndoStackByPlot((prev) => ({
+      ...prev,
+      [selectedPlot.id]: stack.slice(0, -1),
+    }));
+    setRedoStackByPlot((prev) => ({
+      ...prev,
+      [selectedPlot.id]: [...(prev[selectedPlot.id] ?? []), selectedPlot.points],
+    }));
+    setPlots((prev) =>
+      prev.map((p) => (p.id === selectedPlot.id ? { ...p, points: previousPoints } : p))
+    );
+    setStatusBanner(`ย้อนกลับ (Undo) ตำแหน่งหมุดของแปลง "${selectedPlot.name}"`);
+  };
+
+  const handleRedoPin = () => {
+    if (!hasEditPermission) return;
+    const stack = redoStackByPlot[selectedPlot.id] ?? [];
+    if (stack.length === 0) return;
+    const nextPoints = stack[stack.length - 1];
+    setRedoStackByPlot((prev) => ({
+      ...prev,
+      [selectedPlot.id]: stack.slice(0, -1),
+    }));
+    setUndoStackByPlot((prev) => ({
+      ...prev,
+      [selectedPlot.id]: [...(prev[selectedPlot.id] ?? []), selectedPlot.points],
+    }));
+    setPlots((prev) =>
+      prev.map((p) => (p.id === selectedPlot.id ? { ...p, points: nextPoints } : p))
+    );
+    setStatusBanner(`ทำซ้ำ (Redo) ตำแหน่งหมุดของแปลง "${selectedPlot.name}"`);
+  };
+
+  const handleCreateNewPlot = async (plotName: string, riceVariety: string) => {
+    const trimmedName = plotName.trim();
+    if (!trimmedName) return;
+
+    const baseOffset = plots.length * 0.0009;
+    const defaultPoints: LatLngTuple[] = [
+      [19.313 + baseOffset, 99.983 + baseOffset],
+      [19.3142 + baseOffset, 99.9845 + baseOffset],
+      [19.3128 + baseOffset, 99.9854 + baseOffset],
+      [19.3118 + baseOffset, 99.9839 + baseOffset],
+    ];
+
+    const result = await apiClient.createFarmPlot({
+      name: trimmedName,
+      memberId: activeActor.memberId,
+      ownerName: activeActor.name.split(' (')[0],
+      ownerRole: activeActor.roleLabel,
+      riceVariety,
+      color: '#2e7d32',
+      rai: 5,
+      ngan: 2,
+      wah: 0,
+      decimalRai: 5.5,
+      areaSqm: 8800,
+      points: defaultPoints,
+      lockFrameOnManualSize: true,
+      manualSizeNote: 'เพิ่มแปลงเพาะปลูกใหม่ (Multi-Plot) โดยเกษตรกรเจ้าของแปลง',
+      historyVisibility: 'PUBLIC_ALL',
+    });
+
+    setPlots((prev) => [...prev, result.data]);
+    setSelectedPlotId(result.data.id);
+    setStatusBanner(
+      `เพิ่มแปลงเพาะปลูก "${result.data.name}" สำเร็จ (${
+        result.syncedWithBackend ? 'ซิงค์กับ FastAPI แล้ว' : 'บันทึกในสถานะเครื่องลูกข่าย'
+      })`
+    );
+  };
+
+  const handleSaveManualSize = async (payload: {
+    rai: number;
+    ngan: number;
+    wah: number;
+    lockFrameOnManualSize: boolean;
+    manualSizeNote: string;
+  }) => {
+    if (!hasEditPermission) {
+      setStatusBanner(
+        'ไม่สามารถแก้ไขขนาดแปลงนาของสมาชิกรายอื่นได้ (ระบบตรวจสอบสิทธิ์เจ้าของแปลงทำงานอยู่)'
+      );
+      return;
+    }
+
+    const decimalRai = Number(
+      (payload.rai + payload.ngan / 4 + payload.wah / 400).toFixed(2)
+    );
+    const areaSqm = Math.round(decimalRai * 1600);
+
+    const updatedPlot: FarmPlot = {
+      ...selectedPlot,
+      rai: payload.rai,
+      ngan: payload.ngan,
+      wah: payload.wah,
+      decimalRai,
+      areaSqm,
+      lockFrameOnManualSize: payload.lockFrameOnManualSize,
+      manualSizeNote: payload.manualSizeNote,
+    };
+
+    const syncResult = await apiClient.updateManualPlotSizeKeepFrame(
+      selectedPlot.id,
+      {
+        rai: payload.rai,
+        ngan: payload.ngan,
+        wah: payload.wah,
+        lockFrame: payload.lockFrameOnManualSize,
+        note: payload.manualSizeNote,
+      },
+      { role: activeActor.role, memberCode: activeActor.memberId }
+    );
+
+    setPlots((prev) => prev.map((p) => (p.id === selectedPlot.id ? updatedPlot : p)));
+    setStatusBanner(
+      `อัปเดตเนื้อที่แปลง "${selectedPlot.name}" เป็น ${payload.rai} ไร่ ${payload.ngan} งาน ${payload.wah} ตร.ว. โดยคงกรอบหมุดบนแผนที่เดิมไว้ไม่เพี้ยน (${
+        syncResult.syncedWithBackend ? 'ซิงค์กับ FastAPI แล้ว' : 'โหมดออฟไลน์'
+      })`
+    );
+  };
+
+  const handleChangePlotVisibility = async (mode: HistoryVisibilityMode) => {
+    if (!hasEditPermission) {
+      setStatusBanner('เฉพาะเจ้าของแปลงหรือแอดมินเท่านั้นที่ปรับระดับการเปิดเผยประวัติแปลงนาได้');
+      return;
+    }
+    const syncResult = await apiClient.updatePlotPrivacy(selectedPlot.id, mode, {
+      role: activeActor.role,
+      memberCode: activeActor.memberId,
+    });
+    setPlots((prev) =>
+      prev.map((p) => (p.id === selectedPlot.id ? { ...p, historyVisibility: mode } : p))
+    );
+    const modeLabel =
+      mode === 'PUBLIC_ALL'
+        ? 'เปิดเผยทุกบันทึกให้สมาชิกดูได้'
+        : mode === 'SELECTIVE'
+        ? 'เลือกเปิดเผยเฉพาะบางบันทึก'
+        : 'ซ่อนบันทึกทั้งหมดเป็นส่วนตัว';
+    setStatusBanner(
+      `ตั้งค่าความเป็นส่วนตัวแปลง "${selectedPlot.name}" เป็น "${modeLabel}" (${
+        syncResult.syncedWithBackend ? 'ซิงค์กับ FastAPI แล้ว' : 'บันทึกเรียบร้อย'
+      })`
+    );
+  };
+
+  const handleToggleSingleLogVisibility = async (log: FarmingActivityLog) => {
+    if (!hasEditPermission) {
+      setStatusBanner('ระบบป้องกันการแก้ไขข้ามเจ้าของ: ท่านไม่สามารถเปลี่ยนสถานะบันทึกของผู้อื่นได้');
+      return;
+    }
+    const nextPublic = !log.isPublic;
+    await apiClient.toggleLogVisibility(log.id, nextPublic, {
+      role: activeActor.role,
+      memberCode: activeActor.memberId,
+    });
+    setActivityLogs((prev) =>
+      prev.map((item) => (item.id === log.id ? { ...item, isPublic: nextPublic } : item))
+    );
+    setStatusBanner(
+      `เปลี่ยนสถานะรายการ "${log.title}" เป็น ${
+        nextPublic ? 'เปิดเผยให้สมาชิกดูได้' : 'ซ่อนไว้ดูเฉพาะเจ้าของแปลง'
+      }`
+    );
+  };
+
+  const handleAddActivityLog = (payload: {
+    stage: string;
+    title: string;
+    note: string;
+    isPublic: boolean;
+  }) => {
+    if (!hasEditPermission) {
+      setStatusBanner('ไม่สามารถเพิ่มบันทึกกิจกรรมการทำนาในแปลงของสมาชิกรายอื่นได้');
+      return;
+    }
+    if (!payload.title.trim()) return;
+
+    const createdLog: FarmingActivityLog = {
+      id: `LOG-${Date.now().toString().slice(-5)}`,
+      plotId: selectedPlot.id,
+      date: new Date().toISOString().slice(0, 10),
+      stage: payload.stage,
+      title: payload.title.trim(),
+      note: payload.note.trim() || 'ปฏิบัติตามมาตรฐานการผลิตเมล็ดพันธุ์ข้าวคุณภาพดี',
+      done: true,
+      isPublic: payload.isPublic,
+      by: activeActor.name.split(' (')[0],
+      likes: 0,
+      likedBy: [],
+    };
+
+    setActivityLogs((prev) => [createdLog, ...prev]);
+    setStatusBanner(`บันทึกกิจกรรมการทำนา "${createdLog.title}" ลงในแปลง "${selectedPlot.name}" แล้ว`);
+  };
+
+  const handleSubmitIssueReport = async (payload: {
+    plotId: string;
+    targetAudience: IssueTargetAudience;
+    issueType: string;
+    severity: string;
+    detail: string;
+    solution: string;
+  }) => {
+    if (!payload.detail.trim()) return;
+
+    const sourcePlot = plots.find((p) => p.id === payload.plotId) ?? selectedPlot;
+    const plotRaiInfo = `${sourcePlot.rai} ไร่ ${sourcePlot.ngan} งาน ${sourcePlot.wah} ตร.ว.`;
+
+    const result = await apiClient.submitIssueOrSystemFeedback(
+      {
+        plotId: sourcePlot.id,
+        plotName: sourcePlot.name,
+        plotRaiInfo,
+        ownerName: activeActor.name.split(' (')[0],
+        targetAudience: payload.targetAudience,
+        issueType: payload.issueType,
+        severity: payload.severity,
+        detail: payload.detail.trim(),
+        solution:
+          payload.solution.trim() ||
+          (payload.targetAudience === 'SYSTEM_ADMIN'
+            ? 'รอแอดมินผู้ดูแลระบบสารสนเทศตรวจสอบและปรับปรุง'
+            : 'รอคณะกรรมการตรวจแปลงและสมาชิกกลุ่มร่วมติดตามแก้ไข'),
+      },
+      activeActor.name
+    );
+
+    setIssueReports((prev) => [result.data, ...prev]);
+    setStatusBanner(
+      `ส่งรายการ "${result.data.targetLabel}" อ้างอิงจาก "${sourcePlot.name}" เรียบร้อยแล้ว`
+    );
+  };
+
+  const value: ThungLomContextValue = {
+    apiClient,
+    activeActor,
+    availableSessions,
+    switchActor,
+    handleLogout,
+    plots,
+    selectedPlot,
+    hasEditPermission,
+    handleSelectPlot,
+    activityLogs,
+    issueReports,
+    statusBanner,
+    setStatusBanner,
+    undoCount: undoStackByPlot[selectedPlot.id]?.length ?? 0,
+    redoCount: redoStackByPlot[selectedPlot.id]?.length ?? 0,
+    handleAddVertexPin,
+    handleAddVertexAtLatLng,
+    handleMoveVertex,
+    handleRemoveLastPin,
+    handleShiftFrame,
+    handleUndoPin,
+    handleRedoPin,
+    handleCreateNewPlot,
+    handleSaveManualSize,
+    handleChangePlotVisibility,
+    handleToggleSingleLogVisibility,
+    handleAddActivityLog,
+    handleSubmitIssueReport,
+  };
+
+  return <ThungLomContext.Provider value={value}>{children}</ThungLomContext.Provider>;
+}
+
+export function useThungLom() {
+  const ctx = useContext(ThungLomContext);
+  if (!ctx) {
+    throw new Error('useThungLom must be used inside ThungLomProvider');
+  }
+  return ctx;
+}
