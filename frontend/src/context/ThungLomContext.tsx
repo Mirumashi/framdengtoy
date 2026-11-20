@@ -10,11 +10,13 @@ import {
   INITIAL_ACTIVITY_LOGS,
   INITIAL_FARM_PLOTS,
   INITIAL_ISSUE_REPORTS,
+  INITIAL_SERVICE_PINS,
   INITIAL_SESSIONS,
   IssueOrSystemFeedbackReport,
   IssueTargetAudience,
   LatLngTuple,
   ThungLomApiClient,
+  VillageServicePin,
   canManagePlot,
 } from '../types/thunglom';
 
@@ -66,6 +68,8 @@ interface ThungLomContextValue {
   handleSelectPlot: (plot: FarmPlot) => void;
   activityLogs: FarmingActivityLog[];
   issueReports: IssueOrSystemFeedbackReport[];
+  servicePins: VillageServicePin[];
+  setServicePins: React.Dispatch<React.SetStateAction<VillageServicePin[]>>;
   statusBanner: string;
   setStatusBanner: (msg: string) => void;
   undoCount: number;
@@ -130,6 +134,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
   const [activityLogs, setActivityLogs] = useState<FarmingActivityLog[]>(INITIAL_ACTIVITY_LOGS);
   const [issueReports, setIssueReports] =
     useState<IssueOrSystemFeedbackReport[]>(INITIAL_ISSUE_REPORTS);
+  const [servicePins, setServicePins] = useState<VillageServicePin[]>(INITIAL_SERVICE_PINS);
   const [undoStackByPlot, setUndoStackByPlot] = useState<Record<string, LatLngTuple[][]>>({});
   const [redoStackByPlot, setRedoStackByPlot] = useState<Record<string, LatLngTuple[][]>>({});
   const [statusBanner, setStatusBanner] = useState<string>(
@@ -716,6 +721,8 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     handleSelectPlot,
     activityLogs,
     issueReports,
+    servicePins,
+    setServicePins,
     statusBanner,
     setStatusBanner,
     undoCount: undoStackByPlot[selectedPlot.id]?.length ?? 0,

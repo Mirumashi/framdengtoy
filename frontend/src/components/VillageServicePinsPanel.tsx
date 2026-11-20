@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   CheckCircle2,
   Clock,
@@ -15,12 +16,20 @@ import {
 import {
   ActorSession,
   canApproveServicePins,
-  INITIAL_SERVICE_PINS,
   PIN_CATEGORY_META,
   PinCategory,
   ThungLomApiClient,
-  VillageServicePin,
 } from '@/types/thunglom';
+import { useThungLom } from '@/context/ThungLomContext';
+
+const ServicePinsLeafletMap = dynamic(() => import('./ServicePinsLeafletMap'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-[370px] w-full items-center justify-center rounded-lg border border-[#cfd4c9] bg-[#eef1ea] text-xs font-medium text-[#4a554c]">
+      กำลังโหลดแผนที่ดาวเทียมปักหมุดบริการหมู่บ้าน...
+    </div>
+  ),
+});
 
 interface VillageServicePinsPanelProps {
   currentSession: ActorSession;
@@ -47,9 +56,9 @@ export default function VillageServicePinsPanel({
   apiClient,
   onNotify,
 }: VillageServicePinsPanelProps) {
-  const [pins, setPins] = useState<VillageServicePin[]>(INITIAL_SERVICE_PINS);
+  const { servicePins: pins, setServicePins: setPins } = useThungLom();
   const [activeCategory, setActiveCategory] = useState<'ALL' | PinCategory>('ALL');
-  const [selectedPinId, setSelectedPinId] = useState<string>(INITIAL_SERVICE_PINS[0]?.id ?? '');
+  const [selectedPinId, setSelectedPinId] = useState<string>(pins[0]?.id ?? '');
 
   // Add Pin Form State
   const [category, setCategory] = useState<PinCategory>('TRACTOR');
@@ -283,116 +292,30 @@ export default function VillageServicePinsPanel({
 
       {/* Main 12-Col Grid: Interactive Village Map + Add Service Pin Form */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left 7 cols: Interactive SVG Village Service Map + Selected Pin Spotlight */}
+        {/* Left 7 cols: Real Interactive Satellite Leaflet Map + Selected Pin Spotlight */}
         <div className="lg:col-span-7 space-y-4">
           <div className="rounded-lg border border-stone-200 bg-[#f6f5f0] p-3 space-y-2">
-            <div className="flex items-center justify-between text-xs text-stone-600 px-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600 px-1">
               <span className="font-semibold text-stone-800">
-                แผนผังพิกัดบริการหมู่บ้านบ้านทุ่งล้อม ม.9 (คลิกจุดใดก็ได้เพื่อย้ายพิกัดปักหมุดใหม่)
+                แผนที่ดาวเทียมปักหมุดบริการหมู่บ้านทุ่งล้อม ม.9 (คลิกจุดใดก็ได้หรือลากหมุดแดงเพื่อตั้งพิกัด)
               </span>
-              <span className="font-mono text-[11px]">
-                จุดใหม่: {lat.toFixed(4)}, {lng.toFixed(4)}
+              <span className="font-mono text-[11px] font-semibold text-rose-700">
+                พิกัดใหม่: {lat.toFixed(5)}, {lng.toFixed(5)}
               </span>
             </div>
 
-            <svg
-              viewBox="0 0 520 280"
-              onClick={handleMapClick}
-              className="w-full h-64 rounded-md border border-stone-300 bg-[#e8ece3] cursor-crosshair select-none"
-            >
-              {/* Subtle Village Grid & Irrigation Canal */}
-              <defs>
-                <pattern id="villageGrid" width="40" height="40" patternUnits="userSpaceOnUse">
-                  <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#d5dccb" strokeWidth="1" />
-                </pattern>
-              </defs>
-              <rect width="520" height="280" fill="url(#villageGrid)" />
-              <path
-                d="M 0 185 Q 160 155, 310 190 T 520 150"
-                fill="none"
-                stroke="#93c5fd"
-                strokeWidth="7"
-                strokeLinecap="round"
-                opacity="0.7"
-              />
-              <path
-                d="M 110 0 L 145 280"
-                fill="none"
-                stroke="#d6d3c9"
-                strokeWidth="5"
-                strokeDasharray="6 4"
-              />
-              <text x="16" y="266" fontSize="11" fill="#4a554c" fontWeight="600">
-                คลองชลประทานบ้านทุ่งล้อม ม.9
-              </text>
-
-              {/* Approved Service Pins */}
-              {approvedPins.map((pin) => {
-                const pos = projectToSvg(pin.lat, pin.lng);
-                const meta = PIN_CATEGORY_META[pin.category];
-                const isSelected = selectedPin?.id === pin.id;
-                return (
-                  <g
-                    key={pin.id}
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      setSelectedPinId(pin.id);
-                    }}
-                    className="cursor-pointer"
-                  >
-                    <circle
-                      cx={pos.x}
-                      cy={pos.y}
-                      r={isSelected ? 14 : 10}
-                      fill={meta.color}
-                      stroke="#ffffff"
-                      strokeWidth={isSelected ? 3 : 2}
-                    />
-                    <text
-                      x={pos.x}
-                      y={pos.y + 4}
-                      textAnchor="middle"
-                      fontSize="10"
-                      fill="#ffffff"
-                      fontWeight="700"
-                    >
-                      {pin.category === 'MILL' ? 'ส' : pin.category === 'TRACTOR' ? 'ถ' : pin.category === 'SUCTION' ? 'ด' : 'บ'}
-                    </text>
-                    <text
-                      x={pos.x}
-                      y={pos.y - 16}
-                      textAnchor="middle"
-                      fontSize="10"
-                      fill="#1c241e"
-                      fontWeight="700"
-                    >
-                      {pin.name.slice(0, 18)}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Draft Pin Marker */}
-              <g>
-                <circle
-                  cx={draftPos.x}
-                  cy={draftPos.y}
-                  r="8"
-                  fill="#dc2626"
-                  stroke="#ffffff"
-                  strokeWidth="2.5"
-                />
-                <text
-                  x={draftPos.x + 12}
-                  y={draftPos.y + 4}
-                  fontSize="10"
-                  fill="#991b1b"
-                  fontWeight="700"
-                >
-                  จุดปักหมุดใหม่
-                </text>
-              </g>
-            </svg>
+            <ServicePinsLeafletMap
+              pins={approvedPins}
+              selectedPinId={selectedPin?.id ?? ''}
+              draftLat={lat}
+              draftLng={lng}
+              onSelectPin={(id) => setSelectedPinId(id)}
+              onPickDraftLatLng={(nextLat, nextLng) => {
+                setLat(nextLat);
+                setLng(nextLng);
+                onNotify(`เลือกพิกัดปักหมุดบริการหมู่บ้านที่ (${nextLat.toFixed(5)}, ${nextLng.toFixed(5)})`);
+              }}
+            />
           </div>
 
           {/* Selected Pin Detail Card */}

@@ -21,11 +21,10 @@ import {
 import {
   ActorSession,
   FarmPlot,
-  INITIAL_SERVICE_PINS,
   LatLngTuple,
   PIN_CATEGORY_META,
 } from '../types/thunglom';
-import { calculatePolygonAreaThai } from '../context/ThungLomContext';
+import { calculatePolygonAreaThai, useThungLom } from '../context/ThungLomContext';
 
 interface InteractiveSatelliteMapProps {
   plots: FarmPlot[];
@@ -67,6 +66,7 @@ export default function InteractiveSatelliteMap({
   const servicePinsLayerRef = useRef<L.LayerGroup | null>(null);
   const lastFocusedPlotIdRef = useRef<string | null>(null);
 
+  const { servicePins } = useThungLom();
   const [basemap, setBasemap] = useState<BasemapType>('google-hybrid');
   const [ownerFilter, setOwnerFilter] = useState<string>('ALL');
   const [showServicePins, setShowServicePins] = useState<boolean>(true);
@@ -521,7 +521,7 @@ export default function InteractiveSatelliteMap({
     layer.clearLayers();
     if (!showServicePins) return;
 
-    INITIAL_SERVICE_PINS.filter((p) => p.approvalStatus === 'APPROVED').forEach((pin) => {
+    servicePins.filter((p) => p.approvalStatus === 'APPROVED').forEach((pin) => {
       const meta = PIN_CATEGORY_META[pin.category];
       const serviceIcon = L.divIcon({
         className: 'thunglom-service-pin',
@@ -542,7 +542,7 @@ export default function InteractiveSatelliteMap({
       `);
       marker.addTo(layer);
     });
-  }, [showServicePins]);
+  }, [showServicePins, servicePins]);
 
   const handleFitAllPlots = () => {
     const map = mapRef.current;
