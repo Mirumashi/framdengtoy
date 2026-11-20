@@ -33,23 +33,27 @@ CREATE TABLE group_members (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 2. ตารางแปลงนาและพิกัดดาวเทียม (GIS Plots)
+-- 2. ตารางแปลงนาและพิกัดดาวเทียม (GIS Plots - รองรับหลายแปลงต่อสมาชิก 1 คน และระบบล็อกกรอบหมุด)
 CREATE TABLE farm_plots (
     plot_id VARCHAR(30) PRIMARY KEY,
     member_id VARCHAR(20) REFERENCES group_members(member_id) ON DELETE CASCADE,
     plot_name VARCHAR(150) NOT NULL,
     rice_variety_code VARCHAR(30) NOT NULL,
     planting_date DATE NOT NULL,
+    plot_color VARCHAR(20) DEFAULT '#059669',
     area_rai INT NOT NULL,
     area_ngan INT DEFAULT 0,
     area_wa INT DEFAULT 0,
     decimal_rai DECIMAL(8, 2) NOT NULL,
+    lock_frame_on_manual_size BOOLEAN DEFAULT FALSE,
+    manual_size_note TEXT,
+    history_visibility VARCHAR(30) DEFAULT 'PUBLIC_ALL' CHECK (history_visibility IN ('PUBLIC_ALL', 'PRIVATE_ALL', 'SELECTIVE')),
     issue_status VARCHAR(50) DEFAULT 'ปกติ',
     boundary_geom GEOMETRY(Polygon, 4326),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 3. ตารางบันทึกการทำนาว่าจะทำอะไร (กันลืม & ดึงไปแสดงในใบเช็คเวลาขายข้าว)
+-- 3. ตารางบันทึกการทำนาตามระยะการเพาะปลูก (รองรับการเปิด/ปิดการมองเห็นรายบันทึก is_public)
 CREATE TABLE farming_activity_logs (
     log_id VARCHAR(40) PRIMARY KEY,
     plot_id VARCHAR(30) REFERENCES farm_plots(plot_id) ON DELETE CASCADE,
@@ -58,23 +62,30 @@ CREATE TABLE farming_activity_logs (
     activity_title VARCHAR(255) NOT NULL,
     activity_note TEXT,
     is_completed BOOLEAN DEFAULT TRUE,
+    is_public BOOLEAN DEFAULT TRUE,
+    photo_url TEXT,
+    likes_count INT DEFAULT 0,
     recorded_by VARCHAR(150),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 4. ตารางแจ้งปัญหาและดูประวัติปัญหาการปลูกข้าวในแต่ละแปลง
+-- 4. ตารางแจ้งปัญหาแปลงนาถึงกลุ่มองค์กร และแจ้งปัญหาระบบ/เสนอแนะถึงแอดมิน (พร้อมแนบแปลงนาต้นทาง)
 CREATE TABLE crop_issue_reports (
     issue_id VARCHAR(40) PRIMARY KEY,
     plot_id VARCHAR(30) REFERENCES farm_plots(plot_id) ON DELETE SET NULL,
     plot_name VARCHAR(150) NOT NULL,
+    plot_rai_info VARCHAR(100),
     owner_name VARCHAR(150) NOT NULL,
     rice_variety_name VARCHAR(100),
     report_date VARCHAR(50) NOT NULL,
+    target_audience VARCHAR(30) DEFAULT 'GROUP_ORG' CHECK (target_audience IN ('GROUP_ORG', 'SYSTEM_ADMIN')),
+    target_label VARCHAR(150) DEFAULT 'แจ้งปัญหาแปลงนาถึงกลุ่มเมล็ดพันธุ์ข้าว',
     issue_type VARCHAR(100) NOT NULL,
     severity_level VARCHAR(50) DEFAULT 'ปานกลาง',
     symptom_detail TEXT NOT NULL,
     solution_detail TEXT NOT NULL,
     resolution_status VARCHAR(50) DEFAULT 'กำลังติดตาม',
+    likes_count INT DEFAULT 0,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
