@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   ShieldCheck,
   Lock,
@@ -21,6 +23,8 @@ import {
   Users,
   ClipboardList,
   TrendingUp,
+  LogIn,
+  LogOut,
 } from 'lucide-react';
 import {
   ActorSession,
@@ -46,13 +50,51 @@ import SaleCertificatePanel from '../components/SaleCertificatePanel';
 type ActiveMainTab = 'map' | 'community' | 'checklists' | 'weather' | 'certificate';
 
 const apiClient = new ThungLomApiClient('http://localhost:8000');
+const ACTIVE_SESSION_STORAGE_KEY = 'thunglom_nextjs_active_session_v1';
+const EXPLICIT_LOGOUT_SESSION_KEY = 'thunglom_explicit_logout';
 
 export default function ThungLomDashboardPage() {
+  const router = useRouter();
+
   // 0. แท็บนำทางหลัก 5 หน้า (ยกระดับครบทุกระบบจากเว็บเดิม)
   const [activeTab, setActiveTab] = useState<ActiveMainTab>('map');
 
   // 1. บทบาทผู้ใช้งาน & Ownership Guard
   const [activeActor, setActiveActor] = useState<ActorSession>(INITIAL_SESSIONS[0]);
+
+  useEffect(() => {
+    try {
+      const explicitLogout = window.sessionStorage.getItem(EXPLICIT_LOGOUT_SESSION_KEY);
+      const savedSessionRaw = window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+      if (explicitLogout === 'true' && !savedSessionRaw) {
+        router.replace('/login');
+        return;
+      }
+      if (savedSessionRaw) {
+        const parsed = JSON.parse(savedSessionRaw) as ActorSession;
+        if (parsed && parsed.userId && parsed.role) {
+          setActiveActor(parsed);
+        }
+      }
+    } catch {
+      // คงค่าบทบาทเริ่มต้นหากไม่สามารถอ่าน session จากเบราว์เซอร์ได้
+    }
+  }, [router]);
+
+  const availableSessions = useMemo(() => {
+    const exists = INITIAL_SESSIONS.some((s) => s.userId === activeActor.userId);
+    return exists ? INITIAL_SESSIONS : [activeActor, ...INITIAL_SESSIONS];
+  }, [activeActor]);
+
+  const handleLogout = () => {
+    try {
+      window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+      window.sessionStorage.setItem(EXPLICIT_LOGOUT_SESSION_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+    router.push('/login');
+  };
   const [plots, setPlots] = useState<FarmPlot[]>(INITIAL_FARM_PLOTS);
   const [selectedPlotId, setSelectedPlotId] = useState<string>(INITIAL_FARM_PLOTS[0].id);
   const [activityLogs, setActivityLogs] = useState<FarmingActivityLog[]>(INITIAL_ACTIVITY_LOGS);
@@ -467,20 +509,45 @@ export default function ThungLomDashboardPage() {
 
             {/* สลับบทบาทผู้ใช้งานเพื่อทดสอบ Ownership Guard และความเป็นส่วนตัว */}
             <div className="rounded-lg border border-[#cfd3c9] bg-[#f8f9f5] p-3">
-              <label
-                htmlFor="actor-role-switcher"
-                className="flex items-center gap-1.5 text-xs font-semibold text-[#3d473f]"
-              >
-                <UserCheck className="h-4 w-4 text-[#1b5e20]" />
-                <span>สลับบทบาทผู้ใช้งาน (ตรวจสอบสิทธิ์ Ownership Guard & ความเป็นส่วนตัว):</span>
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="actor-role-switcher"
+                  className="flex items-center gap-1.5 text-xs font-semibold text-[#3d473f]"
+                >
+                  <UserCheck className="h-4 w-4 text-[#1b5e20]" />
+                  <span>ผู้ใช้งานปัจจุบัน / สลับบทบาท:</span>
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <Link
+                    href="/login"
+                    className="inline-flex items-center gap-1 rounded border border-[#cfd3c9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1b5e20] transition-colors hover:bg-[#edf5ef]"
+                  >
+                    <LogIn className="h-3.5 w-3.5" />
+                    <span>หน้าเข้าสู่ระบบ</span>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="inline-flex items-center gap-1 rounded border border-[#e3c7c7] bg-[#fff7f7] px-2.5 py-1 text-[11px] font-semibold text-[#991b1b] transition-colors hover:bg-[#fee2e2]"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>ออกจากระบบ</span>
+                  </button>
+                </div>
+              </div>
               <select
                 id="actor-role-switcher"
                 value={activeActor.userId}
                 onChange={(e) => {
-                  const found = INITIAL_SESSIONS.find((s) => s.userId === e.target.value);
+                  const found = availableSessions.find((s) => s.userId === e.target.value);
                   if (found) {
                     setActiveActor(found);
+                    try {
+                      window.localStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, JSON.stringify(found));
+                      window.sessionStorage.removeItem(EXPLICIT_LOGOUT_SESSION_KEY);
+                    } catch {
+                      // ignore storage errors
+                    }
                     setStatusBanner(
                       `สลับผู้ใช้งานเป็น "${found.name}" (${found.roleLabel}) — ระบบตรวจสอบสิทธิ์การเข้าถึงรายแปลงอัตโนมัติ`
                     );
@@ -488,7 +555,7 @@ export default function ThungLomDashboardPage() {
                 }}
                 className="mt-1.5 w-full rounded border border-[#b8beb2] bg-white px-3 py-1.5 text-sm font-medium text-[#1c241e] focus:border-[#1b5e20] focus:outline-none"
               >
-                {INITIAL_SESSIONS.map((session) => (
+                {availableSessions.map((session) => (
                   <option key={session.userId} value={session.userId}>
                     {session.name} — [{session.roleLabel}]
                   </option>
