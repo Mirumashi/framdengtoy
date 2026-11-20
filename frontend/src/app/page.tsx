@@ -51,12 +51,15 @@ export default function SatelliteMapWorkspacePage() {
     redoCount,
     handleAddVertexPin,
     handleAddVertexAtLatLng,
+    handleInsertVertexAt,
     handleMoveVertex,
+    handleDeleteVertexAt,
     handleRemoveLastPin,
     handleShiftFrame,
     handleUndoPin,
     handleRedoPin,
     handleCreateNewPlot,
+    handleCreateNewPlotWithPoints,
     handleSaveManualSize,
   } = useThungLom();
 
@@ -300,7 +303,10 @@ export default function SatelliteMapWorkspacePage() {
                   handleSelectPlot(plot);
                 }}
                 onAddVertexAtLatLng={handleAddVertexAtLatLng}
+                onInsertVertexAt={handleInsertVertexAt}
                 onMoveVertex={handleMoveVertex}
+                onDeleteVertexAt={handleDeleteVertexAt}
+                onCreateNewPlotWithPoints={handleCreateNewPlotWithPoints}
               />
             </div>
 

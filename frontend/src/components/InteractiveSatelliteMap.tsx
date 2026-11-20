@@ -4,14 +4,19 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
+  Check,
   Crosshair,
   Eye,
   Layers,
   Map as MapIcon,
   MapPin,
   Maximize2,
+  PenTool,
+  RotateCcw,
   Satellite,
+  Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import {
   ActorSession,
@@ -20,6 +25,7 @@ import {
   LatLngTuple,
   PIN_CATEGORY_META,
 } from '../types/thunglom';
+import { calculatePolygonAreaThai } from '../context/ThungLomContext';
 
 interface InteractiveSatelliteMapProps {
   plots: FarmPlot[];
@@ -28,7 +34,14 @@ interface InteractiveSatelliteMapProps {
   hasEditPermission: boolean;
   onSelectPlot: (plot: FarmPlot) => void;
   onAddVertexAtLatLng: (point: LatLngTuple) => void;
+  onInsertVertexAt: (afterIndex: number, point: LatLngTuple) => void;
   onMoveVertex: (vertexIndex: number, newPoint: LatLngTuple) => void;
+  onDeleteVertexAt: (vertexIndex: number) => void;
+  onCreateNewPlotWithPoints: (
+    plotName: string,
+    riceVariety: string,
+    points: LatLngTuple[]
+  ) => Promise<void>;
 }
 
 type BasemapType = 'satellite' | 'street';
@@ -40,72 +53,100 @@ export default function InteractiveSatelliteMap({
   hasEditPermission,
   onSelectPlot,
   onAddVertexAtLatLng,
+  onInsertVertexAt,
   onMoveVertex,
+  onDeleteVertexAt,
+  onCreateNewPlotWithPoints,
 }: InteractiveSatelliteMapProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const plotsLayerRef = useRef<L.LayerGroup | null>(null);
   const verticesLayerRef = useRef<L.LayerGroup | null>(null);
+  const draftLayerRef = useRef<L.LayerGroup | null>(null);
   const servicePinsLayerRef = useRef<L.LayerGroup | null>(null);
+  const lastFocusedPlotIdRef = useRef<string | null>(null);
 
   const [basemap, setBasemap] = useState<BasemapType>('satellite');
   const [ownerFilter, setOwnerFilter] = useState<string>('ALL');
-  const [isClickToPinMode, setIsClickToPinMode] = useState<boolean>(false);
   const [showServicePins, setShowServicePins] = useState<boolean>(true);
   const [showAllLabels, setShowAllLabels] = useState<boolean>(true);
 
-  // เก็บ callback ล่าสุดใน ref เพื่อไม่ให้ Leaflet event listener เก่าค้าง
-  const callbacksRef = useRef({
+  // โหมดแก้ไข: คลิกเพิ่มหมุดในแปลงที่เลือก vs โหมดวาดแปลงนาใหม่บนแผนที่
+  const [isAddPinMode, setIsAddPinMode] = useState<boolean>(false);
+  const [isDrawNewPlotMode, setIsDrawNewPlotMode] = useState<boolean>(false);
+  const [draftPoints, setDraftPoints] = useState<LatLngTuple[]>([]);
+  const [draftPlotName, setDraftPlotName] = useState<string>('');
+  const [draftVariety, setDraftVariety] = useState<string>('KDML105');
+
+  const draftArea = useMemo(() => calculatePolygonAreaThai(draftPoints), [draftPoints]);
+  const selectedComputedArea = useMemo(
+    () => calculatePolygonAreaThai(selectedPlot.points),
+    [selectedPlot.points]
+  );
+
+  // เก็บค่าล่าสุดใน ref เพื่อเชื่อมต่อ event ของ Leaflet อย่างแม่นยำ
+  const stateRef = useRef({
     onSelectPlot,
     onAddVertexAtLatLng,
+    onInsertVertexAt,
     onMoveVertex,
-    isClickToPinMode,
+    onDeleteVertexAt,
+    isAddPinMode,
+    isDrawNewPlotMode,
     hasEditPermission,
   });
 
   useEffect(() => {
-    callbacksRef.current = {
+    stateRef.current = {
       onSelectPlot,
       onAddVertexAtLatLng,
+      onInsertVertexAt,
       onMoveVertex,
-      isClickToPinMode,
+      onDeleteVertexAt,
+      isAddPinMode,
+      isDrawNewPlotMode,
       hasEditPermission,
     };
-  }, [onSelectPlot, onAddVertexAtLatLng, onMoveVertex, isClickToPinMode, hasEditPermission]);
+  }, [
+    onSelectPlot,
+    onAddVertexAtLatLng,
+    onInsertVertexAt,
+    onMoveVertex,
+    onDeleteVertexAt,
+    isAddPinMode,
+    isDrawNewPlotMode,
+    hasEditPermission,
+  ]);
 
-  // ปิดโหมดคลิกปักหมุดอัตโนมัติหากสลับไปดูแปลงที่ไม่มีสิทธิ์แก้ไข
+  // ปิดโหมดเพิ่มหมุดอัตโนมัติหากสลับไปดูแปลงที่ไม่มีสิทธิ์แก้ไข
   useEffect(() => {
-    if (!hasEditPermission && isClickToPinMode) {
-      setIsClickToPinMode(false);
+    if (!hasEditPermission && isAddPinMode) {
+      setIsAddPinMode(false);
     }
-  }, [hasEditPermission, isClickToPinMode]);
+  }, [hasEditPermission, isAddPinMode]);
 
-  // สรุปรายชื่อเจ้าของแปลงทั้งหมดในหมู่บ้านสำหรับตัวกรองรายบุคคล
   const ownerSummaryList = useMemo(() => {
     const map = new Map<
       string,
-      { memberId: string; ownerName: string; color: string; count: number; totalRai: number }
+      { memberId: string; ownerName: string; color: string; count: number }
     >();
     plots.forEach((p) => {
       const existing = map.get(p.memberId);
       if (existing) {
         existing.count += 1;
-        existing.totalRai += p.decimalRai;
       } else {
         map.set(p.memberId, {
           memberId: p.memberId,
           ownerName: p.ownerName,
           color: p.color || '#1b5e20',
           count: 1,
-          totalRai: p.decimalRai,
         });
       }
     });
     return Array.from(map.values());
   }, [plots]);
 
-  // กรองแปลงนาที่แสดงบนแผนที่ตามตัวกรองเจ้าของแปลง
   const visiblePlots = useMemo(() => {
     if (ownerFilter === 'ALL') return plots;
     if (ownerFilter === 'MINE') {
@@ -130,12 +171,19 @@ export default function InteractiveSatelliteMap({
     plotsLayerRef.current = L.layerGroup().addTo(map);
     servicePinsLayerRef.current = L.layerGroup().addTo(map);
     verticesLayerRef.current = L.layerGroup().addTo(map);
+    draftLayerRef.current = L.layerGroup().addTo(map);
 
     map.on('click', (e: L.LeafletMouseEvent) => {
-      const { isClickToPinMode: pinMode, hasEditPermission: canEdit, onAddVertexAtLatLng: addFn } =
-        callbacksRef.current;
-      if (pinMode && canEdit) {
-        addFn([Number(e.latlng.lat.toFixed(6)), Number(e.latlng.lng.toFixed(6))]);
+      const pt: LatLngTuple = [
+        Number(e.latlng.lat.toFixed(6)),
+        Number(e.latlng.lng.toFixed(6)),
+      ];
+      if (stateRef.current.isDrawNewPlotMode) {
+        setDraftPoints((prev) => [...prev, pt]);
+        return;
+      }
+      if (stateRef.current.isAddPinMode && stateRef.current.hasEditPermission) {
+        stateRef.current.onAddVertexAtLatLng(pt);
       }
     });
 
@@ -147,11 +195,12 @@ export default function InteractiveSatelliteMap({
       tileLayerRef.current = null;
       plotsLayerRef.current = null;
       verticesLayerRef.current = null;
+      draftLayerRef.current = null;
       servicePinsLayerRef.current = null;
     };
   }, []);
 
-  // 2. สลับชั้นแผนที่พื้นหลัง (ภาพถ่ายดาวเทียม Esri vs แผนที่ถนน OpenStreetMap)
+  // 2. สลับชั้นภาพพื้นหลัง (ดาวเทียม / ถนน)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -176,7 +225,24 @@ export default function InteractiveSatelliteMap({
     }).addTo(map);
   }, [basemap]);
 
-  // 3. วาดแปลงนาของสมาชิกแต่ละคนทั้งหมดบนแผนที่จริง
+  // 3. โฟกัสกล้องไปยังแปลงที่เลือกอัตโนมัติเมื่อผู้ใช้คลิกเปลี่ยนแปลง
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || isDrawNewPlotMode || selectedPlot.points.length < 3) return;
+    if (lastFocusedPlotIdRef.current === selectedPlot.id) return;
+    lastFocusedPlotIdRef.current = selectedPlot.id;
+    try {
+      map.flyToBounds(L.latLngBounds(selectedPlot.points as L.LatLngExpression[]), {
+        padding: [65, 65],
+        maxZoom: 17,
+        duration: 0.45,
+      });
+    } catch {
+      // ignore if map is mid-transition
+    }
+  }, [selectedPlot, isDrawNewPlotMode]);
+
+  // 4. วาดแปลงนาทั้งหมดของสมาชิกบนแผนที่
   useEffect(() => {
     const layer = plotsLayerRef.current;
     if (!layer) return;
@@ -184,7 +250,7 @@ export default function InteractiveSatelliteMap({
 
     visiblePlots.forEach((plot) => {
       if (!plot.points || plot.points.length < 3) return;
-      const isSelected = plot.id === selectedPlot.id;
+      const isSelected = plot.id === selectedPlot.id && !isDrawNewPlotMode;
       const isMine =
         plot.memberId === activeActor.memberId || plot.userId === activeActor.userId;
 
@@ -192,12 +258,12 @@ export default function InteractiveSatelliteMap({
         color: isSelected ? '#ffffff' : plot.strokeColor || '#1b5e20',
         weight: isSelected ? 3.5 : 2,
         fillColor: plot.color || '#1b5e20',
-        fillOpacity: isSelected ? 0.45 : 0.28,
+        fillOpacity: isSelected ? 0.42 : 0.25,
         dashArray: isSelected ? undefined : '4 3',
       });
 
       const tooltipHtml = `
-        <div style="font-family: sans-serif; line-height: 1.35; min-width: 150px;">
+        <div style="font-family: sans-serif; line-height: 1.35; min-width: 155px;">
           <div style="font-weight: 700; color: #1c241e; font-size: 12px;">${plot.name}</div>
           <div style="color: #1b5e20; font-size: 11px; font-weight: 600;">
             เจ้าของ: ${plot.ownerName}${isMine ? ' (แปลงของท่าน)' : ''}
@@ -209,64 +275,78 @@ export default function InteractiveSatelliteMap({
       `;
 
       polygon.bindTooltip(tooltipHtml, {
-        permanent: showAllLabels && isSelected,
-        direction: 'center',
+        permanent: false,
+        sticky: true,
+        direction: 'top',
         className: 'thunglom-plot-tooltip',
-        opacity: 0.95,
       });
 
       polygon.on('click', (ev) => {
-        // หากอยู่ในโหมดคลิกปักหมุดและคลิกบนแปลงที่เลือกอยู่ ให้ปล่อยผ่านไปที่ map click เพื่อปักหมุด
-        if (callbacksRef.current.isClickToPinMode && isSelected && callbacksRef.current.hasEditPermission) {
+        if (stateRef.current.isDrawNewPlotMode) return;
+        if (stateRef.current.isAddPinMode && isSelected && stateRef.current.hasEditPermission) {
           return;
         }
         L.DomEvent.stopPropagation(ev);
-        callbacksRef.current.onSelectPlot(plot);
+        stateRef.current.onSelectPlot(plot);
       });
 
       polygon.addTo(layer);
 
-      // ป้ายชื่อเจ้าของแปลงแบบย่อบนแผนที่เมื่อเปิดแสดงป้ายชื่อทุกแปลง
-      if (showAllLabels && !isSelected) {
+      // ป้ายชื่อเจ้าของแปลงแบบย่อบนแผนที่
+      if (showAllLabels) {
         const center = polygon.getBounds().getCenter();
         const badgeIcon = L.divIcon({
           className: 'thunglom-owner-badge',
-          html: `<div style="background: rgba(255,255,255,0.92); border: 1.5px solid ${
-            plot.color || '#1b5e20'
-          }; color: #1c241e; padding: 2px 6px; border-radius: 999px; font-size: 10px; font-weight: 700; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,0.25); transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 4px;">
+          html: `<div style="background: ${
+            isSelected ? '#1b5e20' : 'rgba(255,255,255,0.94)'
+          }; border: 1.5px solid ${
+            isSelected ? '#ffffff' : plot.color || '#1b5e20'
+          }; color: ${
+            isSelected ? '#ffffff' : '#1c241e'
+          }; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,0.28); transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
             <span style="width: 7px; height: 7px; border-radius: 999px; background: ${
-              plot.color || '#1b5e20'
+              isSelected ? '#a7f3d0' : plot.color || '#1b5e20'
             }; display: inline-block;"></span>
-            <span>${plot.ownerName.replace(/^(นาย|นางสาว|นาง)/, '')} (${plot.rai} ไร่)</span>
+            <span>${plot.ownerName.replace(/^(นาย|นางสาว|นาง)/, '')} • ${plot.rai} ไร่</span>
           </div>`,
           iconSize: [0, 0],
         });
-        const labelMarker = L.marker(center, { icon: badgeIcon, interactive: true });
+        const labelMarker = L.marker(center, { icon: badgeIcon, interactive: !isDrawNewPlotMode });
         labelMarker.on('click', (ev) => {
+          if (stateRef.current.isDrawNewPlotMode) return;
           L.DomEvent.stopPropagation(ev);
-          callbacksRef.current.onSelectPlot(plot);
+          stateRef.current.onSelectPlot(plot);
         });
         labelMarker.addTo(layer);
       }
     });
-  }, [visiblePlots, selectedPlot.id, activeActor.memberId, activeActor.userId, showAllLabels]);
+  }, [
+    visiblePlots,
+    selectedPlot.id,
+    activeActor.memberId,
+    activeActor.userId,
+    showAllLabels,
+    isDrawNewPlotMode,
+  ]);
 
-  // 4. วาดหมุดมุมแปลง (#1, #2, ...) ของแปลงที่กำลังเลือก (ลากปรับพิกัดได้จริงเมื่อมีสิทธิ์)
+  // 5. วาดหมุดมุมแปลงที่ลากได้ + ปุ่ม '+' กึ่งกลางเส้นขอบเพื่อแทรกหมุด + คลิกหมุดเพื่อลบจุดเฉพาะได้
   useEffect(() => {
     const layer = verticesLayerRef.current;
     if (!layer) return;
     layer.clearLayers();
+    if (isDrawNewPlotMode) return;
 
-    selectedPlot.points.forEach((pt, idx) => {
+    const pts = selectedPlot.points;
+    pts.forEach((pt, idx) => {
       const pinIcon = L.divIcon({
         className: 'thunglom-vertex-pin',
-        html: `<div style="width: 22px; height: 22px; border-radius: 999px; background: ${
+        html: `<div style="width: 24px; height: 24px; border-radius: 999px; background: ${
           hasEditPermission ? '#1b5e20' : '#4a554c'
-        }; color: #ffffff; border: 2px solid #ffffff; font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(0,0,0,0.4); cursor: ${
+        }; color: #ffffff; border: 2.5px solid #ffffff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(0,0,0,0.45); cursor: ${
           hasEditPermission ? 'grab' : 'default'
         };">${idx + 1}</div>`,
-        iconSize: [22, 22],
-        iconAnchor: [11, 11],
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
       });
 
       const marker = L.marker(pt as L.LatLngExpression, {
@@ -275,27 +355,121 @@ export default function InteractiveSatelliteMap({
       });
 
       marker.bindTooltip(
-        `หมุด #${idx + 1} (${pt[0].toFixed(5)}, ${pt[1].toFixed(5)})${
-          hasEditPermission ? ' — ลากเพื่อปรับตำแหน่ง' : ''
-        }`,
-        { direction: 'top', offset: [0, -10] }
+        `หมุด #${idx + 1}${hasEditPermission ? ' — ลากปรับตำแหน่ง หรือคลิกเพื่อลบจุดนี้' : ''}`,
+        { direction: 'top', offset: [0, -12] }
       );
 
       if (hasEditPermission) {
         marker.on('dragend', () => {
           const pos = marker.getLatLng();
-          callbacksRef.current.onMoveVertex(idx, [
+          stateRef.current.onMoveVertex(idx, [
             Number(pos.lat.toFixed(6)),
             Number(pos.lng.toFixed(6)),
           ]);
         });
+
+        // ป๊อปอัปสำหรับลบหมุดจุดนี้โดยตรง
+        const popupEl = document.createElement('div');
+        popupEl.style.fontFamily = 'sans-serif';
+        popupEl.style.fontSize = '12px';
+        popupEl.style.minWidth = '145px';
+        popupEl.innerHTML = `
+          <div style="font-weight:700; color:#1c241e; margin-bottom:2px;">หมุดมุมที่ #${idx + 1}</div>
+          <div style="font-size:11px; color:#5a665c; margin-bottom:8px;">${pt[0].toFixed(5)}, ${pt[1].toFixed(5)}</div>
+        `;
+        if (pts.length > 3) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.textContent = 'ลบหมุดจุดนี้';
+          delBtn.style.cssText =
+            'width:100%; background:#dc2626; color:#fff; border:none; border-radius:6px; padding:5px 8px; font-size:11px; font-weight:700; cursor:pointer;';
+          delBtn.onclick = () => {
+            marker.closePopup();
+            stateRef.current.onDeleteVertexAt(idx);
+          };
+          popupEl.appendChild(delBtn);
+        } else {
+          const note = document.createElement('div');
+          note.textContent = 'ต้องมีอย่างน้อย 3 หมุด';
+          note.style.cssText = 'font-size:11px; color:#b45309;';
+          popupEl.appendChild(note);
+        }
+        marker.bindPopup(popupEl);
       }
 
       marker.addTo(layer);
-    });
-  }, [selectedPlot, hasEditPermission]);
 
-  // 5. วาดหมุดบริการหมู่บ้าน (โรงสี, รถเกี่ยว, โดรน, จุดรับซื้อ) บนแผนที่เดียวกัน
+      // ปุ่ม '+' กึ่งกลางเส้นขอบแต่ละด้านเพื่อให้แทรกหมุดใหม่ระหว่างมุมได้ง่าย ไม่ทำให้เส้นพันกัน
+      if (hasEditPermission && pts.length >= 3) {
+        const nextPt = pts[(idx + 1) % pts.length];
+        const midLat = Number(((pt[0] + nextPt[0]) / 2).toFixed(6));
+        const midLng = Number(((pt[1] + nextPt[1]) / 2).toFixed(6));
+
+        const midIcon = L.divIcon({
+          className: 'thunglom-midpoint-pin',
+          html: `<div style="width: 18px; height: 18px; border-radius: 999px; background: rgba(255,255,255,0.92); color: #1b5e20; border: 1.5px solid #1b5e20; font-size: 13px; font-weight: 800; line-height: 1; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 4px rgba(0,0,0,0.3); cursor: pointer;">+</div>`,
+          iconSize: [18, 18],
+          iconAnchor: [9, 9],
+        });
+
+        const midMarker = L.marker([midLat, midLng], { icon: midIcon });
+        midMarker.bindTooltip('คลิก + เพื่อเพิ่มหมุดมุมใหม่ตรงกลางด้านนี้', {
+          direction: 'top',
+          offset: [0, -8],
+        });
+        midMarker.on('click', (ev) => {
+          L.DomEvent.stopPropagation(ev);
+          stateRef.current.onInsertVertexAt(idx, [midLat, midLng]);
+        });
+        midMarker.addTo(layer);
+      }
+    });
+  }, [selectedPlot, hasEditPermission, isDrawNewPlotMode]);
+
+  // 6. วาดเส้นร่างและหมุดสดขณะอยู่ในโหมด "วาดแปลงนาใหม่บนแผนที่"
+  useEffect(() => {
+    const layer = draftLayerRef.current;
+    if (!layer) return;
+    layer.clearLayers();
+    if (!isDrawNewPlotMode || draftPoints.length === 0) return;
+
+    if (draftPoints.length >= 3) {
+      L.polygon(draftPoints as L.LatLngExpression[], {
+        color: '#f59e0b',
+        weight: 3,
+        dashArray: '6 4',
+        fillColor: '#22c55e',
+        fillOpacity: 0.32,
+      }).addTo(layer);
+    } else if (draftPoints.length === 2) {
+      L.polyline(draftPoints as L.LatLngExpression[], {
+        color: '#f59e0b',
+        weight: 3,
+        dashArray: '6 4',
+      }).addTo(layer);
+    }
+
+    draftPoints.forEach((pt, idx) => {
+      const icon = L.divIcon({
+        className: 'thunglom-draft-pin',
+        html: `<div style="width: 24px; height: 24px; border-radius: 999px; background: #d97706; color: #ffffff; border: 2px solid #ffffff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(0,0,0,0.45); cursor: grab;">${idx + 1}</div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
+      });
+      const marker = L.marker(pt as L.LatLngExpression, { icon, draggable: true });
+      marker.on('dragend', () => {
+        const pos = marker.getLatLng();
+        setDraftPoints((prev) =>
+          prev.map((item, i) =>
+            i === idx ? [Number(pos.lat.toFixed(6)), Number(pos.lng.toFixed(6))] : item
+          )
+        );
+      });
+      marker.addTo(layer);
+    });
+  }, [isDrawNewPlotMode, draftPoints]);
+
+  // 7. วาดหมุดบริการหมู่บ้าน (โรงสี รถไถ รถดูดข้าว)
   useEffect(() => {
     const layer = servicePinsLayerRef.current;
     if (!layer) return;
@@ -325,183 +499,313 @@ export default function InteractiveSatelliteMap({
     });
   }, [showServicePins]);
 
-  // ฟังก์ชันปรับมุมมองกล้องแผนที่
   const handleFitAllPlots = () => {
     const map = mapRef.current;
     if (!map) return;
     const allCoords: L.LatLngExpression[] = [];
-    visiblePlots.forEach((p) => {
-      p.points.forEach((pt) => allCoords.push(pt));
-    });
+    visiblePlots.forEach((p) => p.points.forEach((pt) => allCoords.push(pt)));
     if (allCoords.length > 0) {
-      map.fitBounds(L.latLngBounds(allCoords), { padding: [36, 36], maxZoom: 16 });
+      map.flyToBounds(L.latLngBounds(allCoords), { padding: [40, 40], maxZoom: 16, duration: 0.45 });
     }
   };
 
   const handleFocusSelectedPlot = () => {
     const map = mapRef.current;
     if (!map || selectedPlot.points.length === 0) return;
-    map.fitBounds(L.latLngBounds(selectedPlot.points as L.LatLngExpression[]), {
-      padding: [45, 45],
+    map.flyToBounds(L.latLngBounds(selectedPlot.points as L.LatLngExpression[]), {
+      padding: [65, 65],
       maxZoom: 17,
+      duration: 0.45,
     });
+  };
+
+  const handleStartDrawNewPlot = () => {
+    setIsAddPinMode(false);
+    setIsDrawNewPlotMode(true);
+    setDraftPoints([]);
+    setDraftPlotName(`แปลงนาใหม่ของ ${activeActor.name.split(' (')[0]} (แปลงที่ ${plots.length + 1})`);
+  };
+
+  const handleCancelDrawNewPlot = () => {
+    setIsDrawNewPlotMode(false);
+    setDraftPoints([]);
+  };
+
+  const handleSaveDraftPlot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (draftPoints.length < 3 || !draftPlotName.trim()) return;
+    await onCreateNewPlotWithPoints(draftPlotName, draftVariety, draftPoints);
+    setIsDrawNewPlotMode(false);
+    setDraftPoints([]);
   };
 
   return (
     <div className="space-y-3">
-      {/* แถบตัวกรองแปลงนาตามเจ้าของแปลงแต่ละคน */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#d4d6ce] bg-[#f8f9f5] px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="inline-flex items-center gap-1 font-semibold text-[#3d473f]">
-            <Users className="h-3.5 w-3.5 text-[#1b5e20]" />
-            <span>กรองแปลงนาตามสมาชิก:</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setOwnerFilter('ALL')}
-            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
-              ownerFilter === 'ALL'
-                ? 'bg-[#1b5e20] text-white'
-                : 'border border-[#cfd3c9] bg-white text-[#3d473f] hover:bg-[#edf5ef]'
-            }`}
-          >
-            ทุกสมาชิก ({plots.length} แปลง)
-          </button>
-          <button
-            type="button"
-            onClick={() => setOwnerFilter('MINE')}
-            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
-              ownerFilter === 'MINE'
-                ? 'bg-[#1b5e20] text-white'
-                : 'border border-[#cfd3c9] bg-white text-[#3d473f] hover:bg-[#edf5ef]'
-            }`}
-          >
-            เฉพาะแปลงของฉัน
-          </button>
-          {ownerSummaryList.map((owner) => (
+      {/* แถบควบคุมกระชับแถวเดียว: กรองสมาชิก + ปุ่มวาดแปลงใหม่ + ปุ่มควบคุมชั้นข้อมูล */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e2e5dd] bg-[#f8f9f5] px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-md border border-[#d4d8ce] bg-white p-0.5">
             <button
-              key={owner.memberId}
               type="button"
-              onClick={() => setOwnerFilter(owner.memberId)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                ownerFilter === owner.memberId
-                  ? 'bg-[#1c241e] text-white'
-                  : 'border border-[#cfd3c9] bg-white text-[#3d473f] hover:bg-[#eef1ea]'
+              onClick={() => setOwnerFilter('ALL')}
+              className={`rounded px-2.5 py-1 text-[11px] font-semibold transition ${
+                ownerFilter === 'ALL'
+                  ? 'bg-[#1b5e20] text-white'
+                  : 'text-[#4a554c] hover:bg-[#f1f2ec]'
               }`}
             >
-              <span
-                className="h-2.5 w-2.5 rounded-full border border-white/60"
-                style={{ backgroundColor: owner.color }}
-              />
-              <span>
-                {owner.ownerName.replace(/^(นาย|นางสาว|นาง)/, '')} ({owner.count})
-              </span>
+              ทุกแปลง ({plots.length})
             </button>
-          ))}
-        </div>
-      </div>
+            <button
+              type="button"
+              onClick={() => setOwnerFilter('MINE')}
+              className={`rounded px-2.5 py-1 text-[11px] font-semibold transition ${
+                ownerFilter === 'MINE'
+                  ? 'bg-[#1b5e20] text-white'
+                  : 'text-[#4a554c] hover:bg-[#f1f2ec]'
+              }`}
+            >
+              แปลงของฉัน
+            </button>
+          </div>
 
-      {/* แถบเครื่องมือควบคุมแผนที่ดาวเทียมจริง */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-1.5">
+            <Users className="h-3.5 w-3.5 text-[#5a665c]" />
+            <select
+              aria-label="กรองตามเจ้าของแปลง"
+              value={ownerFilter}
+              onChange={(e) => setOwnerFilter(e.target.value)}
+              className="rounded-md border border-[#cfd4c9] bg-white px-2 py-1 text-[11px] font-semibold text-[#1c241e]"
+            >
+              <option value="ALL">แสดงสมาชิกทุกคน ({ownerSummaryList.length} คน)</option>
+              <option value="MINE">เฉพาะแปลงของฉัน</option>
+              {ownerSummaryList.map((o) => (
+                <option key={o.memberId} value={o.memberId}>
+                  {o.ownerName} ({o.count} แปลง)
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* ปุ่มลัดสำหรับปักหมุดและจัดการมุมมอง */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setBasemap('satellite')}
-            className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 font-semibold transition ${
-              basemap === 'satellite'
-                ? 'border-[#1b5e20] bg-[#1b5e20] text-white'
-                : 'border-[#c5c9be] bg-white text-[#3d473f] hover:bg-[#f1f5f2]'
-            }`}
-          >
-            <Satellite className="h-3.5 w-3.5" />
-            <span>ภาพถ่ายดาวเทียม</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setBasemap('street')}
-            className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 font-semibold transition ${
-              basemap === 'street'
-                ? 'border-[#1b5e20] bg-[#1b5e20] text-white'
-                : 'border-[#c5c9be] bg-white text-[#3d473f] hover:bg-[#f1f5f2]'
-            }`}
-          >
-            <MapIcon className="h-3.5 w-3.5" />
-            <span>แผนที่ถนน</span>
-          </button>
+          {!isDrawNewPlotMode ? (
+            <>
+              <button
+                type="button"
+                onClick={handleStartDrawNewPlot}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#1b5e20] px-3 py-1.5 text-[11px] font-bold text-white transition hover:bg-[#144718]"
+              >
+                <PenTool className="h-3.5 w-3.5" />
+                <span>วาดแปลงนาใหม่บนแผนที่</span>
+              </button>
+              {hasEditPermission && (
+                <button
+                  type="button"
+                  onClick={() => setIsAddPinMode((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                    isAddPinMode
+                      ? 'border-[#b45309] bg-[#fef3c7] text-[#92400e]'
+                      : 'border-[#c5c9be] bg-white text-[#1c241e] hover:bg-[#edf5ef]'
+                  }`}
+                >
+                  <MapPin className="h-3.5 w-3.5 text-[#1b5e20]" />
+                  <span>{isAddPinMode ? 'กำลังคลิกปักหมุด (คลิกเพื่อหยุด)' : 'คลิกปักหมุดเพิ่ม'}</span>
+                </button>
+              )}
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={handleCancelDrawNewPlot}
+              className="inline-flex items-center gap-1 rounded-md border border-[#e3c2c2] bg-[#fff7f7] px-2.5 py-1.5 text-[11px] font-semibold text-[#991b1b] hover:bg-[#fee2e2]"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>ยกเลิกการวาดแปลงใหม่</span>
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => setShowServicePins((prev) => !prev)}
-            className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 font-medium transition ${
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition ${
               showServicePins
                 ? 'border-[#1b5e20] bg-[#edf5ef] text-[#1b5e20]'
-                : 'border-[#c5c9be] bg-white text-[#4a554c]'
+                : 'border-[#cfd4c9] bg-white text-[#5a665c]'
             }`}
+            title="เปิด/ปิด หมุดโรงสี รถไถ รถดูดข้าว"
           >
             <Layers className="h-3.5 w-3.5" />
-            <span>หมุดบริการหมู่บ้าน</span>
+            <span className="hidden sm:inline">หมุดบริการ</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowAllLabels((prev) => !prev)}
-            className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 font-medium transition ${
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition ${
               showAllLabels
                 ? 'border-[#1b5e20] bg-[#edf5ef] text-[#1b5e20]'
-                : 'border-[#c5c9be] bg-white text-[#4a554c]'
+                : 'border-[#cfd4c9] bg-white text-[#5a665c]'
             }`}
+            title="เปิด/ปิด ป้ายชื่อเจ้าของแปลง"
           >
             <Eye className="h-3.5 w-3.5" />
-            <span>ป้ายชื่อเจ้าของแปลง</span>
+            <span className="hidden sm:inline">ป้ายชื่อ</span>
           </button>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {hasEditPermission && (
-            <button
-              type="button"
-              onClick={() => setIsClickToPinMode((prev) => !prev)}
-              className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 font-semibold transition ${
-                isClickToPinMode
-                  ? 'border-[#b45309] bg-[#fef3c7] text-[#92400e] ring-1 ring-[#b45309]'
-                  : 'border-[#1b5e20] bg-white text-[#1b5e20] hover:bg-[#edf5ef]'
-              }`}
-            >
-              <MapPin className="h-3.5 w-3.5" />
-              <span>{isClickToPinMode ? 'กำลังคลิกปักหมุดบนแผนที่ (คลิกเพื่อปิด)' : 'โหมดคลิกปักหมุดบนแผนที่'}</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={handleFitAllPlots}
-            className="inline-flex items-center gap-1 rounded border border-[#c5c9be] bg-white px-2.5 py-1 font-medium text-[#1c241e] hover:bg-[#f1f5f2]"
+            className="inline-flex items-center gap-1 rounded-md border border-[#cfd4c9] bg-white px-2 py-1.5 text-[11px] font-medium text-[#1c241e] hover:bg-[#eef1ea]"
+            title="ดูรวมทุกแปลงในหมู่บ้าน"
           >
             <Maximize2 className="h-3.5 w-3.5 text-[#1b5e20]" />
-            <span>ดูรวมทุกแปลง</span>
+            <span className="hidden md:inline">ทั้งหมู่บ้าน</span>
           </button>
+
           <button
             type="button"
             onClick={handleFocusSelectedPlot}
-            className="inline-flex items-center gap-1 rounded border border-[#c5c9be] bg-white px-2.5 py-1 font-medium text-[#1c241e] hover:bg-[#f1f5f2]"
+            className="inline-flex items-center gap-1 rounded-md border border-[#cfd4c9] bg-white px-2 py-1.5 text-[11px] font-medium text-[#1c241e] hover:bg-[#eef1ea]"
+            title="ซูมไปยังแปลงที่เลือก"
           >
             <Crosshair className="h-3.5 w-3.5 text-[#1b5e20]" />
-            <span>โฟกัสแปลงที่เลือก</span>
           </button>
         </div>
       </div>
+
+      {/* แถบแนะนำขั้นตอนสดขณะวาดแปลงนาใหม่บนแผนที่ */}
+      {isDrawNewPlotMode && (
+        <form
+          onSubmit={handleSaveDraftPlot}
+          className="rounded-lg border-2 border-[#d97706] bg-[#fffbeb] p-3.5 text-xs shadow-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-[#92400e]">
+              <PenTool className="h-4 w-4 shrink-0" />
+              <span>
+                โหมดวาดแปลงนาใหม่: แตะบนภาพถ่ายดาวเทียมตามมุมแปลงนา ({draftPoints.length} หมุด
+                {draftPoints.length >= 3
+                  ? ` • คำนวณได้ ${draftArea.rai} ไร่ ${draftArea.ngan} งาน ${draftArea.wah} ตร.ว.`
+                  : ' — ปักอย่างน้อย 3 จุด'}
+                )
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={draftPoints.length === 0}
+                onClick={() => setDraftPoints((prev) => prev.slice(0, -1))}
+                className="inline-flex items-center gap-1 rounded border border-[#d97706]/40 bg-white px-2 py-1 text-[11px] font-semibold text-[#92400e] hover:bg-[#fef3c7] disabled:opacity-40"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>ย้อน 1 จุด</span>
+              </button>
+              <button
+                type="button"
+                disabled={draftPoints.length === 0}
+                onClick={() => setDraftPoints([])}
+                className="inline-flex items-center gap-1 rounded border border-[#e3c2c2] bg-white px-2 py-1 text-[11px] font-semibold text-[#991b1b] hover:bg-[#fee2e2] disabled:opacity-40"
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>ล้างหมุด</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-12">
+            <input
+              type="text"
+              required
+              value={draftPlotName}
+              onChange={(e) => setDraftPlotName(e.target.value)}
+              placeholder="ตั้งชื่อแปลงนาใหม่..."
+              className="rounded-md border border-[#d97706]/50 bg-white px-2.5 py-1.5 text-xs font-medium text-[#1c241e] sm:col-span-6"
+            />
+            <select
+              value={draftVariety}
+              onChange={(e) => setDraftVariety(e.target.value)}
+              className="rounded-md border border-[#d97706]/50 bg-white px-2.5 py-1.5 text-xs font-medium text-[#1c241e] sm:col-span-3"
+            >
+              <option value="KDML105">ขาวดอกมะลิ 105</option>
+              <option value="RD6">กข6 (ข้าวเหนียว)</option>
+              <option value="RD43">กข43 (น้ำตาลต่ำ)</option>
+              <option value="RD79">กข79</option>
+              <option value="RICEBERRY">ไรซ์เบอร์รี่</option>
+            </select>
+            <button
+              type="submit"
+              disabled={draftPoints.length < 3 || !draftPlotName.trim()}
+              className="inline-flex items-center justify-center gap-1.5 rounded-md bg-[#1b5e20] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#144718] disabled:opacity-40 sm:col-span-3"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>บันทึกแปลงนา</span>
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* กล่องแสดงแผนที่ดาวเทียม Leaflet จริง */}
       <div className="relative overflow-hidden rounded-lg border border-[#cfd4c9]">
         <div
           ref={mapContainerRef}
-          className={`h-[480px] w-full z-0 ${isClickToPinMode ? 'cursor-crosshair' : ''}`}
+          className={`h-[490px] w-full z-0 ${
+            isAddPinMode || isDrawNewPlotMode ? 'cursor-crosshair' : ''
+          }`}
           aria-label="แผนที่ดาวเทียมแสดงแปลงนาของสมาชิกกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม หมู่ที่ 9"
         />
 
-        {/* ป้ายสถานะมุมล่างซ้ายของแผนที่ */}
-        <div className="pointer-events-none absolute bottom-2 left-2 z-[400] rounded bg-white/90 px-2.5 py-1 text-[11px] font-medium text-[#1c241e] shadow">
-          กำลังแสดง <strong>{visiblePlots.length}</strong> แปลงนา • คลิกที่แปลงใดก็ได้เพื่อตรวจสอบข้อมูล
-          {hasEditPermission && ' • ลากหมุดเลขมุมเพื่อปรับขอบเขต'}
+        {/* ปุ่มสลับภาพถ่ายดาวเทียม / ถนน ลอยอยู่มุมขวาบนของแผนที่ */}
+        <div className="absolute right-2.5 top-2.5 z-[400] inline-flex rounded-lg border border-[#cfd4c9] bg-white/95 p-0.5 shadow-sm backdrop-blur-xs">
+          <button
+            type="button"
+            onClick={() => setBasemap('satellite')}
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+              basemap === 'satellite'
+                ? 'bg-[#1b5e20] text-white'
+                : 'text-[#3d473f] hover:bg-[#f1f2ec]'
+            }`}
+          >
+            <Satellite className="h-3.5 w-3.5" />
+            <span>ดาวเทียม</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setBasemap('street')}
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+              basemap === 'street'
+                ? 'bg-[#1b5e20] text-white'
+                : 'text-[#3d473f] hover:bg-[#f1f2ec]'
+            }`}
+          >
+            <MapIcon className="h-3.5 w-3.5" />
+            <span>แผนที่ถนน</span>
+          </button>
+        </div>
+
+        {/* ป้ายคำแนะนำการใช้งานสั้นๆ มุมล่างซ้าย */}
+        <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-[400] max-w-[92%] rounded-lg border border-[#d8dcd3] bg-white/95 px-3 py-1.5 text-[11px] font-medium text-[#1c241e] shadow-sm">
+          {isDrawNewPlotMode ? (
+            <span className="text-[#92400e]">
+              <strong>กำลังวาดแปลงใหม่:</strong> คลิกบนแผนที่เพื่อปักหมุดมุมแปลง • ลากหมุดสีส้มเพื่อปรับตำแหน่ง
+            </span>
+          ) : isAddPinMode ? (
+            <span className="text-[#144718]">
+              <strong>โหมดปักหมุดเพิ่ม:</strong> คลิกบนแผนที่เพื่อเพิ่มมุมแปลงใหม่ให้ &ldquo;{selectedPlot.name}&rdquo;
+            </span>
+          ) : hasEditPermission ? (
+            <span>
+              <strong>วิธีปรับขอบเขต:</strong> ลากหมุดเลขมุม • กด <strong>+</strong> กลางเส้นเพื่อแทรกมุม • คลิกหมุดเพื่อลบจุด • คำนวณจากหมุดได้{' '}
+              <strong className="text-[#1b5e20]">
+                {selectedComputedArea.rai} ไร่ {selectedComputedArea.ngan} งาน {selectedComputedArea.wah} ตร.ว.
+              </strong>
+            </span>
+          ) : (
+            <span>
+              กำลังแสดง <strong>{visiblePlots.length}</strong> แปลงนา • คลิกที่แปลงใดก็ได้เพื่อดูข้อมูลและประวัติ
+            </span>
+          )}
         </div>
       </div>
     </div>

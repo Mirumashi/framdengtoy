@@ -23,6 +23,37 @@ export const EXPLICIT_LOGOUT_SESSION_KEY = 'thunglom_explicit_logout';
 
 export const apiClient = new ThungLomApiClient('http://localhost:8000');
 
+/** คำนวณพื้นที่รูปหลายเหลี่ยมจากพิกัดละติจูด/ลองจิจูด เป็น ตร.ม. และ ไร่-งาน-ตารางวา */
+export function calculatePolygonAreaThai(points: LatLngTuple[]): {
+  areaSqm: number;
+  decimalRai: number;
+  rai: number;
+  ngan: number;
+  wah: number;
+} {
+  if (!points || points.length < 3) {
+    return { areaSqm: 0, decimalRai: 0, rai: 0, ngan: 0, wah: 0 };
+  }
+  const earthRadius = 6378137;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  let area = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [lat1, lng1] = points[i];
+    const [lat2, lng2] = points[(i + 1) % points.length];
+    area +=
+      toRad(lng2 - lng1) *
+      (2 + Math.sin(toRad(lat1)) + Math.sin(toRad(lat2)));
+  }
+  const areaSqm = Math.round(Math.abs((area * earthRadius * earthRadius) / 2));
+  const totalWah = Math.round(areaSqm / 4);
+  const rai = Math.floor(totalWah / 400);
+  const remWahAfterRai = totalWah % 400;
+  const ngan = Math.floor(remWahAfterRai / 100);
+  const wah = remWahAfterRai % 100;
+  const decimalRai = Number((areaSqm / 1600).toFixed(2));
+  return { areaSqm, decimalRai, rai, ngan, wah };
+}
+
 interface ThungLomContextValue {
   apiClient: ThungLomApiClient;
   activeActor: ActorSession;
@@ -41,12 +72,19 @@ interface ThungLomContextValue {
   redoCount: number;
   handleAddVertexPin: () => void;
   handleAddVertexAtLatLng: (point: LatLngTuple) => void;
+  handleInsertVertexAt: (afterIndex: number, point: LatLngTuple) => void;
   handleMoveVertex: (vertexIndex: number, newPoint: LatLngTuple) => void;
+  handleDeleteVertexAt: (vertexIndex: number) => void;
   handleRemoveLastPin: () => void;
   handleShiftFrame: (dLat: number, dLng: number, directionLabel: string) => void;
   handleUndoPin: () => void;
   handleRedoPin: () => void;
   handleCreateNewPlot: (plotName: string, riceVariety: string) => Promise<void>;
+  handleCreateNewPlotWithPoints: (
+    plotName: string,
+    riceVariety: string,
+    points: LatLngTuple[]
+  ) => Promise<void>;
   handleSaveManualSize: (payload: {
     rai: number;
     ngan: number;
@@ -172,10 +210,46 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     pushUndoSnapshot(selectedPlot.id, selectedPlot.points);
+    const computed = calculatePolygonAreaThai(newPoints);
     setPlots((prev) =>
-      prev.map((p) => (p.id === selectedPlot.id ? { ...p, points: newPoints } : p))
+      prev.map((p) => {
+        if (p.id !== selectedPlot.id) return p;
+        // หากไม่ได้ล็อกตัวเลขโฉนด ให้อัปเดตเนื้อที่ตามหมุดจริงอัตโนมัติ
+        if (!p.lockFrameOnManualSize) {
+          return {
+            ...p,
+            points: newPoints,
+            areaSqm: computed.areaSqm,
+            decimalRai: computed.decimalRai,
+            rai: computed.rai,
+            ngan: computed.ngan,
+            wah: computed.wah,
+          };
+        }
+        return { ...p, points: newPoints };
+      })
     );
     setStatusBanner(`${actionDescription} บนแปลง "${selectedPlot.name}" เรียบร้อยแล้ว`);
+  };
+
+  const handleInsertVertexAt = (afterIndex: number, point: LatLngTuple) => {
+    const nextPoints = [...selectedPlot.points];
+    nextPoints.splice(afterIndex + 1, 0, point);
+    updatePlotPoints(
+      nextPoints,
+      `แทรกหมุดใหม่ระหว่างจุด #${afterIndex + 1} และ #${
+        ((afterIndex + 1) % selectedPlot.points.length) + 1
+      }`
+    );
+  };
+
+  const handleDeleteVertexAt = (vertexIndex: number) => {
+    if (selectedPlot.points.length <= 3) {
+      setStatusBanner('รูปหลายเหลี่ยมของแปลงนาต้องมีหมุดพิกัดอย่างน้อย 3 จุด');
+      return;
+    }
+    const nextPoints = selectedPlot.points.filter((_, idx) => idx !== vertexIndex);
+    updatePlotPoints(nextPoints, `ลบหมุดพิกัดจุด #${vertexIndex + 1}`);
   };
 
   const handleAddVertexPin = () => {
@@ -295,6 +369,42 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
       `เพิ่มแปลงเพาะปลูก "${result.data.name}" สำเร็จ (${
         result.syncedWithBackend ? 'ซิงค์กับ FastAPI แล้ว' : 'บันทึกในสถานะเครื่องลูกข่าย'
       })`
+    );
+  };
+
+  const handleCreateNewPlotWithPoints = async (
+    plotName: string,
+    riceVariety: string,
+    points: LatLngTuple[]
+  ) => {
+    const trimmedName = plotName.trim();
+    if (!trimmedName || points.length < 3) return;
+    const area = calculatePolygonAreaThai(points);
+    const palette = ['#1b5e20', '#0277bd', '#ad1457', '#e65100', '#6a1b9a', '#00695c'];
+    const color = palette[plots.length % palette.length];
+
+    const result = await apiClient.createFarmPlot({
+      name: trimmedName,
+      memberId: activeActor.memberId,
+      ownerName: activeActor.name.split(' (')[0],
+      ownerRole: activeActor.roleLabel,
+      riceVariety,
+      color,
+      rai: area.rai,
+      ngan: area.ngan,
+      wah: area.wah,
+      decimalRai: area.decimalRai,
+      areaSqm: area.areaSqm,
+      points,
+      lockFrameOnManualSize: false,
+      manualSizeNote: 'วาดขอบเขตแปลงนาจากพิกัดดาวเทียมโดยตรงบนแผนที่',
+      historyVisibility: 'PUBLIC_ALL',
+    });
+
+    setPlots((prev) => [...prev, result.data]);
+    setSelectedPlotId(result.data.id);
+    setStatusBanner(
+      `บันทึกแปลงนาใหม่ "${result.data.name}" (${area.rai} ไร่ ${area.ngan} งาน ${area.wah} ตร.ว. • ${points.length} หมุด) สำเร็จ`
     );
   };
 
@@ -479,12 +589,15 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     redoCount: redoStackByPlot[selectedPlot.id]?.length ?? 0,
     handleAddVertexPin,
     handleAddVertexAtLatLng,
+    handleInsertVertexAt,
     handleMoveVertex,
+    handleDeleteVertexAt,
     handleRemoveLastPin,
     handleShiftFrame,
     handleUndoPin,
     handleRedoPin,
     handleCreateNewPlot,
+    handleCreateNewPlotWithPoints,
     handleSaveManualSize,
     handleChangePlotVisibility,
     handleToggleSingleLogVisibility,
