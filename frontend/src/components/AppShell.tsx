@@ -22,26 +22,26 @@ const NAV_ITEMS = [
   {
     href: '/',
     matchPaths: ['/', '/gis', '/pins'],
-    label: 'แผนที่โรงสีข้าวและบริการชุมชน',
-    mobileLabel: 'แผนที่โรงสีและบริการ',
+    label: 'แผนที่และบริการชุมชน',
+    mobileLabel: 'แผนที่และบริการ',
     icon: MapPin,
   },
   {
     href: '/community',
-    label: 'ตรวจสอบข้อมูลพื้นที่เพาะปลูก (28 คน)',
-    mobileLabel: 'ตรวจสอบพื้นที่เพาะปลูก',
+    label: 'สมาชิก (28 คน)',
+    mobileLabel: 'สมาชิก 28 คน',
     icon: Users,
   },
   {
     href: '/checklists',
-    label: 'บันทึกกิจกรรมการทำนาและประวัติปัญหา',
-    mobileLabel: 'บันทึกกิจกรรมการทำนา',
+    label: 'บันทึกการทำนาและปัญหา',
+    mobileLabel: 'บันทึกการทำนา',
     icon: ClipboardList,
   },
   {
     href: '/weather',
-    label: 'แนวโน้มราคาข้าวและสภาพอากาศ',
-    mobileLabel: 'แนวโน้มราคาและสภาพอากาศ',
+    label: 'ราคาข้าวและอากาศ',
+    mobileLabel: 'ราคาข้าวและอากาศ',
     icon: TrendingUp,
   },
 ];
@@ -87,22 +87,22 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-stone-200 print:hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
           {/* Brand Identity */}
-          <Link href="/" className="flex items-center space-x-3 shrink-0">
-            <div className="w-9 h-9 rounded-lg bg-emerald-900 flex items-center justify-center text-white shadow-xs">
+          <Link href="/" className="flex items-center space-x-2.5 shrink-0">
+            <div className="w-9 h-9 rounded-lg bg-emerald-900 flex items-center justify-center text-white shadow-xs shrink-0">
               <Sprout className="w-5 h-5" />
             </div>
-            <div>
-              <span className="font-heading font-bold text-sm sm:text-base tracking-tight text-stone-900 block leading-tight">
+            <div className="min-w-0">
+              <span className="font-heading font-bold text-sm tracking-tight text-stone-900 block leading-tight whitespace-nowrap">
                 กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9
               </span>
-              <span className="text-[11px] text-stone-500 font-medium block">
-                ระบบสารสนเทศตรวจสอบพื้นที่เพาะปลูก บันทึกประวัติ และพิกัดบริการชุมชน
+              <span className="hidden 2xl:block text-[11px] text-stone-500 font-medium whitespace-nowrap">
+                ระบบสารสนเทศตรวจสอบพื้นที่เพาะปลูกและบริการชุมชน
               </span>
             </div>
           </Link>
 
           {/* Desktop Navigation Links */}
-          <nav className="hidden xl:flex items-center space-x-1 text-xs font-semibold">
+          <nav className="hidden xl:flex items-center space-x-1 text-xs font-semibold shrink-0">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = item.matchPaths
@@ -112,14 +112,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`px-3 py-2 rounded-lg flex items-center space-x-1.5 transition ${
+                  className={`px-3 py-2 rounded-lg flex items-center space-x-1.5 whitespace-nowrap shrink-0 transition ${
                     isActive
                       ? 'bg-emerald-900 text-white shadow-xs'
                       : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
                   }`}
                 >
                   <Icon
-                    className={`w-4 h-4 ${isActive ? 'text-emerald-200' : 'text-stone-500'}`}
+                    className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-200' : 'text-stone-500'}`}
                   />
                   <span>{item.label}</span>
                 </Link>
@@ -128,14 +128,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </nav>
 
           {/* User Profile, Guide & Login/Logout */}
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-2 shrink-0">
             <button
               type="button"
               onClick={() => setGuideOpen(true)}
-              className="px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold transition flex items-center space-x-1.5 border border-stone-200"
+              className="px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold whitespace-nowrap shrink-0 transition flex items-center space-x-1.5 border border-stone-200"
             >
-              <HelpCircle className="w-3.5 h-3.5 text-emerald-800" />
-              <span className="hidden sm:inline">คู่มือการใช้งาน</span>
+              <HelpCircle className="w-3.5 h-3.5 shrink-0 text-emerald-800" />
+              <span className="hidden sm:inline">คู่มือ</span>
             </button>
 
             <div className="flex items-center space-x-2 pl-2 border-l border-stone-200">

@@ -33,22 +33,35 @@ interface KnowledgePost {
   date: string;
 }
 
+function makeStageIllustrationSvg(bg1: string, bg2: string, title: string, subtitle: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
+    <rect width="640" height="400" fill="url(#g)"/>
+    <path d="M0 280 Q160 245 320 275 T640 260 L640 400 L0 400 Z" fill="rgba(255,255,255,0.14)"/>
+    <path d="M0 325 Q200 295 400 325 T640 310 L640 400 L0 400 Z" fill="rgba(255,255,255,0.12)"/>
+    <text x="40" y="165" fill="#ffffff" font-family="sans-serif" font-size="30" font-weight="700">${title}</text>
+    <text x="40" y="210" fill="rgba(255,255,255,0.9)" font-family="sans-serif" font-size="18">${subtitle}</text>
+    <text x="40" y="365" fill="rgba(255,255,255,0.75)" font-family="sans-serif" font-size="14">กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม หมู่ที่ 9</text>
+  </svg>`;
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
 const STAGE_SAMPLE_PHOTOS: Record<string, { label: string; url: string }> = {
   PREP: {
     label: 'ระยะเตรียมแปลง',
-    url: 'https://images.unsplash.com/photo-1500382017468-9049fed747ef?auto=format&fit=crop&w=640&q=80',
+    url: makeStageIllustrationSvg('#5d4037', '#8d6e63', 'ระยะเตรียมแปลงนา', 'ไถดะ ไถแปร ปรับระดับหน้าดิน ไม่เผาตอซัง'),
   },
   SEEDLING: {
     label: 'ระยะกล้า/แตกกอ',
-    url: 'https://images.unsplash.com/photo-1536657464919-892534f60d6e?auto=format&fit=crop&w=640&q=80',
+    url: makeStageIllustrationSvg('#1b5e20', '#43a047', 'ระยะกล้าและแตกกอ', 'หว่านเมล็ดพันธุ์คัดพิเศษ 15 กก./ไร่'),
   },
   PANICLE: {
     label: 'ระยะตั้งท้อง/ออกรวง',
-    url: 'https://images.unsplash.com/photo-1586771107445-d3ca888129ff?auto=format&fit=crop&w=640&q=80',
+    url: makeStageIllustrationSvg('#2e7d32', '#66bb6a', 'ระยะตั้งท้องและออกรวง', 'ใส่ปุ๋ยรับท้องและตัดถอนพันธุ์ปน (Roguing)'),
   },
   HARVEST: {
     label: 'ระยะเก็บเกี่ยว',
-    url: 'https://images.unsplash.com/photo-1595841696677-6489ff3f8cd1?auto=format&fit=crop&w=640&q=80',
+    url: makeStageIllustrationSvg('#b45309', '#d97706', 'ระยะเก็บเกี่ยวเมล็ดพันธุ์', 'ระบายน้ำ ตรวจความชื้น เก็บเกี่ยวส่งโรงสี'),
   },
 };
 
@@ -713,7 +726,7 @@ export default function ChecklistsAndIssuesPage() {
                   <select
                     value={issuePlotId}
                     onChange={(e) => setIssuePlotId(e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[#cfd4c9] bg-white px-2.5 py-2 text-xs font-medium"
+                    className="mt-1 h-[34px] w-full truncate rounded-md border border-[#cfd4c9] bg-white px-2.5 text-xs font-medium"
                   >
                     {plots.map((p) => (
                       <option key={p.id} value={p.id}>

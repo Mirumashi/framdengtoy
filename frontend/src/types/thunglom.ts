@@ -367,6 +367,25 @@ export const INITIAL_ACTIVITY_LOGS: FarmingActivityLog[] = [
 
 export const INITIAL_ISSUE_REPORTS: IssueOrSystemFeedbackReport[] = [
   {
+    id: 'ISS-2026-00',
+    plotId: 'PLOT-102-A',
+    plotName: 'แปลงนาหนองบัวหลวง (แปลงสาธิตลดต้นทุน)',
+    plotRaiInfo: '6 ไร่ 0 งาน 0 ตร.ว.',
+    plotCoords: '19.31750, 99.98520',
+    ownerName: 'นางสาวดวงใจ ทุ่งล้อม',
+    date: '2026-10-28',
+    targetAudience: 'GROUP_ORG',
+    targetLabel: 'แจ้งกลุ่มผู้ผลิตเมล็ดพันธุ์ / คณะกรรมการตรวจแปลง',
+    issueType: 'ขอรับต้นกล้า / เมล็ดพันธุ์สนับสนุน',
+    severity: 'ปานกลาง (ต้องรีบดูแล / ปรับปรุงข้อมูล)',
+    status: 'รอดำเนินการ',
+    escalatedToPresident: false,
+    detail: 'ขอรับต้นกล้าข้าว กข43 จำนวน 20 ถาด เพื่อซ่อมแซมพื้นที่นาบริเวณหัวแปลงที่ได้รับผลกระทบจากหอยเชอรี่',
+    solution: 'รอสมาชิกองค์กรคัดกรองเบื้องต้นและส่งต่อให้ประธานกลุ่มพิจารณาอนุมัติ',
+    likes: 2,
+    likedBy: ['M-101'],
+  },
+  {
     id: 'ISS-2026-01',
     plotId: 'PLOT-101-A',
     plotName: 'แปลงนาทุ่งล้อมเหนือ (แปลงที่ 1 - ริมคลองชลประทาน)',
