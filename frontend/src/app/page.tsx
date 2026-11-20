@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -46,6 +47,18 @@ import VillageServicePinsPanel from '../components/VillageServicePinsPanel';
 import CommunityRosterPanel from '../components/CommunityRosterPanel';
 import WeatherMarketPanel from '../components/WeatherMarketPanel';
 import SaleCertificatePanel from '../components/SaleCertificatePanel';
+
+const InteractiveSatelliteMap = dynamic(
+  () => import('../components/InteractiveSatelliteMap'),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-[380px] w-full items-center justify-center rounded-lg border border-[#cfd3c9] bg-[#eef1ea] text-sm font-medium text-[#3d473f]">
+        กำลังโหลดแผนที่ดาวเทียมและแปลงนาของสมาชิกทุกท่าน...
+      </div>
+    ),
+  }
+);
 
 type ActiveMainTab = 'map' | 'community' | 'checklists' | 'weather' | 'certificate';
 
@@ -194,6 +207,24 @@ export default function ThungLomDashboardPage() {
     const midLat = Number(((last[0] + first[0]) / 2 + 0.00045).toFixed(6));
     const midLng = Number(((last[1] + first[1]) / 2 + 0.00035).toFixed(6));
     updatePlotPoints([...pts, [midLat, midLng]], `ปักหมุดพิกัดที่ #${pts.length + 1} เพิ่มเติม`);
+  };
+
+  const handleAddVertexAtLatLng = (point: LatLngTuple) => {
+    const pts = selectedPlot.points;
+    updatePlotPoints(
+      [...pts, point],
+      `ปักหมุดพิกัดที่ #${pts.length + 1} (${point[0].toFixed(5)}, ${point[1].toFixed(5)})`
+    );
+  };
+
+  const handleMoveVertex = (vertexIndex: number, newPoint: LatLngTuple) => {
+    const nextPoints = selectedPlot.points.map<LatLngTuple>((pt, idx) =>
+      idx === vertexIndex ? newPoint : pt
+    );
+    updatePlotPoints(
+      nextPoints,
+      `ลากปรับพิกัดหมุด #${vertexIndex + 1} ไปยัง (${newPoint[0].toFixed(5)}, ${newPoint[1].toFixed(5)})`
+    );
   };
 
   const handleRemoveLastPin = () => {
@@ -824,12 +855,14 @@ export default function ThungLomDashboardPage() {
                 </div>
               </div>
 
-              {/* แผนผัง SVG แสดงรูปหลายเหลี่ยมแปลงนาและตำแหน่งหมุด */}
-              <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-12">
-                <div className="rounded-md border border-[#cfd3c9] bg-[#eef1ea] p-3 md:col-span-7">
-                  <div className="mb-2 flex items-center justify-between text-xs text-[#3d473f]">
+              {/* แผนที่ดาวเทียมจริง (Leaflet) แสดงแปลงนาของสมาชิกแต่ละคนทั้งหมด + ปักหมุดและลากปรับขอบเขตได้จริง */}
+              <div className="mt-4 space-y-4">
+                <div className="rounded-md border border-[#cfd3c9] bg-[#eef1ea] p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#3d473f]">
                     <span className="font-semibold">
-                      แผนผังขอบเขตหมุดดาวเทียม ({selectedPlot.points.length} หมุด)
+                      แผนที่ดาวเทียมแปลงนาสมาชิกบ้านทุ่งล้อม ม.9 ({plots.length} แปลง • กำลังเลือก:{' '}
+                      <strong className="text-[#1b5e20]">{selectedPlot.name}</strong> —{' '}
+                      {selectedPlot.points.length} หมุด)
                     </span>
                     <span className="rounded bg-white px-2 py-0.5 font-mono text-[11px] text-[#1b5e20]">
                       {selectedPlot.lockFrameOnManualSize
@@ -838,60 +871,21 @@ export default function ThungLomDashboardPage() {
                     </span>
                   </div>
 
-                  <svg
-                    viewBox="0 0 500 300"
-                    className="h-56 w-full rounded border border-[#c2c8bc] bg-[#dfe6d8]"
-                    role="img"
-                    aria-label="แผนผังขอบเขตหมุดแปลงนา"
-                  >
-                    {/* เส้นกริดอ้างอิงแผนที่ */}
-                    <line x1="0" y1="75" x2="500" y2="75" stroke="#cbd3c3" strokeDasharray="4 4" />
-                    <line x1="0" y1="150" x2="500" y2="150" stroke="#cbd3c3" strokeDasharray="4 4" />
-                    <line x1="0" y1="225" x2="500" y2="225" stroke="#cbd3c3" strokeDasharray="4 4" />
-                    <line x1="125" y1="0" x2="125" y2="300" stroke="#cbd3c3" strokeDasharray="4 4" />
-                    <line x1="250" y1="0" x2="250" y2="300" stroke="#cbd3c3" strokeDasharray="4 4" />
-                    <line x1="375" y1="0" x2="375" y2="300" stroke="#cbd3c3" strokeDasharray="4 4" />
-
-                    {/* รูปหลายเหลี่ยมแปลงนา */}
-                    {svgPointsData.polygonAttr && (
-                      <polygon
-                        points={svgPointsData.polygonAttr}
-                        fill={selectedPlot.color || '#1b5e20'}
-                        fillOpacity={0.28}
-                        stroke="#1b5e20"
-                        strokeWidth={2.5}
-                      />
-                    )}
-
-                    {/* จุดหมุดแต่ละมุม */}
-                    {svgPointsData.nodes.map((node) => (
-                      <g key={node.index}>
-                        <circle
-                          cx={node.x}
-                          cy={node.y}
-                          r={7}
-                          fill="#ffffff"
-                          stroke="#1b5e20"
-                          strokeWidth={2.5}
-                        />
-                        <text
-                          x={node.x + 10}
-                          y={node.y + 4}
-                          fontSize="11"
-                          fontWeight="700"
-                          fill="#1c241e"
-                        >
-                          หมุด #{node.index + 1}
-                        </text>
-                      </g>
-                    ))}
-                  </svg>
+                  <InteractiveSatelliteMap
+                    plots={plots}
+                    selectedPlot={selectedPlot}
+                    activeActor={activeActor}
+                    hasEditPermission={hasEditPermission}
+                    onSelectPlot={handleSelectPlot}
+                    onAddVertexAtLatLng={handleAddVertexAtLatLng}
+                    onMoveVertex={handleMoveVertex}
+                  />
 
                   {/* ปุ่มขยับกรอบหมุดทั้งแปลง (กรณีปักหมุดคลาดเคลื่อนจากภาพถ่ายดาวเทียม) */}
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#d8ddd2] pt-2.5 text-xs">
                     <span className="flex items-center gap-1 font-medium text-[#3d473f]">
                       <Move className="h-3.5 w-3.5 text-[#1b5e20]" />
-                      <span>ขยับกรอบหมุดทั้งแปลง:</span>
+                      <span>ขยับกรอบหมุดทั้งแปลงที่เลือก:</span>
                     </span>
                     <div className="flex flex-wrap gap-1">
                       <button
@@ -933,7 +927,7 @@ export default function ThungLomDashboardPage() {
                 {/* ฟอร์มปรับแก้ตัวเลขไร่-งาน-ตารางวา โดยไม่บังคับย่อ/ขยายกรอบหมุดบนแผนที่ */}
                 <form
                   onSubmit={handleSaveManualSize}
-                  className="flex flex-col justify-between rounded-md border border-[#d4d6ce] bg-[#fafaf7] p-4 md:col-span-5"
+                  className="flex flex-col justify-between rounded-md border border-[#d4d6ce] bg-[#fafaf7] p-4"
                 >
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
