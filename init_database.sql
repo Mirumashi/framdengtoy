@@ -84,7 +84,11 @@ CREATE TABLE crop_issue_reports (
     severity_level VARCHAR(50) DEFAULT 'ปานกลาง',
     symptom_detail TEXT NOT NULL,
     solution_detail TEXT NOT NULL,
-    resolution_status VARCHAR(50) DEFAULT 'กำลังติดตาม',
+    plot_coords VARCHAR(80), -- พิกัดแปลงนาต้นทาง (lat, lng)
+    photo_url TEXT, -- ภาพหลักฐานประกอบการแจ้งปัญหาโรคพืชหรือขอรับต้นกล้า
+    resolution_status VARCHAR(50) DEFAULT 'รอดำเนินการ' CHECK (resolution_status IN ('รอดำเนินการ', 'กำลังตรวจสอบ', 'กำลังติดตาม', 'แก้ไขแล้ว')),
+    escalated_to_president BOOLEAN DEFAULT FALSE, -- ส่งต่อเคสขอต้นกล้า/แปลงใหญ่ให้ประธานกลุ่มพิจารณา
+    escalated_by VARCHAR(150),
     likes_count INT DEFAULT 0,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -146,4 +150,6 @@ CREATE INDEX IF NOT EXISTS idx_farming_activity_logs_plot_id ON farming_activity
 CREATE INDEX IF NOT EXISTS idx_farming_activity_logs_is_public ON farming_activity_logs(is_public);
 CREATE INDEX IF NOT EXISTS idx_crop_issue_reports_plot_id ON crop_issue_reports(plot_id);
 CREATE INDEX IF NOT EXISTS idx_crop_issue_reports_target_audience ON crop_issue_reports(target_audience);
+CREATE INDEX IF NOT EXISTS idx_crop_issue_reports_status ON crop_issue_reports(resolution_status);
+CREATE INDEX IF NOT EXISTS idx_crop_issue_reports_escalated ON crop_issue_reports(escalated_to_president);
 

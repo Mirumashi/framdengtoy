@@ -15,12 +15,14 @@ from backend.schemas import (
     ActivityLogDeleteResponse,
     ActivityLogResponse,
     ActivityLogVisibilityUpdate,
+    ExecutiveDashboardResponse,
     FarmPlotCreate,
     FarmPlotPrivacyUpdate,
     FarmPlotResponse,
     FarmPlotSizeManualUpdate,
     IssueReportCreate,
     IssueReportResponse,
+    IssueStatusUpdate,
     ServicePinApprovalUpdate,
     ServicePinCreate,
     ServicePinResponse,
@@ -346,6 +348,17 @@ def delete_activity_log(
     }
 
 
+def normalize_role_tier(role: str) -> str:
+    key = (role or "").strip().lower()
+    if key == "admin":
+        return "admin"
+    if key in ("president", "vice_president"):
+        return "president"
+    if key in ("org_member", "member"):
+        return "org_member"
+    return "farmer"
+
+
 @app.post(
     "/api/v1/issues",
     response_model=IssueReportResponse,
@@ -354,13 +367,25 @@ def delete_activity_log(
 )
 def create_issue_or_system_feedback(
     payload: IssueReportCreate,
+    x_actor_role: str = Header(default="FARMER"),
     x_actor_name: str = Header(default="เกษตรกรกลุ่มบ้านทุ่งล้อม ม.9"),
 ) -> dict:
     """
-    รองรับการแยกแจ้งปัญหา 2 ช่องทางพร้อมแนบแปลงนาต้นทาง (plot_id, plot_name):
-    1. GROUP_ORG: แจ้งปัญหาการเพาะปลูกถึงกลุ่ม/องค์กร
+    รองรับการแยกแจ้งปัญหา 2 ช่องทางพร้อมแนบแปลงนาต้นทาง (plot_id, plot_name, plot_coords, photo_url):
+    1. GROUP_ORG: แจ้งปัญหาการเพาะปลูกถึงกลุ่ม/องค์กร (บังคับแนบรูปสำหรับเกษตรกรหรือเคสขอรับต้นกล้า)
     2. SYSTEM_ADMIN: แจ้งปัญหาระบบ หรือข้อเสนอแนะถึงแอดมิน
     """
+    role_tier = normalize_role_tier(x_actor_role)
+    if (
+        payload.target_audience == "GROUP_ORG"
+        and (role_tier == "farmer" or "ต้นกล้า" in payload.issue_type)
+        and not (payload.photo_url or "").strip()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="เกษตรกรที่แจ้งปัญหาโรคพืชหรือขอรับต้นกล้าต้องแนบรูปภาพหลักฐาน",
+        )
+
     issue_id = f"iss-{int(time.time() * 1000)}"
     target_label = (
         "แจ้งปัญหาระบบ / ข้อเสนอแนะถึงแอดมิน"
@@ -374,12 +399,111 @@ def create_issue_or_system_feedback(
             "owner_name": x_actor_name,
             "date": date.today().isoformat(),
             "target_label": target_label,
-            "status": "กำลังติดตาม",
+            "status": "รอดำเนินการ",
+            "escalated_to_president": False,
+            "escalated_by": None,
             "likes": 0,
         }
     )
     ISSUES_DB[issue_id] = record
     return record
+
+
+@app.patch(
+    "/api/v1/issues/{issue_id}/status",
+    response_model=IssueReportResponse,
+    tags=["Dual Issue & System Feedback Routing"],
+)
+def update_issue_status(
+    issue_id: str,
+    payload: IssueStatusUpdate,
+    x_actor_role: str = Header(default="FARMER"),
+) -> dict:
+    role_tier = normalize_role_tier(x_actor_role)
+    if role_tier == "farmer":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="เฉพาะสมาชิกองค์กร ประธาน หรือแอดมินเท่านั้นที่ปรับสถานะรายการปัญหาได้",
+        )
+    issue = ISSUES_DB.get(issue_id)
+    if not issue:
+        raise HTTPException(status_code=404, detail="ไม่พบรายการแจ้งปัญหาที่ระบุ")
+    if (
+        issue.get("escalated_to_president")
+        and payload.status == "แก้ไขแล้ว"
+        and role_tier not in ("president", "admin")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="เคสที่ส่งต่อให้ประธานแล้ว เฉพาะประธานหรือแอดมินเท่านั้นที่อนุมัติปิดเคสได้",
+        )
+    issue["status"] = payload.status
+    return issue
+
+
+@app.patch(
+    "/api/v1/issues/{issue_id}/escalate",
+    response_model=IssueReportResponse,
+    tags=["Dual Issue & System Feedback Routing"],
+)
+def escalate_issue_to_president(
+    issue_id: str,
+    x_actor_role: str = Header(default="MEMBER"),
+    x_actor_name: str = Header(default="สมาชิกองค์กร"),
+) -> dict:
+    role_tier = normalize_role_tier(x_actor_role)
+    if role_tier == "farmer":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="เฉพาะสมาชิกองค์กรขึ้นไปเท่านั้นที่ส่งต่อเคสให้ประธานได้",
+        )
+    issue = ISSUES_DB.get(issue_id)
+    if not issue:
+        raise HTTPException(status_code=404, detail="ไม่พบรายการแจ้งปัญหาที่ระบุ")
+    issue["escalated_to_president"] = True
+    issue["escalated_by"] = x_actor_name
+    issue["status"] = "กำลังตรวจสอบ"
+    return issue
+
+
+@app.get(
+    "/api/v1/dashboard/executive",
+    response_model=ExecutiveDashboardResponse,
+    tags=["Executive Dashboard"],
+)
+def get_executive_dashboard(
+    x_actor_role: str = Header(default="FARMER"),
+) -> dict:
+    role_tier = normalize_role_tier(x_actor_role)
+    if role_tier not in ("president", "admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Executive Dashboard สงวนสิทธิ์เฉพาะประธาน/รองประธาน (president) และแอดมิน (admin)",
+        )
+    total_wah = sum(
+        (int(p.get("rai", 0)) * 400) + (int(p.get("ngan", 0)) * 100) + int(p.get("wah", 0))
+        for p in PLOTS_DB.values()
+    )
+    total_rai = total_wah // 400
+    rem = total_wah % 400
+    total_ngan = rem // 100
+    wah = rem % 100
+    issues = list(ISSUES_DB.values())
+    return {
+        "total_members": 28,
+        "total_plots": len(PLOTS_DB),
+        "total_rai": total_rai,
+        "total_ngan": total_ngan,
+        "total_wah": wah,
+        "area_formatted": f"{total_rai} ไร่ {total_ngan} งาน {wah} ตร.ว.",
+        "issues_pending": sum(1 for i in issues if i.get("status") == "รอดำเนินการ"),
+        "issues_reviewing": sum(
+            1 for i in issues if i.get("status") in ("กำลังตรวจสอบ", "กำลังติดตาม")
+        ),
+        "issues_resolved": sum(1 for i in issues if i.get("status") == "แก้ไขแล้ว"),
+        "issues_escalated": sum(1 for i in issues if i.get("escalated_to_president")),
+        "issues_total": len(issues),
+    }
 
 
 @app.get(

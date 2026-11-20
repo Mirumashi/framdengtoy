@@ -91,10 +91,15 @@ class ActivityLogDeleteResponse(BaseModel):
     message: str
 
 
+IssueStatusType = Literal["รอดำเนินการ", "กำลังตรวจสอบ", "แก้ไขแล้ว"]
+
+
 class IssueReportCreate(BaseModel):
     plot_id: str = Field(..., min_length=2, description="รหัสแปลงนาต้นทางที่แนบไปพร้อมรายงาน")
     plot_name: str = Field(..., min_length=2)
     plot_rai_info: Optional[str] = Field(default="")
+    plot_coords: Optional[str] = Field(default="")
+    photo_url: Optional[str] = Field(default="")
     target_audience: IssueTargetAudience = Field(
         default="GROUP_ORG",
         description="GROUP_ORG = แจ้งปัญหาการเพาะปลูกถึงกลุ่ม/องค์กร, SYSTEM_ADMIN = แจ้งปัญหาระบบ/เสนอแนะถึงแอดมิน",
@@ -105,13 +110,33 @@ class IssueReportCreate(BaseModel):
     solution: Optional[str] = Field(default="")
 
 
+class IssueStatusUpdate(BaseModel):
+    status: IssueStatusType
+
+
 class IssueReportResponse(IssueReportCreate):
     id: str
     owner_name: str
     date: str
     target_label: str
-    status: str = "กำลังติดตาม"
+    status: str = "รอดำเนินการ"
+    escalated_to_president: bool = False
+    escalated_by: Optional[str] = None
     likes: int = 0
+
+
+class ExecutiveDashboardResponse(BaseModel):
+    total_members: int
+    total_plots: int
+    total_rai: int
+    total_ngan: int
+    total_wah: int
+    area_formatted: str
+    issues_pending: int
+    issues_reviewing: int
+    issues_resolved: int
+    issues_escalated: int
+    issues_total: int
 
 
 PinCategoryType = Literal["MILL", "TRACTOR", "SUCTION", "OTHER"]
