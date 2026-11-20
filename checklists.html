@@ -329,6 +329,7 @@
               <label class="block font-semibold text-stone-700 mb-1">ประเภทเรื่องที่แจ้ง:</label>
               <select id="newIssueType" class="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white text-xs font-semibold">
                 <option value="โรคใบไหม้ / โรคใบจุดสีน้ำตาล">[แปลงนา] โรคใบไหม้ / โรคใบจุดสีน้ำตาล</option>
+                <option value="ขอรับต้นกล้า / เมล็ดพันธุ์สนับสนุน">[แปลงนา] ขอรับต้นกล้า / เมล็ดพันธุ์สนับสนุน (คัดกรองส่งต่อประธาน)</option>
                 <option value="เพลี้ยไฟ / เพลี้ยกระโดดสีน้ำตาล">[แปลงนา] เพลี้ยไฟ / เพลี้ยกระโดดสีน้ำตาล</option>
                 <option value="หอยเชอรี่กัดกินต้นกล้า">[แปลงนา] หอยเชอรี่กัดกินต้นกล้า</option>
                 <option value="ฝนแล้ง / ขาดแคลนน้ำในแปลง">[แปลงนา] ฝนแล้ง / ขาดแคลนน้ำในแปลง</option>
@@ -350,6 +351,27 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <input type="text" id="newIssueDetail" required placeholder="รายละเอียดปัญหาที่พบ หรือเรื่องที่ต้องการแจ้ง/เสนอแนะ..." class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs">
             <input type="text" id="newIssueSolution" placeholder="แนวทางการจัดการเบื้องต้น หรือสิ่งที่ต้องการให้กลุ่ม/แอดมินดำเนินการ..." class="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-xs">
+          </div>
+          <!-- บังคับแนบรูปภาพหลักฐานและแสดงพิกัดแปลงนาสำหรับเกษตรกรแจ้งโรคพืช/ขอรับต้นกล้า -->
+          <div class="p-3 rounded-lg bg-white border border-stone-200 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <label class="cursor-pointer px-2.5 py-1.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold text-[11px] flex items-center space-x-1 transition">
+                  <span>แนบรูปภาพหลักฐาน (บังคับสำหรับเกษตรกร/ขอต้นกล้า)</span>
+                  <input type="file" id="newIssuePhotoInput" accept="image/*" onchange="handleNewIssuePhotoUpload(event)" class="hidden">
+                </label>
+                <button type="button" onclick="selectSampleIssuePhoto('DISEASE')" class="px-2 py-1 rounded bg-stone-100 hover:bg-stone-200 border border-stone-300 text-[11px] font-semibold text-stone-700">ภาพอาการโรคพืชตัวอย่าง</button>
+                <button type="button" onclick="selectSampleIssuePhoto('SEEDLING')" class="px-2 py-1 rounded bg-stone-100 hover:bg-stone-200 border border-stone-300 text-[11px] font-semibold text-stone-700">ภาพแปลงขอรับต้นกล้าตัวอย่าง</button>
+              </div>
+              <span id="newIssuePlotCoordHint" class="text-[11px] font-mono text-emerald-800 font-semibold">พิกัดแปลงนา: เลือกแปลงต้นทางด้านบน</span>
+            </div>
+            <div id="newIssuePhotoPreviewWrap" class="hidden items-center space-x-2.5 pt-1">
+              <img id="newIssuePhotoPreviewImg" src="" alt="ภาพหลักฐานปัญหา" class="w-14 h-10 rounded object-cover border border-stone-300">
+              <div class="text-[11px]">
+                <span class="font-bold text-emerald-900 block">แนบรูปภาพหลักฐานพร้อมส่งแล้ว</span>
+                <button type="button" onclick="clearNewIssuePhoto()" class="text-rose-600 hover:underline font-semibold">ลบรูปภาพ</button>
+              </div>
+            </div>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center space-x-1.5 text-[11px]">

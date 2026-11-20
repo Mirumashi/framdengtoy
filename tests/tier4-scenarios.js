@@ -395,4 +395,103 @@ describe('Tier 4: Real-World Realistic Application Workflows', () => {
     assert.strictEqual(newCreatedPlot.lockFrameOnManualSize, true, 'lockFrameOnManualSize flag must be true');
     assert.strictEqual(JSON.stringify(newCreatedPlot.points), originalPointsSnapshot, 'Polygon coordinates must remain locked and unchanged');
   }, { tier: 4, feature: 'F1,F3,F9,F10,F11,F12', milestone: 'M3,M4' });
+
+  it('T4-S08: 4-tier RBAC (farmer/org_member/president/admin), mandatory photo+plot issue triage, 3-color status, escalation, and Executive Dashboard', () => {
+    // Part A: 4-Tier RBAC + Mandatory Photo & 2-Tier Triage in checklists.html
+    const chkEnv = loadSandboxEnvironment({
+      page: 'checklists.html',
+      scripts: ['js/data.js', 'js/auth.js', 'js/checklist.js'],
+      enableReferenceContracts: true
+    });
+    const chk = chkEnv.window;
+    chk.initChecklistPage();
+
+    // 1. Verify 4-tier role normalization & permission matrix
+    assert.strictEqual(chk.normalizeRoleTier('FARMER'), 'farmer', 'FARMER maps to farmer');
+    assert.strictEqual(chk.normalizeRoleTier('MEMBER'), 'org_member', 'MEMBER maps to org_member');
+    assert.strictEqual(chk.normalizeRoleTier('PRESIDENT'), 'president', 'PRESIDENT maps to president');
+    assert.strictEqual(chk.normalizeRoleTier('VICE_PRESIDENT'), 'president', 'VICE_PRESIDENT maps to president');
+    assert.strictEqual(chk.normalizeRoleTier('ADMIN'), 'admin', 'ADMIN maps to admin');
+
+    assert.strictEqual(chk.getRolePermissions('farmer').canViewExecutiveDashboard, false, 'farmer cannot view Executive Dashboard');
+    assert.strictEqual(chk.getRolePermissions('org_member').canEscalateToPresident, true, 'org_member can escalate to president');
+    assert.strictEqual(chk.getRolePermissions('org_member').canViewExecutiveDashboard, false, 'org_member cannot view Executive Dashboard');
+    assert.strictEqual(chk.getRolePermissions('president').canViewExecutiveDashboard, true, 'president can view Executive Dashboard');
+    assert.strictEqual(chk.getRolePermissions('admin').canManageAllData, true, 'admin has full management rights');
+
+    // 2. Farmer submits seedling/disease report WITHOUT photo -> MUST BE BLOCKED
+    chk.switchUserRoleQuick('farmer');
+    const issuePlotEl = chk.document.getElementById('newIssuePlotId');
+    const issueTypeEl = chk.document.getElementById('newIssueType');
+    const issueDetailEl = chk.document.getElementById('newIssueDetail');
+    const radioGroup = chk.document.getElementById('issueTarget_GROUP');
+    const radioAdmin = chk.document.getElementById('issueTarget_ADMIN');
+
+    if (radioGroup) radioGroup.checked = true;
+    if (radioAdmin) radioAdmin.checked = false;
+    if (issuePlotEl) issuePlotEl.value = 'plot-01';
+    if (issueTypeEl) issueTypeEl.value = 'ขอรับต้นกล้า / เมล็ดพันธุ์สนับสนุน';
+    if (issueDetailEl) issueDetailEl.value = 'ขอรับต้นกล้าข้าว กข43 จำนวน 50 ถาด สำหรับแปลงนา 18 ไร่';
+    chk.clearNewIssuePhoto();
+
+    const blockedResult = chk.addNewCropIssue({ preventDefault: () => {} });
+    assert.strictEqual(blockedResult, false, 'Farmer report without photo must be blocked');
+
+    // 3. Farmer attaches photo + selects plot -> SUCCEEDS with status รอดำเนินการ (RED)
+    chk.selectSampleIssuePhoto('SEEDLING');
+    const acceptedResult = chk.addNewCropIssue({ preventDefault: () => {} });
+    assert.strictEqual(acceptedResult, true, 'Farmer report with photo and plot coordinates must succeed');
+
+    const createdIssue = chk.cropIssues[0];
+    assert.strictEqual(createdIssue.status, 'รอดำเนินการ', 'New issue must start with status รอดำเนินการ');
+    assert.strictEqual(chk.getIssueStatusBadgeMeta(createdIssue.status).colorKey, 'RED', 'รอดำเนินการ must have RED badge');
+    assert.ok(createdIssue.photoUrl && createdIssue.photoUrl.length > 10, 'Issue must preserve attached photoUrl');
+    assert.ok(createdIssue.plotCoords && createdIssue.plotCoords.includes(','), 'Issue must attach plot GPS coordinates');
+
+    // 4. org_member triages and escalates seedling/large-plot case to President -> YELLOW (กำลังตรวจสอบ)
+    chk.switchUserRoleQuick('org_member');
+    const escOk = chk.escalateIssueToPresident(createdIssue.id);
+    assert.strictEqual(escOk, true, 'org_member must be able to escalate case to president');
+    const afterEscIssue = chk.cropIssues.find(i => i.id === createdIssue.id);
+    assert.strictEqual(afterEscIssue.escalatedToPresident, true, 'Issue must be flagged escalatedToPresident');
+    assert.strictEqual(afterEscIssue.status, 'กำลังตรวจสอบ', 'Escalated issue status must become กำลังตรวจสอบ');
+    assert.strictEqual(chk.getIssueStatusBadgeMeta(afterEscIssue.status).colorKey, 'YELLOW', 'กำลังตรวจสอบ must have YELLOW badge');
+
+    // org_member cannot resolve an escalated case directly
+    const orgResolveBlocked = chk.markIssueResolved(createdIssue.id);
+    assert.strictEqual(orgResolveBlocked, false, 'org_member must not close an escalated case');
+
+    // 5. president resolves escalated case -> GREEN (แก้ไขแล้ว)
+    chk.switchUserRoleQuick('president');
+    const presResolveOk = chk.markIssueResolved(createdIssue.id);
+    assert.strictEqual(presResolveOk, true, 'president must be able to approve and resolve escalated case');
+    const afterResolveIssue = chk.cropIssues.find(i => i.id === createdIssue.id);
+    assert.strictEqual(afterResolveIssue.status, 'แก้ไขแล้ว', 'Resolved issue status must be แก้ไขแล้ว');
+    assert.strictEqual(chk.getIssueStatusBadgeMeta(afterResolveIssue.status).colorKey, 'GREEN', 'แก้ไขแล้ว must have GREEN badge');
+
+    // Part B: Executive Dashboard in community.html (Role-Gated for president & admin)
+    const commEnv = loadSandboxEnvironment({
+      page: 'community.html',
+      scripts: ['js/data.js', 'js/auth.js', 'js/community.js'],
+      enableReferenceContracts: true
+    });
+    const comm = commEnv.window;
+    comm.initCommunityPage();
+
+    // farmer sees restricted message
+    comm.switchUserRoleQuick('farmer');
+    const dashEl = comm.document.getElementById('executiveDashboardSection');
+    assert.includes(dashEl.innerHTML, 'สงวนสิทธิ์เฉพาะ', 'Executive Dashboard must be restricted for farmer');
+
+    // president & admin see full metrics (members, rai-ngan-wah, 3-color issue counts)
+    comm.switchUserRoleQuick('president');
+    const metrics = comm.computeExecutiveDashboardMetrics();
+    assert.strictEqual(metrics.totalMembers, 28, 'Executive Dashboard must count all 28 members');
+    assert.includes(metrics.areaFormatted, 'ไร่', 'Area must be formatted in Rai-Ngan-Wah');
+    assert.includes(metrics.areaFormatted, 'งาน', 'Area must include Ngan');
+    assert.includes(metrics.areaFormatted, 'ตร.ว.', 'Area must include Wah');
+    assert.includes(dashEl.innerHTML, 'รอดำเนินการ:', 'Executive Dashboard must show red pending count');
+    assert.includes(dashEl.innerHTML, 'กำลังตรวจสอบ:', 'Executive Dashboard must show yellow reviewing count');
+    assert.includes(dashEl.innerHTML, 'แก้ไขแล้ว:', 'Executive Dashboard must show green resolved count');
+  }, { tier: 4, feature: 'F4,F5,F13', milestone: 'M4' });
 });

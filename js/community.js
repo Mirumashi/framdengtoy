@@ -25,6 +25,7 @@ function initCommunityPage() {
   // Initialize UI components
   updateCreatePostAuthorUI();
   initSampleGalleryModalUI();
+  renderExecutiveDashboard();
   renderCommunityApprovalQueue();
   renderDiscussionFeed();
   renderPersonnelSummaryMetrics();
@@ -53,6 +54,7 @@ if (typeof window !== 'undefined') {
       prevQuickSwitch(roleKey);
     }
     updateCreatePostAuthorUI();
+    renderExecutiveDashboard();
     renderCommunityApprovalQueue();
     renderDiscussionFeed();
     renderCommunityTable();
@@ -1504,8 +1506,130 @@ function exportCommunityCSV() {
   }
 }
 
+// ==========================================================================
+// Executive Dashboard (สำหรับประธาน/รองประธาน และแอดมิน)
+// ==========================================================================
+function computeExecutiveDashboardMetrics() {
+  const roster = (typeof communityRoster !== 'undefined' && Array.isArray(communityRoster)) ? communityRoster : [];
+  const issues = (typeof cropIssues !== 'undefined' && Array.isArray(cropIssues)) ? cropIssues : [];
+
+  const totalMembers = roster.length;
+  const roleCounts = {
+    president: roster.filter(m => m.roleGroup === 'BOARD').length,
+    org_member: roster.filter(m => m.roleGroup === 'MEMBER').length,
+    farmer: roster.filter(m => m.roleGroup === 'FARMER').length,
+    admin: roster.filter(m => m.roleGroup === 'ADMIN').length
+  };
+
+  let totalWahAll = 0;
+  roster.forEach(m => {
+    const r = Number(m.rai || 0);
+    const n = Number(m.ngan || 0);
+    const w = Number(m.wah || 0);
+    if (r > 0 || n > 0 || w > 0) {
+      totalWahAll += (r * 400) + (n * 100) + w;
+    } else if (Number(m.decimalRai || 0) > 0) {
+      totalWahAll += Math.round(Number(m.decimalRai) * 400);
+    }
+  });
+
+  const totalRai = Math.floor(totalWahAll / 400);
+  const remAfterRai = totalWahAll % 400;
+  const totalNgan = Math.floor(remAfterRai / 100);
+  const totalWah = remAfterRai % 100;
+  const totalDecimalRai = Number((totalWahAll / 400).toFixed(2));
+
+  const issueStats = {
+    pending: issues.filter(i => i.status === 'รอดำเนินการ').length,
+    reviewing: issues.filter(i => i.status === 'กำลังตรวจสอบ' || i.status === 'กำลังติดตาม').length,
+    resolved: issues.filter(i => i.status === 'แก้ไขแล้ว').length,
+    escalated: issues.filter(i => Boolean(i.escalatedToPresident)).length,
+    total: issues.length
+  };
+
+  return {
+    totalMembers,
+    roleCounts,
+    totalRai,
+    totalNgan,
+    totalWah,
+    totalDecimalRai,
+    areaFormatted: `${totalRai} ไร่ ${totalNgan} งาน ${totalWah} ตร.ว.`,
+    issueStats
+  };
+}
+
+function renderExecutiveDashboard() {
+  const container = document.getElementById('executiveDashboardSection');
+  if (!container) return;
+
+  const user = typeof getActiveSessionUser === 'function' ? getActiveSessionUser() : (typeof currentUser !== 'undefined' ? currentUser : null);
+  const allowed = typeof canViewExecutiveDashboard === 'function'
+    ? canViewExecutiveDashboard(user)
+    : true;
+
+  if (!allowed) {
+    container.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600">
+        <div class="flex items-center space-x-2">
+          <span class="px-2.5 py-0.5 rounded-md bg-stone-200 text-stone-800 font-bold">Executive Dashboard</span>
+          <span>แผงสรุปภาพรวมผู้บริหารสงวนสิทธิ์เฉพาะ <strong>ประธาน/รองประธาน (president)</strong> และ <strong>แอดมิน (admin)</strong></span>
+        </div>
+        <span class="text-[11px] text-amber-800 font-semibold">สิทธิ์ปัจจุบันไม่มีการเข้าถึงแดชบอร์ดผู้บริหาร</span>
+      </div>
+    `;
+    return;
+  }
+
+  const m = computeExecutiveDashboardMetrics();
+  container.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-stone-100">
+      <div>
+        <span class="text-[11px] font-bold text-emerald-800 uppercase tracking-wider block">Executive Dashboard • แผงควบคุมผู้บริหารกลุ่ม</span>
+        <h2 class="font-display font-bold text-base sm:text-lg text-stone-900">
+          สรุปสถิติสมาชิก พื้นที่เพาะปลูกรวม และสถานะปัญหาแปลงนา (สำหรับประธานและแอดมิน)
+        </h2>
+      </div>
+      <span class="px-2.5 py-1 rounded-md bg-emerald-900 text-amber-300 text-[11px] font-bold">
+        สิทธิ์เข้าถึง: ประธาน / แอดมิน
+      </span>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+      <div class="p-3.5 rounded-lg bg-stone-50 border border-stone-200">
+        <span class="text-[11px] text-stone-500 font-semibold block">จำนวนสมาชิกทั้งหมดในระบบ</span>
+        <strong class="font-display text-xl text-stone-900 block mt-0.5">${m.totalMembers} คน</strong>
+        <span class="text-[11px] text-stone-600 block mt-1">ประธาน/รอง ${m.roleCounts.president} • องค์กร ${m.roleCounts.org_member} • เกษตรกร ${m.roleCounts.farmer} • แอดมิน ${m.roleCounts.admin}</span>
+      </div>
+
+      <div class="p-3.5 rounded-lg bg-emerald-50/70 border border-emerald-200">
+        <span class="text-[11px] text-emerald-800 font-semibold block">พื้นที่เพาะปลูกรวมทั้งหมด</span>
+        <strong class="font-display text-lg text-emerald-950 block mt-0.5">${m.areaFormatted}</strong>
+        <span class="text-[11px] text-emerald-800 block mt-1">(${m.totalDecimalRai} ไร่) ครอบคลุมทุกแปลงในกลุ่ม</span>
+      </div>
+
+      <div class="p-3.5 rounded-lg bg-stone-50 border border-stone-200 space-y-1.5">
+        <span class="text-[11px] text-stone-500 font-semibold block">จำนวนปัญหาแยกตามสถานะ (รวม ${m.issueStats.total} เคส)</span>
+        <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-300 font-bold text-[11px]">รอดำเนินการ: ${m.issueStats.pending}</span>
+          <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[11px]">กำลังตรวจสอบ: ${m.issueStats.reviewing}</span>
+          <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold text-[11px]">แก้ไขแล้ว: ${m.issueStats.resolved}</span>
+        </div>
+      </div>
+
+      <div class="p-3.5 rounded-lg bg-purple-50/70 border border-purple-200">
+        <span class="text-[11px] text-purple-900 font-semibold block">เคสส่งต่อถึงประธาน (ขอต้นกล้า / แปลงใหญ่)</span>
+        <strong class="font-display text-xl text-purple-950 block mt-0.5">${m.issueStats.escalated} รายการ</strong>
+        <a href="checklists.html" class="text-[11px] font-bold text-purple-800 hover:underline inline-block mt-1">ไปหน้าคัดกรองและอนุมัติปัญหา →</a>
+      </div>
+    </div>
+  `;
+}
+
 // Expose Community functions globally for UI handlers and test runner sandbox
 if (typeof window !== 'undefined') {
+  window.computeExecutiveDashboardMetrics = computeExecutiveDashboardMetrics;
+  window.renderExecutiveDashboard = renderExecutiveDashboard;
   window.initCommunityPage = initCommunityPage;
   window.switchCommunityTab = switchCommunityTab;
   window.createNewPost = createNewPost;
@@ -1530,6 +1654,8 @@ if (typeof window !== 'undefined') {
 // Module export for CommonJS testing environments
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    computeExecutiveDashboardMetrics,
+    renderExecutiveDashboard,
     initCommunityPage,
     switchCommunityTab,
     createNewPost,

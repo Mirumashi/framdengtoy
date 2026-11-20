@@ -69,28 +69,28 @@
         </div>
       </div>
 
-      <!-- Quick 1-Click Role Entry -->
+      <!-- Quick 1-Click Role Entry (ระบบสิทธิ์ 4 บทบาท: farmer, org_member, president, admin) -->
       <div class="mt-6 pt-5 border-t border-emerald-800/80">
-        <p class="text-xs font-bold text-amber-300 mb-2.5">เลือกบทบาทเพื่อเข้าใช้งานระบบทันที:</p>
+        <p class="text-xs font-bold text-amber-300 mb-2.5">เลือกบทบาท 4 ระดับเพื่อเข้าใช้งานระบบทันที:</p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
           <button onclick="demoLogin('PRESIDENT')" class="p-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-stone-950 font-bold text-left transition flex items-center justify-between shadow-xs">
-            <span>ประธานกลุ่ม: นายอานุก</span>
+            <span>ประธาน/รองประธาน (president): นายอานุก</span>
             <i data-lucide="arrow-right" class="w-4 h-4"></i>
           </button>
           <button onclick="demoLogin('VICE_PRESIDENT')" class="p-2.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-white font-semibold text-left transition flex items-center justify-between border border-emerald-600">
-            <span>รองประธาน: นายวัชรา</span>
+            <span>รองประธาน (president): นายวัชรา</span>
             <i data-lucide="arrow-right" class="w-4 h-4"></i>
           </button>
           <button onclick="demoLogin('MEMBER')" class="p-2.5 rounded-lg bg-emerald-900/90 hover:bg-emerald-800 text-emerald-100 font-semibold text-left transition flex items-center justify-between border border-emerald-700">
-            <span>สมาชิกกลุ่มหลัก (5 คน)</span>
+            <span>สมาชิกองค์กร (org_member) — คัดกรอง/ส่งต่อเคส</span>
             <i data-lucide="arrow-right" class="w-4 h-4"></i>
           </button>
           <button onclick="demoLogin('FARMER')" class="p-2.5 rounded-lg bg-emerald-900/90 hover:bg-emerald-800 text-emerald-100 font-semibold text-left transition flex items-center justify-between border border-emerald-700">
-            <span>เกษตรกรเครือข่าย (20 คน)</span>
+            <span>เกษตรกร (farmer) — แจ้งปัญหา/ขอรับต้นกล้า</span>
             <i data-lucide="arrow-right" class="w-4 h-4"></i>
           </button>
           <button onclick="demoLogin('ADMIN')" class="sm:col-span-2 p-2.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 font-semibold text-left transition flex items-center justify-between border border-stone-600">
-            <span>แอดมินดูแลระบบ (จัดการข้อมูลพื้นที่เพาะปลูก / ราคาข้าว / พิกัดบริการ)</span>
+            <span>แอดมินดูแลระบบ (admin) — สิทธิ์สูงสุด + Executive Dashboard</span>
             <i data-lucide="arrow-right" class="w-4 h-4"></i>
           </button>
         </div>

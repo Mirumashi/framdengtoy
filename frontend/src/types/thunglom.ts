@@ -96,7 +96,11 @@ export interface IssueOrSystemFeedbackReport {
   targetLabel: string;
   issueType: string;
   severity: string;
-  status: 'กำลังติดตาม' | 'แก้ไขแล้ว' | string;
+  status: 'รอดำเนินการ' | 'กำลังตรวจสอบ' | 'กำลังติดตาม' | 'แก้ไขแล้ว' | string;
+  plotCoords?: string;
+  photoUrl?: string;
+  escalatedToPresident?: boolean;
+  escalatedBy?: string;
   detail: string;
   solution: string;
   likes: number;

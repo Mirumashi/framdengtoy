@@ -124,6 +124,8 @@ export default function ChecklistsAndIssuesPage() {
     handleToggleLogDone,
     handleAddActivityLog,
     handleSubmitIssueReport,
+    handleUpdateIssueStatus,
+    handleEscalateIssueToPresident,
   } = useThungLom();
 
   // ฟอร์มเพิ่มบันทึกกิจกรรมการทำนา
@@ -149,7 +151,20 @@ export default function ChecklistsAndIssuesPage() {
   const [issueSeverity, setIssueSeverity] = useState<string>('ปานกลาง (ต้องรีบดูแล / ปรับปรุงข้อมูล)');
   const [issueDetail, setIssueDetail] = useState<string>('');
   const [issueSolution, setIssueSolution] = useState<string>('');
+  const [issuePhotoUrl, setIssuePhotoUrl] = useState<string>('');
   const [issueFilterAudience, setIssueFilterAudience] = useState<'ALL' | IssueTargetAudience>('ALL');
+
+  const handleIssuePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setIssuePhotoUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   // ส่วนที่ 3: คลังองค์ความรู้การเพาะปลูกข้าว
   const [knowledgePosts, setKnowledgePosts] = useState<KnowledgePost[]>(INITIAL_KNOWLEDGE_POSTS);
@@ -222,16 +237,20 @@ export default function ChecklistsAndIssuesPage() {
   const onSubmitIssue = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!issueDetail.trim()) return;
-    await handleSubmitIssueReport({
+    const ok = await handleSubmitIssueReport({
       plotId: issuePlotId,
       targetAudience: issueAudience,
       issueType,
       severity: issueSeverity,
       detail: issueDetail,
       solution: issueSolution,
+      photoUrl: issuePhotoUrl || undefined,
     });
-    setIssueDetail('');
-    setIssueSolution('');
+    if (ok) {
+      setIssueDetail('');
+      setIssueSolution('');
+      setIssuePhotoUrl('');
+    }
   };
 
   const onSubmitKnowledgePost = (e: React.FormEvent) => {
@@ -705,13 +724,18 @@ export default function ChecklistsAndIssuesPage() {
                 </div>
                 <div>
                   <label className="block font-semibold text-[#3d473f]">ประเภทเรื่อง</label>
-                  <input
-                    type="text"
-                    required
+                  <select
                     value={issueType}
                     onChange={(e) => setIssueType(e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[#cfd4c9] bg-white px-2.5 py-2 text-xs"
-                  />
+                    className="mt-1 w-full rounded-md border border-[#cfd4c9] bg-white px-2.5 py-2 text-xs font-semibold"
+                  >
+                    <option value="โรคใบไหม้ / โรคใบจุดสีน้ำตาล">โรคใบไหม้ / โรคใบจุดสีน้ำตาล</option>
+                    <option value="ขอรับต้นกล้า / เมล็ดพันธุ์สนับสนุน">ขอรับต้นกล้า / เมล็ดพันธุ์สนับสนุน</option>
+                    <option value="เพลี้ยไฟ / เพลี้ยกระโดดสีน้ำตาล">เพลี้ยไฟ / เพลี้ยกระโดดสีน้ำตาล</option>
+                    <option value="ฝนแล้ง / ขาดแคลนน้ำในแปลง">ฝนแล้ง / ขาดแคลนน้ำในแปลง</option>
+                    <option value="แจ้งปัญหาระบบ / พิกัดแผนที่คลาดเคลื่อน">แจ้งปัญหาระบบ / พิกัดแผนที่คลาดเคลื่อน</option>
+                    <option value="ข้อเสนอแนะพัฒนาระบบสารสนเทศ">ข้อเสนอแนะพัฒนาระบบสารสนเทศ</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block font-semibold text-[#3d473f]">ระดับความสำคัญ</label>
@@ -741,6 +765,54 @@ export default function ChecklistsAndIssuesPage() {
                   placeholder="แนวทางการจัดการเบื้องต้น (ถ้ามี)..."
                   className="w-full rounded-md border border-[#cfd4c9] bg-white px-3 py-2 text-xs"
                 />
+              </div>
+
+              {/* บังคับแนบรูปภาพหลักฐานและพิกัดแปลงสำหรับเกษตรกรแจ้งปัญหาโรคพืช/ขอรับต้นกล้า */}
+              <div className="rounded-lg border border-[#dde0d8] bg-[#fafaf7] p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#b7d9bf] bg-[#edf5ef] px-2.5 py-1 text-[11px] font-bold text-[#144718] hover:bg-[#dfeee2]">
+                      <Camera className="h-3.5 w-3.5" />
+                      <span>แนบรูปหลักฐาน (บังคับสำหรับเกษตรกร/ขอต้นกล้า)</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleIssuePhotoUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setIssuePhotoUrl(STAGE_SAMPLE_PHOTOS.PANICLE.url)}
+                      className="rounded border border-[#cfd4c9] bg-white px-2 py-1 text-[11px] font-semibold text-[#3d473f] hover:bg-[#f1f2ec]"
+                    >
+                      ภาพโรคพืชตัวอย่าง
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIssuePhotoUrl(STAGE_SAMPLE_PHOTOS.SEEDLING.url)}
+                      className="rounded border border-[#cfd4c9] bg-white px-2 py-1 text-[11px] font-semibold text-[#3d473f] hover:bg-[#f1f2ec]"
+                    >
+                      ภาพขอต้นกล้าตัวอย่าง
+                    </button>
+                  </div>
+                  {issuePhotoUrl && (
+                    <div className="flex items-center gap-2">
+                      <img
+                        src={issuePhotoUrl}
+                        alt="ภาพหลักฐานปัญหา"
+                        className="h-7 w-10 rounded border border-[#cfd4c9] object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setIssuePhotoUrl('')}
+                        className="text-[11px] font-semibold text-[#b91c1c] hover:underline"
+                      >
+                        ลบภาพ
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
 
               <button
@@ -774,33 +846,103 @@ export default function ChecklistsAndIssuesPage() {
               </div>
 
               <div className="mt-3 space-y-2.5">
-                {filteredIssues.map((item) => (
-                  <div
-                    key={item.id}
-                    className="rounded-lg border border-[#e2e5dd] bg-[#fafaf7] p-3 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span
-                        className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                          item.targetAudience === 'SYSTEM_ADMIN'
-                            ? 'bg-[#dbeafe] text-[#1e3a8a]'
-                            : 'bg-[#e8efe9] text-[#1b5e20]'
-                        }`}
-                      >
-                        {item.targetLabel}
-                      </span>
-                      <span className="font-mono text-[11px] text-[#5f6b61]">{item.date}</span>
+                {filteredIssues.map((item) => {
+                  const statusBadgeClass =
+                    item.status === 'รอดำเนินการ'
+                      ? 'bg-[#fee2e2] text-[#991b1b] border-[#fca5a5]'
+                      : item.status === 'แก้ไขแล้ว'
+                      ? 'bg-[#dcfce7] text-[#166534] border-[#86efac]'
+                      : 'bg-[#fef3c7] text-[#92400e] border-[#fcd34d]';
+                  const statusDisplay =
+                    item.status === 'กำลังติดตาม' ? 'กำลังตรวจสอบ' : item.status;
+                  const isOrgMember = activeActor.role === 'MEMBER';
+                  const isExecutive = ['PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(
+                    activeActor.role
+                  );
+                  const canTriage = isOrgMember || isExecutive;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-lg border border-[#e2e5dd] bg-[#fafaf7] p-3 text-xs space-y-1.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded border px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass}`}
+                          >
+                            {statusDisplay}
+                          </span>
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                              item.targetAudience === 'SYSTEM_ADMIN'
+                                ? 'bg-[#dbeafe] text-[#1e3a8a]'
+                                : 'bg-[#e8efe9] text-[#1b5e20]'
+                            }`}
+                          >
+                            {item.targetLabel}
+                          </span>
+                          {item.escalatedToPresident && (
+                            <span className="rounded border border-[#d8b4fe] bg-[#f3e8ff] px-2 py-0.5 text-[10px] font-bold text-[#6b21a8]">
+                              ส่งต่อให้ประธานแล้ว
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono text-[11px] text-[#5f6b61]">{item.date}</span>
+                      </div>
+
+                      <div className="font-bold text-[#1c241e]">{item.issueType}</div>
+                      <div className="text-[11px] text-[#3d473f]">
+                        แปลงต้นทาง: <strong>{item.plotName}</strong> ({item.plotRaiInfo})
+                        {item.plotCoords ? ` • พิกัด (${item.plotCoords})` : ''}
+                      </div>
+                      <p className="text-[#3d473f]">{item.detail}</p>
+                      {item.photoUrl && (
+                        <img
+                          src={item.photoUrl}
+                          alt="ภาพหลักฐานปัญหา"
+                          className="h-20 w-32 rounded border border-[#cfd4c9] object-cover"
+                        />
+                      )}
+                      <div className="rounded bg-white px-2.5 py-1.5 text-[11px] text-[#4a554c]">
+                        แนวทาง: {item.solution}
+                      </div>
+
+                      {/* ปุ่มคัดกรอง 2 ระดับ (org_member คัดกรอง/ส่งต่อให้ประธาน, president/admin อนุมัติปิดเคส) */}
+                      {canTriage && item.status !== 'แก้ไขแล้ว' && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {item.status === 'รอดำเนินการ' && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateIssueStatus(item.id, 'กำลังตรวจสอบ')}
+                              className="rounded bg-[#d97706] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#b45309]"
+                            >
+                              รับเรื่อง / กำลังตรวจสอบ
+                            </button>
+                          )}
+                          {isOrgMember && !item.escalatedToPresident && (
+                            <button
+                              type="button"
+                              onClick={() => handleEscalateIssueToPresident(item.id)}
+                              className="rounded bg-[#7e22ce] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#6b21a8]"
+                            >
+                              ส่งต่อให้ประธาน
+                            </button>
+                          )}
+                          {(isExecutive || (isOrgMember && !item.escalatedToPresident)) && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateIssueStatus(item.id, 'แก้ไขแล้ว')}
+                              className="rounded bg-[#15803d] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#166534]"
+                            >
+                              แก้ไขแล้ว
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <div className="mt-1.5 font-bold text-[#1c241e]">{item.issueType}</div>
-                    <div className="mt-0.5 text-[11px] text-[#3d473f]">
-                      แปลงต้นทาง: <strong>{item.plotName}</strong> ({item.plotRaiInfo})
-                    </div>
-                    <p className="mt-1 text-[#3d473f]">{item.detail}</p>
-                    <div className="mt-1.5 rounded bg-white px-2.5 py-1 text-[11px] text-[#4a554c]">
-                      แนวทาง: {item.solution} • สถานะ: <strong>{item.status}</strong>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>

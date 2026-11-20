@@ -36,14 +36,92 @@ function checkAuthGuard() {
   return true;
 }
 
+const ROLE_TIERS = {
+  farmer: {
+    tier: 'farmer',
+    legacyRoles: ['FARMER'],
+    label: 'เกษตรกร (farmer)',
+    canReportIssue: true,
+    canTriageNormalIssue: false,
+    canEscalateToPresident: false,
+    canApproveExecutiveCase: false,
+    canViewExecutiveDashboard: false,
+    canManageAllData: false
+  },
+  org_member: {
+    tier: 'org_member',
+    legacyRoles: ['MEMBER'],
+    label: 'สมาชิกองค์กร (org_member)',
+    canReportIssue: true,
+    canTriageNormalIssue: true,
+    canEscalateToPresident: true,
+    canApproveExecutiveCase: false,
+    canViewExecutiveDashboard: false,
+    canManageAllData: false
+  },
+  president: {
+    tier: 'president',
+    legacyRoles: ['PRESIDENT', 'VICE_PRESIDENT'],
+    label: 'ประธาน / รองประธาน (president)',
+    canReportIssue: true,
+    canTriageNormalIssue: true,
+    canEscalateToPresident: true,
+    canApproveExecutiveCase: true,
+    canViewExecutiveDashboard: true,
+    canManageAllData: false
+  },
+  admin: {
+    tier: 'admin',
+    legacyRoles: ['ADMIN'],
+    label: 'แอดมินระบบ (admin)',
+    canReportIssue: true,
+    canTriageNormalIssue: true,
+    canEscalateToPresident: true,
+    canApproveExecutiveCase: true,
+    canViewExecutiveDashboard: true,
+    canManageAllData: true
+  }
+};
+
+function normalizeRoleTier(roleOrUser) {
+  const rawRole = (roleOrUser && typeof roleOrUser === 'object')
+    ? (roleOrUser.roleTier || roleOrUser.role)
+    : roleOrUser;
+  const key = String(rawRole || '').trim().toLowerCase();
+  if (key === 'admin') return 'admin';
+  if (key === 'president' || key === 'vice_president') return 'president';
+  if (key === 'org_member' || key === 'member') return 'org_member';
+  return 'farmer';
+}
+
+function getRolePermissions(roleOrUser) {
+  const target = roleOrUser || getActiveSessionUser();
+  const tier = normalizeRoleTier(target);
+  return { ...ROLE_TIERS[tier] };
+}
+
+function canViewExecutiveDashboard(user) {
+  return getRolePermissions(user).canViewExecutiveDashboard;
+}
+
+function canTriageIssue(user) {
+  return getRolePermissions(user).canTriageNormalIssue;
+}
+
+function canResolveEscalatedIssue(user) {
+  return getRolePermissions(user).canApproveExecutiveCase;
+}
+
 function getRoleDisplayName(role) {
-  switch (role) {
-    case 'ADMIN': return 'แอดมินระบบ';
-    case 'PRESIDENT': return 'ประธานกลุ่ม (อานุก)';
-    case 'VICE_PRESIDENT': return 'รองประธาน (วัชรา)';
-    case 'MEMBER': return 'สมาชิกกลุ่ม (5 คน)';
-    case 'FARMER': return 'เกษตรกร (20 คน)';
-    default: return 'สมาชิกบ้านทุ่งล้อม ม.9';
+  const tier = normalizeRoleTier(role);
+  switch (String(role || '').toUpperCase()) {
+    case 'ADMIN': return 'แอดมินระบบ (admin)';
+    case 'PRESIDENT': return 'ประธานกลุ่ม (president)';
+    case 'VICE_PRESIDENT': return 'รองประธานกลุ่ม (president)';
+    case 'MEMBER':
+    case 'ORG_MEMBER': return 'สมาชิกองค์กร (org_member)';
+    case 'FARMER': return 'เกษตรกร (farmer)';
+    default: return ROLE_TIERS[tier].label;
   }
 }
 
@@ -66,11 +144,17 @@ function updateHeaderUserUI() {
   }
 }
 
-// Switch active role quickly from any page or login page
+// Switch active role quickly from any page or login page (supports both 4-tier keys and legacy role keys)
 function switchUserRoleQuick(roleKey) {
   initLocalStorage();
-  const user = registeredUsers.find(u => u.role === roleKey) || registeredUsers[0];
+  const normalizedTarget = normalizeRoleTier(roleKey);
+  const upperKey = String(roleKey || '').toUpperCase();
+  const user =
+    registeredUsers.find(u => String(u.role || '').toUpperCase() === upperKey) ||
+    registeredUsers.find(u => normalizeRoleTier(u.role) === normalizedTarget) ||
+    registeredUsers[0];
   if (user) {
+    user.roleTier = normalizeRoleTier(user.role);
     sessionStorage.removeItem('thunglom_explicit_logout');
     currentUser = user;
     localStorage.setItem('thunglom_current_user_v2', JSON.stringify(user));
@@ -361,6 +445,12 @@ function handleLogout() {
 
 // Expose Auth & RBAC functions globally for UI handlers and test runner sandbox
 if (typeof window !== 'undefined') {
+  window.ROLE_TIERS = ROLE_TIERS;
+  window.normalizeRoleTier = normalizeRoleTier;
+  window.getRolePermissions = getRolePermissions;
+  window.canViewExecutiveDashboard = canViewExecutiveDashboard;
+  window.canTriageIssue = canTriageIssue;
+  window.canResolveEscalatedIssue = canResolveEscalatedIssue;
   window.getCurrentUser = getCurrentUser;
   window.checkAuthGuard = checkAuthGuard;
   window.getRoleDisplayName = getRoleDisplayName;
@@ -376,6 +466,12 @@ if (typeof window !== 'undefined') {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    ROLE_TIERS,
+    normalizeRoleTier,
+    getRolePermissions,
+    canViewExecutiveDashboard,
+    canTriageIssue,
+    canResolveEscalatedIssue,
     getCurrentUser,
     checkAuthGuard,
     getRoleDisplayName,

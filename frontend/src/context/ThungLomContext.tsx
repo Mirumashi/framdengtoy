@@ -112,7 +112,10 @@ interface ThungLomContextValue {
     severity: string;
     detail: string;
     solution: string;
-  }) => Promise<void>;
+    photoUrl?: string;
+  }) => Promise<boolean>;
+  handleUpdateIssueStatus: (issueId: string, nextStatus: 'รอดำเนินการ' | 'กำลังตรวจสอบ' | 'แก้ไขแล้ว') => void;
+  handleEscalateIssueToPresident: (issueId: string) => void;
 }
 
 const ThungLomContext = createContext<ThungLomContextValue | null>(null);
@@ -604,11 +607,25 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     severity: string;
     detail: string;
     solution: string;
-  }) => {
-    if (!payload.detail.trim()) return;
+    photoUrl?: string;
+  }): Promise<boolean> => {
+    if (!payload.detail.trim()) return false;
 
     const sourcePlot = plots.find((p) => p.id === payload.plotId) ?? selectedPlot;
+    const isFarmerOrSeedling =
+      payload.targetAudience === 'GROUP_ORG' &&
+      (activeActor.role === 'FARMER' || payload.issueType.includes('ต้นกล้า'));
+
+    if (isFarmerOrSeedling && !payload.photoUrl) {
+      setStatusBanner('กรุณาแนบรูปภาพหลักฐานประกอบการแจ้งปัญหาโรคพืชหรือขอรับต้นกล้าก่อนส่งรายงาน');
+      return false;
+    }
+
     const plotRaiInfo = `${sourcePlot.rai} ไร่ ${sourcePlot.ngan} งาน ${sourcePlot.wah} ตร.ว.`;
+    const firstPt = sourcePlot.points?.[0];
+    const plotCoords = firstPt
+      ? `${firstPt[0].toFixed(5)}, ${firstPt[1].toFixed(5)}`
+      : '19.31420, 99.98450';
 
     const result = await apiClient.submitIssueOrSystemFeedback(
       {
@@ -624,15 +641,67 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
           payload.solution.trim() ||
           (payload.targetAudience === 'SYSTEM_ADMIN'
             ? 'รอแอดมินผู้ดูแลระบบสารสนเทศตรวจสอบและปรับปรุง'
-            : 'รอคณะกรรมการตรวจแปลงและสมาชิกกลุ่มร่วมติดตามแก้ไข'),
+            : 'รอสมาชิกองค์กรคัดกรองเบื้องต้น หรือส่งต่อให้ประธานกลุ่มพิจารณา'),
       },
       activeActor.name
     );
 
-    setIssueReports((prev) => [result.data, ...prev]);
+    const enrichedIssue: IssueOrSystemFeedbackReport = {
+      ...result.data,
+      status: 'รอดำเนินการ',
+      plotCoords,
+      photoUrl: payload.photoUrl,
+      escalatedToPresident: false,
+    };
+
+    setIssueReports((prev) => [enrichedIssue, ...prev]);
     setStatusBanner(
-      `ส่งรายการ "${result.data.targetLabel}" อ้างอิงจาก "${sourcePlot.name}" เรียบร้อยแล้ว`
+      `ส่งรายงาน "${enrichedIssue.targetLabel}" สถานะ "รอดำเนินการ" พร้อมพิกัดแปลง "${sourcePlot.name}" เรียบร้อยแล้ว`
     );
+    return true;
+  };
+
+  const handleUpdateIssueStatus = (
+    issueId: string,
+    nextStatus: 'รอดำเนินการ' | 'กำลังตรวจสอบ' | 'แก้ไขแล้ว'
+  ) => {
+    if (activeActor.role === 'FARMER') {
+      setStatusBanner('เฉพาะสมาชิกองค์กร ประธาน หรือแอดมินเท่านั้นที่ปรับสถานะรายการแจ้งปัญหาได้');
+      return;
+    }
+    const target = issueReports.find((i) => i.id === issueId);
+    if (
+      target?.escalatedToPresident &&
+      nextStatus === 'แก้ไขแล้ว' &&
+      !['PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(activeActor.role)
+    ) {
+      setStatusBanner('เคสที่ส่งต่อให้ประธานแล้ว เฉพาะประธานหรือแอดมินเท่านั้นที่อนุมัติปิดเคสได้');
+      return;
+    }
+    setIssueReports((prev) =>
+      prev.map((item) => (item.id === issueId ? { ...item, status: nextStatus } : item))
+    );
+    setStatusBanner(`อัปเดตสถานะรายการปัญหาเป็น "${nextStatus}" เรียบร้อยแล้ว`);
+  };
+
+  const handleEscalateIssueToPresident = (issueId: string) => {
+    if (activeActor.role === 'FARMER') {
+      setStatusBanner('เฉพาะสมาชิกองค์กรขึ้นไปเท่านั้นที่ส่งต่อเคสให้ประธานได้');
+      return;
+    }
+    setIssueReports((prev) =>
+      prev.map((item) =>
+        item.id === issueId
+          ? {
+              ...item,
+              escalatedToPresident: true,
+              status: 'กำลังตรวจสอบ',
+              escalatedBy: activeActor.name.split(' (')[0],
+            }
+          : item
+      )
+    );
+    setStatusBanner('ส่งต่อเคสปัญหา/ขอรับต้นกล้าให้ประธานกลุ่มพิจารณาเรียบร้อยแล้ว');
   };
 
   const value: ThungLomContextValue = {
@@ -669,6 +738,8 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     handleToggleLogDone,
     handleAddActivityLog,
     handleSubmitIssueReport,
+    handleUpdateIssueStatus,
+    handleEscalateIssueToPresident,
   };
 
   return <ThungLomContext.Provider value={value}>{children}</ThungLomContext.Provider>;
