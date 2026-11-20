@@ -358,3 +358,39 @@ function handleLogout() {
   currentUser = null;
   window.location.href = 'login.html';
 }
+
+// Expose Auth & RBAC functions globally for UI handlers and test runner sandbox
+if (typeof window !== 'undefined') {
+  window.getCurrentUser = getCurrentUser;
+  window.checkAuthGuard = checkAuthGuard;
+  window.getRoleDisplayName = getRoleDisplayName;
+  window.switchUserRoleQuick = switchUserRoleQuick;
+  window.getActiveSessionUser = getActiveSessionUser;
+  window.canEditPlotSize = canEditPlotSize;
+  window.canApprovePinAndPhoto = canApprovePinAndPhoto;
+  window.isRecordOwnedByUser = isRecordOwnedByUser;
+  window.canAccessOrEditMemberHistory = canAccessOrEditMemberHistory;
+  window.getPlotHistoryVisibilityMode = getPlotHistoryVisibilityMode;
+  window.canViewActivityLogItem = canViewActivityLogItem;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    getCurrentUser,
+    checkAuthGuard,
+    getRoleDisplayName,
+    switchUserRoleQuick,
+    getActiveSessionUser,
+    canEditPlotSize,
+    canApprovePinAndPhoto,
+    isRecordOwnedByUser,
+    canAccessOrEditMemberHistory,
+    getPlotHistoryVisibilityMode,
+    canViewActivityLogItem,
+    handleLogin,
+    demoLogin,
+    handleRegister,
+    handleVerifyOtp,
+    handleLogout
+  };
+}

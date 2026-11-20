@@ -918,3 +918,37 @@ function likeKnowledgePost(postId) {
   saveAllState();
   renderKnowledgeSharingSection();
 }
+
+// Expose Checklist functions globally for UI handlers and test runner sandbox
+if (typeof window !== 'undefined') {
+  window.initChecklistPage = initChecklistPage;
+  window.refreshPagePermissionsUI = refreshPagePermissionsUI;
+  window.setPlotHistoryVisibility = setPlotHistoryVisibility;
+  window.toggleActivityLogPublicVisibility = toggleActivityLogPublicVisibility;
+  window.onChangeIssueTargetAudience = onChangeIssueTargetAudience;
+  window.filterCropIssuesByTarget = filterCropIssuesByTarget;
+  window.renderActivityLogsSection = renderActivityLogsSection;
+  window.renderCropIssuesSection = renderCropIssuesSection;
+  window.addNewActivityLog = addNewActivityLog;
+  window.addNewCropIssue = addNewCropIssue;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    initChecklistPage,
+    refreshPagePermissionsUI,
+    setPlotHistoryVisibility,
+    toggleActivityLogPublicVisibility,
+    onChangeIssueTargetAudience,
+    filterCropIssuesByTarget,
+    renderActivityLogsSection,
+    renderCropIssuesSection,
+    addNewActivityLog,
+    addNewCropIssue,
+    toggleActivityLogDone,
+    deleteActivityLog,
+    likeActivityLog,
+    likeCropIssue,
+    markIssueResolved
+  };
+}

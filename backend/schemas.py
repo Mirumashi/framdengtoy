@@ -84,6 +84,13 @@ class ActivityLogResponse(ActivityLogCreate):
     likes: int = 0
 
 
+class ActivityLogDeleteResponse(BaseModel):
+    deleted: bool = True
+    log_id: str
+    plot_id: str
+    message: str
+
+
 class IssueReportCreate(BaseModel):
     plot_id: str = Field(..., min_length=2, description="รหัสแปลงนาต้นทางที่แนบไปพร้อมรายงาน")
     plot_name: str = Field(..., min_length=2)

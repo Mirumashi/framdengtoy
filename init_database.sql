@@ -138,3 +138,12 @@ INSERT INTO rice_market_trends (variety_code, variety_name, price_today, price_t
 ('KDML105', 'ข้าวหอมมะลิ 105', 15200, 15450, 15.20, 'UP', 'โรงสีรับซื้อต่อเนื่อง แนวโน้มวันพรุ่งนี้ขยับขึ้น +250 บาท/ตัน'),
 ('RD43', 'ข้าว กข43 (น้ำตาลต่ำ)', 12400, 12500, 12.40, 'UP', 'ราคาทรงตัวในเกณฑ์ดี วันพรุ่งนี้คาดการณ์ขยับขึ้น +100 บาท/ตัน'),
 ('RD79', 'ข้าว กข79 (พื้นนุ่ม)', 11200, 11150, 11.20, 'STABLE', 'ราคาหน้าโรงสีนิ่ง แนะนำตากลดความชื้นไม่เกิน 15% เพื่อได้ราคาเต็ม');
+
+-- 8. ดัชนีเพิ่มประสิทธิภาพการค้นหาข้อมูล (Performance Indexes)
+CREATE INDEX IF NOT EXISTS idx_farm_plots_member_id ON farm_plots(member_id);
+CREATE INDEX IF NOT EXISTS idx_farm_plots_history_visibility ON farm_plots(history_visibility);
+CREATE INDEX IF NOT EXISTS idx_farming_activity_logs_plot_id ON farming_activity_logs(plot_id);
+CREATE INDEX IF NOT EXISTS idx_farming_activity_logs_is_public ON farming_activity_logs(is_public);
+CREATE INDEX IF NOT EXISTS idx_crop_issue_reports_plot_id ON crop_issue_reports(plot_id);
+CREATE INDEX IF NOT EXISTS idx_crop_issue_reports_target_audience ON crop_issue_reports(target_audience);
+

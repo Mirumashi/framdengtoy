@@ -76,6 +76,96 @@ export interface IssueOrSystemFeedbackReport {
 export class ThungLomApiClient {
   constructor(private readonly baseUrl: string = 'http://localhost:8000') {}
 
+  async createFarmPlot(payload: {
+    name: string;
+    memberId: string;
+    ownerName: string;
+    ownerRole?: string;
+    riceVariety?: string;
+    color?: string;
+    rai?: number;
+    ngan?: number;
+    wah?: number;
+    decimalRai?: number;
+    areaSqm?: number;
+    points: LatLngTuple[];
+    lockFrameOnManualSize?: boolean;
+    manualSizeNote?: string;
+    historyVisibility?: HistoryVisibilityMode;
+  }): Promise<FarmPlot> {
+    const res = await fetch(`${this.baseUrl}/api/v1/plots`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: payload.name,
+        member_id: payload.memberId,
+        owner_name: payload.ownerName,
+        owner_role: payload.ownerRole ?? 'สมาชิกกลุ่ม',
+        rice_variety: payload.riceVariety ?? 'RD43',
+        color: payload.color ?? '#059669',
+        rai: payload.rai ?? 0,
+        ngan: payload.ngan ?? 0,
+        wah: payload.wah ?? 0,
+        decimal_rai: payload.decimalRai ?? 0,
+        area_sqm: payload.areaSqm ?? 0,
+        points: payload.points,
+        lock_frame_on_manual_size: payload.lockFrameOnManualSize ?? false,
+        manual_size_note: payload.manualSizeNote ?? '',
+        history_visibility: payload.historyVisibility ?? 'PUBLIC_ALL',
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to create farm plot: ${res.status}`);
+    }
+    return res.json();
+  }
+
+  async updatePlotPrivacy(
+    plotId: string,
+    historyVisibility: HistoryVisibilityMode,
+    actor: { role: UserRole; memberCode: string }
+  ): Promise<FarmPlot> {
+    const res = await fetch(`${this.baseUrl}/api/v1/plots/${encodeURIComponent(plotId)}/privacy`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Actor-Role': actor.role,
+        'X-Actor-Member-Code': actor.memberCode,
+      },
+      body: JSON.stringify({
+        history_visibility: historyVisibility,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to update plot privacy: ${res.status}`);
+    }
+    return res.json();
+  }
+
+  async toggleLogVisibility(
+    logId: string,
+    isPublic: boolean,
+    actor: { role: UserRole; memberCode: string }
+  ): Promise<FarmingActivityLog> {
+    const res = await fetch(`${this.baseUrl}/api/v1/logs/${encodeURIComponent(logId)}/visibility`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Actor-Role': actor.role,
+        'X-Actor-Member-Code': actor.memberCode,
+      },
+      body: JSON.stringify({
+        is_public: isPublic,
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to toggle log visibility: ${res.status}`);
+    }
+    return res.json();
+  }
+
   async updateManualPlotSizeKeepFrame(
     plotId: string,
     payload: { rai: number; ngan: number; wah: number; lockFrame: boolean; note?: string },

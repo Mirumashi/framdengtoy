@@ -1504,6 +1504,29 @@ function exportCommunityCSV() {
   }
 }
 
+// Expose Community functions globally for UI handlers and test runner sandbox
+if (typeof window !== 'undefined') {
+  window.initCommunityPage = initCommunityPage;
+  window.switchCommunityTab = switchCommunityTab;
+  window.createNewPost = createNewPost;
+  window.renderDiscussionFeed = renderDiscussionFeed;
+  window.toggleLikePost = toggleLikePost;
+  window.addCommentToPost = addCommentToPost;
+  window.filterFeedByCategory = filterFeedByCategory;
+  window.onSearchFeedInput = onSearchFeedInput;
+  window.handlePostImageUpload = handlePostImageUpload;
+  window.selectSampleImage = selectSampleImage;
+  window.removeSelectedImage = removeSelectedImage;
+  window.filterRosterByGroup = filterRosterByGroup;
+  window.onSearchRosterInput = onSearchRosterInput;
+  window.renderPersonnelSummaryMetrics = renderPersonnelSummaryMetrics;
+  window.renderCommunityTable = renderCommunityTable;
+  window.exportCommunityCSV = exportCommunityCSV;
+  window.openMemberHistoryModal = openMemberHistoryModal;
+  window.saveMemberPlotSize = saveMemberPlotSize;
+  window.saveMemberHistoryEntry = saveMemberHistoryEntry;
+}
+
 // Module export for CommonJS testing environments
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
@@ -1522,6 +1545,9 @@ if (typeof module !== 'undefined' && module.exports) {
     onSearchRosterInput,
     renderPersonnelSummaryMetrics,
     renderCommunityTable,
-    exportCommunityCSV
+    exportCommunityCSV,
+    openMemberHistoryModal,
+    saveMemberPlotSize,
+    saveMemberHistoryEntry
   };
 }

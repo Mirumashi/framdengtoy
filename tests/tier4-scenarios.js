@@ -244,4 +244,155 @@ describe('Tier 4: Real-World Realistic Application Workflows', () => {
     const rawStorage = env.localStorage.getItem('thunglom_posts_v2');
     assert.ok(rawStorage.length < 500000, 'Total storage must remain well below 5MB browser ceiling');
   }, { tier: 4, feature: 'F8,F7,F4', milestone: 'M2' });
+
+  it('T4-S07: 6-Feature Upgrade Suite (Ownership Guard, 3-Mode Log Privacy, Multi-Plot Creation, Vertex Undo/Redo, Locked-Frame Manual Size & Dual Issue Routing)', () => {
+    // Part A: Checklist Ownership Guard, 3-Mode Privacy & Dual Issue Routing (GROUP_ORG vs SYSTEM_ADMIN)
+    const chkEnv = loadSandboxEnvironment({
+      page: 'checklists.html',
+      scripts: ['js/data.js', 'js/auth.js', 'js/checklist.js'],
+      enableReferenceContracts: true
+    });
+    const chk = chkEnv.context;
+    chk.initLocalStorage();
+
+    const president = chk.defaultUsers.find(u => u.role === 'PRESIDENT');
+    const khampan = chk.defaultUsers.find(u => u.role === 'FARMER');
+    const admin = chk.defaultUsers.find(u => u.role === 'ADMIN');
+    const plot01 = chk.userPlots.find(p => p.id === 'plot-01');
+    const log01 = chk.activityLogs.find(l => l.id === 'log-01');
+
+    // 1. Ownership Guard: Other farmers cannot edit President Anuk's history logs
+    assert.strictEqual(chk.canAccessOrEditMemberHistory(plot01, president), true, 'Owner must be allowed to edit own plot history');
+    assert.strictEqual(chk.canAccessOrEditMemberHistory(plot01, khampan), false, 'Other farmer must be blocked from editing owner history');
+    assert.strictEqual(chk.canAccessOrEditMemberHistory(plot01, admin), true, 'Admin must be allowed to manage history');
+
+    chk.currentUser = khampan;
+    const prevDoneState = log01.done;
+    chk.toggleActivityLogDone('log-01');
+    assert.strictEqual(log01.done, prevDoneState, 'Unauthorized farmer must not mutate log done status');
+
+    // 2. 3-Mode Log Visibility (PUBLIC_ALL, SELECTIVE, PRIVATE_ALL) & Per-Log isPublic Toggle
+    chk.currentUser = president;
+    chk.setPlotHistoryVisibility('plot-01', 'PUBLIC_ALL');
+    assert.strictEqual(plot01.historyVisibility, 'PUBLIC_ALL');
+    assert.strictEqual(chk.canViewActivityLogItem(log01, plot01, khampan), true, 'Other farmer can view log in PUBLIC_ALL mode');
+
+    // Toggle individual log visibility (auto-switches PUBLIC_ALL -> SELECTIVE when hiding an item)
+    chk.toggleActivityLogPublicVisibility('log-01');
+    assert.strictEqual(log01.isPublic, false, 'Log item isPublic should toggle to false');
+    assert.strictEqual(plot01.historyVisibility, 'SELECTIVE', 'Hiding a single log from PUBLIC_ALL should switch plot mode to SELECTIVE');
+    assert.strictEqual(chk.canViewActivityLogItem(log01, plot01, khampan), false, 'Hidden log must not be visible to other farmers');
+    assert.strictEqual(chk.canViewActivityLogItem(log01, plot01, president), true, 'Owner can always view own hidden log');
+
+    // Switch to PRIVATE_ALL mode
+    chk.setPlotHistoryVisibility('plot-01', 'PRIVATE_ALL');
+    const log02 = chk.activityLogs.find(l => l.id === 'log-02');
+    assert.strictEqual(chk.canViewActivityLogItem(log02, plot01, khampan), false, 'All logs must be hidden from others in PRIVATE_ALL mode');
+    assert.strictEqual(chk.canViewActivityLogItem(log02, plot01, president), true, 'Owner can still view all logs in PRIVATE_ALL mode');
+
+    // Restore PUBLIC_ALL & log01 visibility
+    chk.toggleActivityLogPublicVisibility('log-01');
+    chk.setPlotHistoryVisibility('plot-01', 'PUBLIC_ALL');
+    assert.strictEqual(chk.canViewActivityLogItem(log01, plot01, khampan), true, 'Restored log is visible in PUBLIC_ALL mode');
+
+    // 6. Dual Issue Routing: GROUP_ORG vs SYSTEM_ADMIN with attached source plot
+    chk.populateChecklistPlotSelectors();
+    const issuePlotEl = chk.document.getElementById('newIssuePlotId');
+    const issueTypeEl = chk.document.getElementById('newIssueType');
+    const issueSevEl = chk.document.getElementById('newIssueSeverity');
+    const issueDetailEl = chk.document.getElementById('newIssueDetail');
+    const issueSolEl = chk.document.getElementById('newIssueSolution');
+    const radioAdmin = chk.document.getElementById('issueTarget_ADMIN');
+    const radioGroup = chk.document.getElementById('issueTarget_GROUP');
+
+    if (issuePlotEl) issuePlotEl.value = 'plot-01';
+    if (issueSevEl) issueSevEl.value = 'ปานกลาง';
+
+    // Submit GROUP_ORG issue
+    if (radioGroup) radioGroup.checked = true;
+    if (radioAdmin) radioAdmin.checked = false;
+    chk.onChangeIssueTargetAudience('GROUP_ORG');
+    if (issueTypeEl) issueTypeEl.value = 'โรคใบไหม้ / โรคใบจุดสีน้ำตาล';
+    if (issueDetailEl) issueDetailEl.value = 'พบใบจุดสีน้ำตาลบริเวณคันนาทิศตะวันออก';
+    if (issueSolEl) issueSolEl.value = 'ขอคำแนะนำการพ่นชีวภัณฑ์จากกลุ่ม';
+    chk.addNewCropIssue({ preventDefault: () => {} });
+
+    const groupIssue = chk.cropIssues[0];
+    assert.strictEqual(groupIssue.targetAudience, 'GROUP_ORG', 'First issue must route to GROUP_ORG');
+    assert.strictEqual(groupIssue.plotId, 'plot-01', 'Source plotId must be attached');
+    assert.includes(groupIssue.plotRaiInfo, '18 ไร่', 'Source plot acreage info must be attached');
+
+    // Submit SYSTEM_ADMIN issue
+    if (radioAdmin) radioAdmin.checked = true;
+    if (radioGroup) radioGroup.checked = false;
+    chk.onChangeIssueTargetAudience('SYSTEM_ADMIN');
+    if (issueDetailEl) issueDetailEl.value = 'ขอให้แอดมินช่วยตรวจสอบหมุดหลักเขตแปลงที่ 2';
+    chk.addNewCropIssue({ preventDefault: () => {} });
+
+    const adminIssue = chk.cropIssues[0];
+    assert.strictEqual(adminIssue.targetAudience, 'SYSTEM_ADMIN', 'Second issue must route to SYSTEM_ADMIN');
+    assert.strictEqual(adminIssue.plotId, 'plot-01', 'Source plotId must be attached to admin report');
+    assert.includes(adminIssue.targetLabel, 'แอดมิน', 'Target label must indicate SYSTEM_ADMIN');
+
+    // Part B: GIS Multi-Plot Creation, Vertex Undo/Redo/Remove & Locked-Frame Manual Size Edit
+    const gisEnv = loadSandboxEnvironment({
+      page: 'index.html',
+      scripts: ['js/data.js', 'js/auth.js', 'js/gis.js'],
+      enableReferenceContracts: true
+    });
+    const gis = gisEnv.context;
+    gis.initGisMap();
+    gis.currentUser = gis.defaultUsers.find(u => u.role === 'PRESIDENT');
+
+    // 3. Multi-Plot Creation per Member
+    const beforeOwnedCount = gis.userPlots.filter(p => gis.isPlotOwnedByCurrentUser(p)).length;
+    gis.startNewUserPlotCreation();
+    assert.strictEqual(gis.activePlotId, null, 'startNewUserPlotCreation must clear activePlotId for new parcel');
+    const plotNameInput = gis.document.getElementById('gisPlotName');
+    assert.includes(plotNameInput.value, `แปลงที่ ${beforeOwnedCount + 1}`, 'Auto-suggested name must indicate next plot number');
+
+    // 4. Vertex Undo / Redo / Remove Last Vertex
+    gis.addVertexPoint(18.2410, 100.1880);
+    gis.addVertexPoint(18.2425, 100.1880);
+    gis.addVertexPoint(18.2425, 100.1900);
+    gis.addVertexPoint(18.2410, 100.1900);
+    assert.strictEqual(gis.plotPoints.length, 4, 'Should have 4 vertices placed');
+
+    gis.undoPlotVertexAction();
+    assert.strictEqual(gis.plotPoints.length, 3, 'Undo should revert to 3 vertices');
+
+    gis.redoPlotVertexAction();
+    assert.strictEqual(gis.plotPoints.length, 4, 'Redo should restore 4th vertex');
+
+    gis.addVertexPoint(18.2415, 100.1890);
+    assert.strictEqual(gis.plotPoints.length, 5, 'Should have 5 vertices after adding extra point');
+    gis.removeLastPlotVertex();
+    assert.strictEqual(gis.plotPoints.length, 4, 'removeLastPlotVertex should remove 5th vertex');
+
+    // Save the newly created 2nd plot for President Anuk
+    gis.saveMeasuredPlot();
+    const afterOwnedPlots = gis.userPlots.filter(p => gis.isPlotOwnedByCurrentUser(p));
+    assert.strictEqual(afterOwnedPlots.length, beforeOwnedCount + 1, 'Member must now own multiple plots');
+
+    // 5. Manual Plot Size Edit with Locked Boundary Frame (applyManualPlotSizeEdit(true))
+    const newCreatedPlot = gis.userPlots.find(p => p.id === gis.activePlotId);
+    const originalPointsSnapshot = JSON.stringify(newCreatedPlot.points);
+
+    const raiIn = gis.document.getElementById('gisManualRaiInput');
+    const nganIn = gis.document.getElementById('gisManualNganInput');
+    const wahIn = gis.document.getElementById('gisManualWahInput');
+    const noteIn = gis.document.getElementById('gisManualSizeNoteInput');
+    if (raiIn) raiIn.value = '12';
+    if (nganIn) nganIn.value = '3';
+    if (wahIn) wahIn.value = '20';
+    if (noteIn) noteIn.value = 'ระบุขนาดตามหน้าโฉนดที่ดินโดยล็อกกรอบหมุดเดิม';
+
+    const editOk = gis.applyManualPlotSizeEdit(true);
+    assert.strictEqual(editOk, true, 'applyManualPlotSizeEdit(true) should succeed');
+    assert.strictEqual(newCreatedPlot.rai, 12, 'Manual Rai must update to 12');
+    assert.strictEqual(newCreatedPlot.ngan, 3, 'Manual Ngan must update to 3');
+    assert.strictEqual(newCreatedPlot.wah, 20, 'Manual Wah must update to 20');
+    assert.strictEqual(newCreatedPlot.lockFrameOnManualSize, true, 'lockFrameOnManualSize flag must be true');
+    assert.strictEqual(JSON.stringify(newCreatedPlot.points), originalPointsSnapshot, 'Polygon coordinates must remain locked and unchanged');
+  }, { tier: 4, feature: 'F1,F3,F9,F10,F11,F12', milestone: 'M3,M4' });
 });

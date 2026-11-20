@@ -1338,7 +1338,7 @@ function initLocalStorage() {
     } catch (e) {
       userPlots = JSON.parse(JSON.stringify(defaultPlots));
     }
-    // Backward-compatible migration: assign default color from owner if missing
+    // Backward-compatible migration: assign default color, visibility, and manual lock attributes if missing
     let migrated = false;
     userPlots.forEach(p => {
       if (!p.color) {
@@ -1352,6 +1352,14 @@ function initLocalStorage() {
         p.historyVisibility = 'PUBLIC_ALL';
         migrated = true;
       }
+      if (typeof p.lockFrameOnManualSize !== 'boolean') {
+        p.lockFrameOnManualSize = false;
+        migrated = true;
+      }
+      if (typeof p.manualSizeNote !== 'string') {
+        p.manualSizeNote = '';
+        migrated = true;
+      }
     });
     if (migrated) {
       localStorage.setItem('thunglom_plots_v2', JSON.stringify(userPlots));
@@ -1363,6 +1371,8 @@ function initLocalStorage() {
   let plotsCalibrated = false;
   userPlots.forEach(p => {
     if (!p.historyVisibility) p.historyVisibility = 'PUBLIC_ALL';
+    if (typeof p.lockFrameOnManualSize !== 'boolean') p.lockFrameOnManualSize = false;
+    if (typeof p.manualSizeNote !== 'string') p.manualSizeNote = '';
     if (p.lockFrameOnManualSize === true) return;
     const expectedSqm = p.areaSqm || ((p.rai || 0) * 1600 + (p.ngan || 0) * 400 + (p.wah || 0) * 4);
     if (expectedSqm > 0 && Array.isArray(p.points) && p.points.length >= 3) {
@@ -1478,6 +1488,12 @@ function initLocalStorage() {
         ? 'แจ้งปัญหาระบบ / ข้อเสนอแนะถึงแอดมิน'
         : 'แจ้งปัญหาแปลงนาถึงกลุ่มเมล็ดพันธุ์ข้าว';
     }
+    if (!iss.plotRaiInfo && iss.plotId) {
+      const matchedPlot = userPlots.find(p => p.id === iss.plotId);
+      if (matchedPlot) {
+        iss.plotRaiInfo = `${matchedPlot.rai || 0} ไร่ ${matchedPlot.ngan || 0} งาน`;
+      }
+    }
   });
 
   // Knowledge Sharing Posts (Discussion Feed)
@@ -1575,14 +1591,28 @@ if (typeof module !== 'undefined' && module.exports) {
     OWNER_PALETTE,
     AGRICULTURAL_PALETTE,
     getOwnerDefaultColor,
+    defaultUsers,
+    defaultRiceMarket,
+    riceDatabase,
     defaultPlots,
     defaultCommunityRoster,
+    communityMembers,
+    defaultMapPins,
+    defaultActivityLogs,
+    defaultCropIssues,
     defaultKnowledgePosts,
+    defaultPendingApprovals,
     SAMPLE_FARM_ASSETS,
     getSampleFarmImages,
+    createPinPhotoSvg,
+    getStageDefaultProofPhoto,
     createFallbackFarmSvg,
     getFarmerAvatar,
     compressImageToDataUrl,
+    computePolygonAreaSqm,
+    scalePolygonPointsToAreaSqm,
+    formatThaiDate,
+    wmoWeatherMap,
     initLocalStorage,
     getActivePlot,
     saveAllState

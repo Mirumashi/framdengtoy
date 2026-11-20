@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.schemas import (
     ActivityLogCreate,
+    ActivityLogDeleteResponse,
     ActivityLogResponse,
     ActivityLogVisibilityUpdate,
     FarmPlotCreate,
@@ -266,6 +267,37 @@ def toggle_single_log_visibility(
     verify_plot_ownership_or_admin(plot, x_actor_role, x_actor_member_code)
     log_item["is_public"] = payload.is_public
     return log_item
+
+
+@app.delete(
+    "/api/v1/logs/{log_id}",
+    response_model=ActivityLogDeleteResponse,
+    tags=["Activity Logs & Privacy"],
+)
+def delete_activity_log(
+    log_id: str,
+    x_actor_role: str = Header(default="FARMER"),
+    x_actor_member_code: str = Header(default="TL-PRE-01"),
+) -> dict:
+    """
+    ลบบันทึกกิจกรรมการทำนา โดยมี Ownership Guard (verify_plot_ownership_or_admin)
+    ป้องกันไม่ให้เกษตรกรหรือสมาชิกท่านอื่นลบบันทึกการทำนาของเจ้าของแปลง
+    """
+    log_item = LOGS_DB.get(log_id)
+    if not log_item:
+        raise HTTPException(status_code=404, detail="ไม่พบรายการบันทึกการทำนาที่ต้องการลบ")
+
+    plot = PLOTS_DB.get(log_item["plot_id"], {})
+    verify_plot_ownership_or_admin(plot, x_actor_role, x_actor_member_code)
+
+    deleted_plot_id = log_item["plot_id"]
+    del LOGS_DB[log_id]
+    return {
+        "deleted": True,
+        "log_id": log_id,
+        "plot_id": deleted_plot_id,
+        "message": "ลบบันทึกกิจกรรมการทำนาเรียบร้อยแล้ว",
+    }
 
 
 @app.post(

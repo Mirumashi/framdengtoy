@@ -1863,6 +1863,13 @@ if (typeof window !== 'undefined') {
   window.createPlotTooltipHtml = createPlotTooltipHtml;
   window.createPlotPopupHtml = createPlotPopupHtml;
   window.updateViewToggleBadges = updateViewToggleBadges;
+  window.undoPlotVertexAction = undoPlotVertexAction;
+  window.redoPlotVertexAction = redoPlotVertexAction;
+  window.removeLastPlotVertex = removeLastPlotVertex;
+  window.removePlotVertexAt = removePlotVertexAt;
+  window.nudgeActivePlotPolygon = nudgeActivePlotPolygon;
+  window.startNewUserPlotCreation = startNewUserPlotCreation;
+  window.applyManualPlotSizeEdit = applyManualPlotSizeEdit;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
@@ -1877,6 +1884,13 @@ if (typeof module !== 'undefined' && module.exports) {
     isPlotOwnedByCurrentUser,
     startEditingPlot,
     selectPlotForDetail,
-    updateViewToggleBadges
+    updateViewToggleBadges,
+    undoPlotVertexAction,
+    redoPlotVertexAction,
+    removeLastPlotVertex,
+    removePlotVertexAt,
+    nudgeActivePlotPolygon,
+    startNewUserPlotCreation,
+    applyManualPlotSizeEdit
   };
 }
