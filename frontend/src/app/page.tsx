@@ -18,6 +18,9 @@ import {
   CheckCircle2,
   Layers,
   UserCheck,
+  Users,
+  ClipboardList,
+  TrendingUp,
 } from 'lucide-react';
 import {
   ActorSession,
@@ -36,10 +39,18 @@ import {
   canViewActivityLog,
 } from '../types/thunglom';
 import VillageServicePinsPanel from '../components/VillageServicePinsPanel';
+import CommunityRosterPanel from '../components/CommunityRosterPanel';
+import WeatherMarketPanel from '../components/WeatherMarketPanel';
+import SaleCertificatePanel from '../components/SaleCertificatePanel';
+
+type ActiveMainTab = 'map' | 'community' | 'checklists' | 'weather' | 'certificate';
 
 const apiClient = new ThungLomApiClient('http://localhost:8000');
 
 export default function ThungLomDashboardPage() {
+  // 0. แท็บนำทางหลัก 5 หน้า (ยกระดับครบทุกระบบจากเว็บเดิม)
+  const [activeTab, setActiveTab] = useState<ActiveMainTab>('map');
+
   // 1. บทบาทผู้ใช้งาน & Ownership Guard
   const [activeActor, setActiveActor] = useState<ActorSession>(INITIAL_SESSIONS[0]);
   const [plots, setPlots] = useState<FarmPlot[]>(INITIAL_FARM_PLOTS);
@@ -487,7 +498,7 @@ export default function ThungLomDashboardPage() {
           </div>
 
           {/* แถบรายงานสถานะการทำงาน */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded border border-[#c8dfd0] bg-[#edf5ef] px-3.5 py-2 text-xs text-[#164a1a]">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded border border-[#c8dfd0] bg-[#edf5ef] px-3.5 py-2 text-xs text-[#164a1a] print:hidden">
             <div className="flex items-center gap-2 font-medium">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-[#1b5e20]" />
               <span>{statusBanner}</span>
@@ -501,10 +512,77 @@ export default function ThungLomDashboardPage() {
               </strong>
             </div>
           </div>
+
+          {/* แถบเมนูนำทางหลัก 5 ระบบครบวงจร (ยกระดับจากระบบเดิมทั้ง 5 หน้า) */}
+          <nav className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-[#e6e8e1] pt-3 text-xs font-semibold print:hidden">
+            <button
+              type="button"
+              onClick={() => setActiveTab('map')}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition ${
+                activeTab === 'map'
+                  ? 'bg-[#1b5e20] text-white shadow-xs'
+                  : 'bg-[#f6f5f0] text-[#3d473f] hover:bg-[#e8efe9] hover:text-[#1b5e20]'
+              }`}
+            >
+              <MapPin className="h-4 w-4" />
+              <span>1. แผนที่แปลงนา (Multi-Plot) & ปักหมุดบริการหมู่บ้าน</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('community')}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition ${
+                activeTab === 'community'
+                  ? 'bg-[#1b5e20] text-white shadow-xs'
+                  : 'bg-[#f6f5f0] text-[#3d473f] hover:bg-[#e8efe9] hover:text-[#1b5e20]'
+              }`}
+            >
+              <Users className="h-4 w-4" />
+              <span>2. ชุมชน & ตรวจสอบพื้นที่เพาะปลูก (28 คน)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('checklists')}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition ${
+                activeTab === 'checklists'
+                  ? 'bg-[#1b5e20] text-white shadow-xs'
+                  : 'bg-[#f6f5f0] text-[#3d473f] hover:bg-[#e8efe9] hover:text-[#1b5e20]'
+              }`}
+            >
+              <ClipboardList className="h-4 w-4" />
+              <span>3. บันทึกกิจกรรมการทำนา (Privacy 3 โหมด) & แจ้งปัญหา</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('weather')}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition ${
+                activeTab === 'weather'
+                  ? 'bg-[#1b5e20] text-white shadow-xs'
+                  : 'bg-[#f6f5f0] text-[#3d473f] hover:bg-[#e8efe9] hover:text-[#1b5e20]'
+              }`}
+            >
+              <TrendingUp className="h-4 w-4" />
+              <span>4. แนวโน้มราคาข้าว & สภาพอากาศดาวเทียม</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('certificate')}
+              className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition ${
+                activeTab === 'certificate'
+                  ? 'bg-[#1b5e20] text-white shadow-xs'
+                  : 'bg-[#f6f5f0] text-[#3d473f] hover:bg-[#e8efe9] hover:text-[#1b5e20]'
+              }`}
+            >
+              <FileCheck2 className="h-4 w-4" />
+              <span>5. ใบรับรองประวัติการเพาะปลูกข้าว (พิมพ์ PDF)</span>
+            </button>
+          </nav>
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6 lg:px-8">
+        {/* แท็บที่ 1: แผนที่แปลงนา (Multi-Plot + Undo/Redo + ล็อกกรอบ) และระบบปักหมุดบริการหมู่บ้าน */}
+        {activeTab === 'map' && (
+          <>
         {/* ส่วนที่ 1: ระบบจัดการแปลงนาหลายแปลง (Multi-Plot) + ผังหมุดแผนที่ Undo/Redo + ล็อกกรอบหมุดเมื่อแก้ตัวเลขไร่ */}
         <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* คอลัมน์ซ้าย: รายการแปลงนาหลายแปลง (Multi-Plot Selector) */}
@@ -886,7 +964,29 @@ export default function ThungLomDashboardPage() {
           </div>
         </section>
 
-        {/* ส่วนที่ 2: บันทึกกิจกรรมการทำนาตามระยะการเพาะปลูก + สวิตช์ตั้งค่าความเป็นส่วนตัว 3 โหมด */}
+        {/* ระบบปักหมุดโรงสีข้าวและบริการชุมชนในหมู่บ้าน (รถไถ / รถดูดข้าว + คิวอนุมัติ) */}
+        <VillageServicePinsPanel
+          currentSession={activeActor}
+          apiClient={apiClient}
+          onNotify={(msg) => setStatusBanner(msg)}
+        />
+          </>
+        )}
+
+        {/* แท็บที่ 2: กระดานแลกเปลี่ยนองค์ความรู้ชุมชน & ทำเนียบสมาชิก 28 คน */}
+        {activeTab === 'community' && (
+          <CommunityRosterPanel
+            currentSession={activeActor}
+            onOpenCertificate={(memberLabel) => {
+              setActiveTab('certificate');
+              setStatusBanner(`เปิดใบรับรองประวัติการเพาะปลูกข้าวสำหรับ: ${memberLabel}`);
+            }}
+            onNotify={(msg) => setStatusBanner(msg)}
+          />
+        )}
+
+        {/* แท็บที่ 3: บันทึกกิจกรรมการทำนาตามระยะการเพาะปลูก (Privacy 3 โหมด) & แจ้งปัญหา 2 ช่องทาง */}
+        {activeTab === 'checklists' && (
         <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="rounded-lg border border-[#d4d6ce] bg-white p-6 shadow-sm lg:col-span-7">
             <div className="flex flex-col gap-3 border-b border-[#e6e8e1] pb-4 sm:flex-row sm:items-center sm:justify-between">
@@ -1269,13 +1369,30 @@ export default function ThungLomDashboardPage() {
             </div>
           </div>
         </section>
+        )}
 
-        {/* ส่วนที่ 3: ระบบปักหมุดโรงสีข้าวและบริการชุมชนในหมู่บ้าน (รถไถ / รถดูดข้าว + คิวอนุมัติ) */}
-        <VillageServicePinsPanel
-          currentSession={activeActor}
-          apiClient={apiClient}
-          onNotify={(msg) => setStatusBanner(msg)}
-        />
+        {/* แท็บที่ 4: แนวโน้มราคาข้าว (วันนี้/พรุ่งนี้) & สภาพอากาศดาวเทียม (ฝนตก/ฝนแล้ง) */}
+        {activeTab === 'weather' && (
+          <WeatherMarketPanel
+            onNavigateTab={(target) => {
+              if (target === 'map' || target === 'certificate' || target === 'community' || target === 'checklists') {
+                setActiveTab(target as ActiveMainTab);
+              }
+            }}
+            onNotify={(msg) => setStatusBanner(msg)}
+          />
+        )}
+
+        {/* แท็บที่ 5: ใบรับรองประวัติการเพาะปลูกข้าวสำหรับนำไปแสดงเมื่อจำหน่ายผลผลิต */}
+        {activeTab === 'certificate' && (
+          <SaleCertificatePanel
+            currentSession={activeActor}
+            plots={plots}
+            activityLogs={activityLogs}
+            initialPlotId={selectedPlot.id}
+            onNotify={(msg) => setStatusBanner(msg)}
+          />
+        )}
       </main>
     </div>
   );
