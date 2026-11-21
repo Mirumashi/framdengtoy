@@ -122,7 +122,7 @@ export default function CommunityPage() {
                     {executiveStats.escalated} รายการ
                   </div>
                   <Link
-                    href="/checklists"
+                    href="/reports"
                     className="mt-0.5 inline-block text-[11px] font-bold text-[#6b21a8] hover:underline"
                   >
                     ไปหน้าคัดกรองและอนุมัติ →

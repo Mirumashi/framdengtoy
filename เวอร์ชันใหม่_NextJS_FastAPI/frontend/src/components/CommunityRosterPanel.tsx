@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useThungLom } from '../context/ThungLomContext';
 import {
   AlertTriangle,
   Award,
@@ -748,10 +749,150 @@ export default function CommunityRosterPanel({
   const [zoomedImage, setZoomedImage] = useState<{ url: string; caption?: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // --- Roster 28 Members State ---
+  // --- Roster Dynamic Members State (ซิงค์บัญชีสมัครใหม่ + แปลงนาจากแผนที่ + สมาชิกที่เพิ่มเอง) ---
+  const { plots } = useThungLom();
+  const [customRosterMembers, setCustomRosterMembers] = useState<RosterMember[]>([]);
+  const [registeredAccounts, setRegisteredAccounts] = useState<
+    { userId: string; memberId: string; name: string; phone?: string; role: string; roleLabel: string }[]
+  >([]);
+  const [showAddMemberForm, setShowAddMemberForm] = useState<boolean>(false);
+  const [newMemberName, setNewMemberName] = useState<string>('');
+  const [newMemberPhone, setNewMemberPhone] = useState<string>('');
+  const [newMemberRoleGroup, setNewMemberRoleGroup] = useState<RosterRoleGroup>('FARMER');
+  const [newMemberPlotName, setNewMemberPlotName] = useState<string>('');
+  const [newMemberRai, setNewMemberRai] = useState<number>(5);
+  const [newMemberNgan, setNewMemberNgan] = useState<number>(0);
+  const [newMemberVariety, setNewMemberVariety] = useState<string>('KDML105');
+
   const [rosterFilter, setRosterFilter] = useState<RosterFilter>('ALL');
   const [rosterSearchQuery, setRosterSearchQuery] = useState<string>('');
   const [selectedMemberModal, setSelectedMemberModal] = useState<RosterMember | null>(null);
+
+  useEffect(() => {
+    try {
+      const savedCustom = window.localStorage.getItem('thunglom_nextjs_custom_roster_v1');
+      if (savedCustom) {
+        const parsed = JSON.parse(savedCustom);
+        if (Array.isArray(parsed)) setCustomRosterMembers(parsed);
+      }
+      const savedUsers = window.localStorage.getItem('thunglom_nextjs_registered_users_v1');
+      if (savedUsers) {
+        const parsedUsers = JSON.parse(savedUsers);
+        if (Array.isArray(parsedUsers)) setRegisteredAccounts(parsedUsers);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const allRosterMembers = useMemo(() => {
+    const baseList: RosterMember[] = [...customRosterMembers, ...INITIAL_COMMUNITY_ROSTER];
+    const existingNames = new Set(baseList.map((m) => m.name.trim()));
+    const existingIds = new Set(baseList.map((m) => m.id));
+
+    // ดึงบัญชีที่สมัครใหม่จากหน้า /login เข้ามาแสดงในทำเนียบอัตโนมัติ
+    const fromRegistered: RosterMember[] = [];
+    registeredAccounts.forEach((acc) => {
+      const cleanName = acc.name.split(' (')[0].trim();
+      if (!cleanName || existingNames.has(cleanName) || existingIds.has(acc.memberId)) return;
+      const roleGroup: RosterRoleGroup =
+        acc.role === 'ADMIN'
+          ? 'ADMIN'
+          : acc.role === 'PRESIDENT' || acc.role === 'VICE_PRESIDENT'
+          ? 'BOARD'
+          : acc.role === 'MEMBER'
+          ? 'MEMBER'
+          : 'FARMER';
+      const ownedPlots = plots.filter(
+        (p) => p.memberId === acc.memberId || p.userId === acc.userId || p.ownerName === cleanName
+      );
+      const totalWah = ownedPlots.reduce((sum, p) => sum + p.rai * 400 + p.ngan * 100 + p.wah, 0);
+      const rai = Math.floor(totalWah / 400);
+      const ngan = Math.floor((totalWah % 400) / 100);
+      const decimalRai = Number((totalWah / 400).toFixed(2));
+      fromRegistered.push({
+        id: acc.memberId || `M-REG-${acc.userId}`,
+        code: `TL-NEW-${acc.memberId}`,
+        name: cleanName,
+        roleGroup,
+        roleTitle: acc.roleLabel || 'เกษตรกรเครือข่าย',
+        phone: acc.phone || '08X-XXX-XXXX',
+        plotName: ownedPlots[0]?.name || 'แปลงนาสมาชิกใหม่ ม.9',
+        rai,
+        ngan,
+        decimalRai,
+        riceVariety: ownedPlots[0]?.riceVariety || 'KDML105',
+        issueStatus: 'ปกติ',
+        issueDetail: 'ไม่พบปัญหาในแปลงเพาะปลูก',
+        verifiedForSale: true,
+        historySummary: 'ลงทะเบียนสมาชิกใหม่เข้าสู่ระบบกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9',
+      });
+      existingNames.add(cleanName);
+    });
+
+    // ซิงค์พื้นที่แปลงนาจากแผนที่ (plots) ให้สมาชิกที่มีอยู่แล้วหากมีการเพิ่ม/แก้ไขแปลง
+    const merged = [...fromRegistered, ...baseList].map((member) => {
+      const matchedPlots = plots.filter(
+        (p) => p.memberId === member.id || p.ownerName.trim() === member.name.trim()
+      );
+      if (matchedPlots.length === 0) return member;
+      const totalWah = matchedPlots.reduce((sum, p) => sum + p.rai * 400 + p.ngan * 100 + p.wah, 0);
+      if (totalWah <= 0) return member;
+      return {
+        ...member,
+        rai: Math.floor(totalWah / 400),
+        ngan: Math.floor((totalWah % 400) / 100),
+        decimalRai: Number((totalWah / 400).toFixed(2)),
+        plotName:
+          matchedPlots.length > 1
+            ? `${matchedPlots[0].name} (+${matchedPlots.length - 1} แปลง)`
+            : matchedPlots[0].name,
+      };
+    });
+
+    return merged;
+  }, [customRosterMembers, registeredAccounts, plots]);
+
+  const handleAddMemberToRoster = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newMemberName.trim()) return;
+    const roleTitleMap: Record<RosterRoleGroup, string> = {
+      BOARD: 'กรรมการบริหารกลุ่ม',
+      MEMBER: 'สมาชิกองค์กร (org_member)',
+      FARMER: 'เกษตรกรเครือข่าย (farmer)',
+      ADMIN: 'แอดมินดูแลระบบ (admin)',
+    };
+    const decimalRai = Number((newMemberRai + newMemberNgan / 4).toFixed(2));
+    const created: RosterMember = {
+      id: `M-NEW-${Date.now().toString().slice(-4)}`,
+      code: `TL-M9-${Date.now().toString().slice(-3)}`,
+      name: newMemberName.trim(),
+      roleGroup: newMemberRoleGroup,
+      roleTitle: roleTitleMap[newMemberRoleGroup],
+      phone: newMemberPhone.trim() || '08X-XXX-XXXX',
+      plotName: newMemberPlotName.trim() || `แปลงนาของ ${newMemberName.trim()}`,
+      rai: newMemberRai,
+      ngan: newMemberNgan,
+      decimalRai,
+      riceVariety: newMemberVariety,
+      issueStatus: 'ปกติ',
+      issueDetail: 'ไม่พบปัญหาในแปลงเพาะปลูก',
+      verifiedForSale: true,
+      historySummary: 'เพิ่มรายชื่อสมาชิกเข้าสู่ทำเนียบกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9',
+    };
+    const next = [created, ...customRosterMembers];
+    setCustomRosterMembers(next);
+    try {
+      window.localStorage.setItem('thunglom_nextjs_custom_roster_v1', JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+    setNewMemberName('');
+    setNewMemberPhone('');
+    setNewMemberPlotName('');
+    setShowAddMemberForm(false);
+    onNotify(`เพิ่ม "${created.name}" เข้าสู่ทำเนียบสมาชิกเรียบร้อยแล้ว`);
+  };
 
   // --- Computed Values ---
   const filteredPosts = useMemo(() => {
@@ -767,24 +908,24 @@ export default function CommunityRosterPanel({
   }, [posts, feedCategoryFilter, feedSearchQuery]);
 
   const rosterStats = useMemo(() => {
-    const totalRai = INITIAL_COMMUNITY_ROSTER.reduce((sum, m) => sum + m.decimalRai, 0);
-    const boardCount = INITIAL_COMMUNITY_ROSTER.filter((m) => m.roleGroup === 'BOARD').length;
-    const memberCount = INITIAL_COMMUNITY_ROSTER.filter((m) => m.roleGroup === 'MEMBER').length;
-    const farmerCount = INITIAL_COMMUNITY_ROSTER.filter((m) => m.roleGroup === 'FARMER').length;
-    const adminCount = INITIAL_COMMUNITY_ROSTER.filter((m) => m.roleGroup === 'ADMIN').length;
+    const totalRai = allRosterMembers.reduce((sum, m) => sum + m.decimalRai, 0);
+    const boardCount = allRosterMembers.filter((m) => m.roleGroup === 'BOARD').length;
+    const memberCount = allRosterMembers.filter((m) => m.roleGroup === 'MEMBER').length;
+    const farmerCount = allRosterMembers.filter((m) => m.roleGroup === 'FARMER').length;
+    const adminCount = allRosterMembers.filter((m) => m.roleGroup === 'ADMIN').length;
     return {
-      totalCount: INITIAL_COMMUNITY_ROSTER.length,
+      totalCount: allRosterMembers.length,
       totalRai,
       boardCount,
       memberCount,
       farmerCount,
       adminCount,
     };
-  }, []);
+  }, [allRosterMembers]);
 
   const filteredRoster = useMemo(() => {
     const q = rosterSearchQuery.trim().toLowerCase();
-    return INITIAL_COMMUNITY_ROSTER.filter((member) => {
+    return allRosterMembers.filter((member) => {
       if (rosterFilter !== 'ALL' && member.roleGroup !== rosterFilter) {
         return false;
       }
@@ -793,7 +934,7 @@ export default function CommunityRosterPanel({
       const haystack = `${member.code} ${member.name} ${member.roleTitle} ${member.plotName} ${member.riceVariety} ${varietyName} ${member.phone} ${member.issueStatus} ${member.historySummary}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [rosterFilter, rosterSearchQuery]);
+  }, [allRosterMembers, rosterFilter, rosterSearchQuery]);
 
   // --- Feed Handlers ---
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1523,48 +1664,121 @@ export default function CommunityRosterPanel({
               </div>
             </div>
 
-            {/* ตัวกรองตำแหน่ง + ช่องค้นหา */}
-            <div className="flex flex-col gap-3 rounded-lg border border-[#e6e8e1] bg-[#fafaf7] p-4 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { key: 'ALL', label: `ทั้งหมด (${rosterStats.totalCount})` },
-                    { key: 'BOARD', label: `ประธานและรองประธาน (${rosterStats.boardCount})` },
-                    { key: 'MEMBER', label: `สมาชิกหลัก (${rosterStats.memberCount})` },
-                    { key: 'FARMER', label: `เกษตรกรเครือข่าย (${rosterStats.farmerCount})` },
-                    { key: 'ADMIN', label: `แอดมิน (${rosterStats.adminCount})` },
-                  ] as { key: RosterFilter; label: string }[]
-                ).map((item) => (
+            {/* ตัวกรองตำแหน่ง + ปุ่มเพิ่มสมาชิกใหม่เข้าทำเนียบ + ช่องค้นหา */}
+            <div className="space-y-3 rounded-lg border border-[#e6e8e1] bg-[#fafaf7] p-4">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { key: 'ALL', label: 'ทั้งหมด' },
+                      { key: 'BOARD', label: 'ประธานและรองประธาน' },
+                      { key: 'MEMBER', label: 'สมาชิกหลัก' },
+                      { key: 'FARMER', label: 'เกษตรกรเครือข่าย' },
+                      { key: 'ADMIN', label: 'แอดมิน' },
+                    ] as { key: RosterFilter; label: string }[]
+                  ).map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setRosterFilter(item.key)}
+                      className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
+                        rosterFilter === item.key
+                          ? 'border-[#1b5e20] bg-[#1b5e20] text-white'
+                          : 'border-[#d4d6ce] bg-white text-[#3d473f] hover:bg-[#f1f5f2]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
                   <button
-                    key={item.key}
                     type="button"
-                    onClick={() => setRosterFilter(item.key)}
-                    className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
-                      rosterFilter === item.key
-                        ? 'border-[#1b5e20] bg-[#1b5e20] text-white'
-                        : 'border-[#d4d6ce] bg-white text-[#3d473f] hover:bg-[#f1f5f2]'
-                    }`}
+                    onClick={() => setShowAddMemberForm((prev) => !prev)}
+                    className="rounded-md bg-[#1b5e20] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#144718]"
                   >
-                    {item.label}
+                    + เพิ่มรายชื่อสมาชิกใหม่
                   </button>
-                ))}
+                  <div className="relative w-full sm:w-64">
+                    <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[#7a847b]" />
+                    <input
+                      type="text"
+                      value={rosterSearchQuery}
+                      onChange={(e) => setRosterSearchQuery(e.target.value)}
+                      placeholder="ค้นหาชื่อ รหัส ชื่อแปลง หรือพันธุ์ข้าว..."
+                      className="w-full rounded-md border border-[#c5c9be] bg-white py-1.5 pl-8 pr-3 text-xs text-[#1c241e] focus:border-[#1b5e20] focus:outline-none"
+                    />
+                  </div>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                <div className="relative w-full sm:w-72">
-                  <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[#7a847b]" />
+              {showAddMemberForm && (
+                <form
+                  onSubmit={handleAddMemberToRoster}
+                  className="grid grid-cols-1 gap-2.5 rounded-lg border border-[#c8dfd0] bg-white p-3.5 text-xs sm:grid-cols-12"
+                >
                   <input
                     type="text"
-                    value={rosterSearchQuery}
-                    onChange={(e) => setRosterSearchQuery(e.target.value)}
-                    placeholder="ค้นหาชื่อ รหัส ชื่อแปลง หรือพันธุ์ข้าว..."
-                    className="w-full rounded-md border border-[#c5c9be] bg-white py-1.5 pl-8 pr-3 text-xs text-[#1c241e] focus:border-[#1b5e20] focus:outline-none"
+                    required
+                    value={newMemberName}
+                    onChange={(e) => setNewMemberName(e.target.value)}
+                    placeholder="ชื่อ-นามสกุล เช่น นายสมปอง รักนา"
+                    className="rounded-md border border-[#cfd3c9] px-3 py-2 sm:col-span-3"
                   />
-                </div>
-                <span className="whitespace-nowrap text-xs font-semibold text-[#5a655c]">
-                  แสดง {filteredRoster.length} คน
-                </span>
-              </div>
+                  <input
+                    type="text"
+                    value={newMemberPhone}
+                    onChange={(e) => setNewMemberPhone(e.target.value)}
+                    placeholder="เบอร์โทร 08X-XXX-XXXX"
+                    className="rounded-md border border-[#cfd3c9] px-3 py-2 sm:col-span-2"
+                  />
+                  <select
+                    value={newMemberRoleGroup}
+                    onChange={(e) => setNewMemberRoleGroup(e.target.value as RosterRoleGroup)}
+                    className="rounded-md border border-[#cfd3c9] bg-white px-2.5 py-2 font-semibold sm:col-span-2"
+                  >
+                    <option value="FARMER">เกษตรกรเครือข่าย</option>
+                    <option value="MEMBER">สมาชิกองค์กร</option>
+                    <option value="BOARD">ประธาน/รองประธาน</option>
+                    <option value="ADMIN">แอดมิน</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={newMemberPlotName}
+                    onChange={(e) => setNewMemberPlotName(e.target.value)}
+                    placeholder="ชื่อแปลงนา"
+                    className="rounded-md border border-[#cfd3c9] px-3 py-2 sm:col-span-2"
+                  />
+                  <div className="grid grid-cols-2 gap-1.5 sm:col-span-2">
+                    <input
+                      type="number"
+                      min={0}
+                      value={newMemberRai}
+                      onChange={(e) => setNewMemberRai(Number(e.target.value))}
+                      placeholder="ไร่"
+                      className="rounded-md border border-[#cfd3c9] px-2 py-2 font-bold"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={3}
+                      value={newMemberNgan}
+                      onChange={(e) => setNewMemberNgan(Number(e.target.value))}
+                      placeholder="งาน"
+                      className="rounded-md border border-[#cfd3c9] px-2 py-2 font-bold"
+                    />
+                  </div>
+                  <div className="flex items-center sm:col-span-1">
+                    <button
+                      type="submit"
+                      className="w-full rounded-md bg-[#1b5e20] py-2 font-bold text-white hover:bg-[#144718]"
+                    >
+                      บันทึก
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
 
             {/* ตารางทำเนียบสมาชิก 28 คน */}
