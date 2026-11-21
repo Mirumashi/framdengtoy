@@ -28,8 +28,8 @@ const NAV_ITEMS = [
   },
   {
     href: '/community',
-    label: 'สมาชิก (28 คน)',
-    mobileLabel: 'สมาชิก 28 คน',
+    label: 'สมาชิกและชุมชน',
+    mobileLabel: 'สมาชิกและชุมชน',
     icon: Users,
   },
   {

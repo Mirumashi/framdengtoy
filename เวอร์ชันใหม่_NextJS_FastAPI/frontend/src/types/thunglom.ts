@@ -145,6 +145,37 @@ export const INITIAL_SESSIONS: ActorSession[] = [
   },
 ];
 
+export function createOwnerAvatarSvg(initials: string, bg1: string, bg2: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+    <defs><linearGradient id="av" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
+    <rect width="96" height="96" rx="48" fill="url(#av)"/>
+    <circle cx="48" cy="34" r="16" fill="rgba(255,255,255,0.28)"/>
+    <path d="M18 88 C22 65 74 65 78 88 Z" fill="rgba(255,255,255,0.22)"/>
+    <text x="48" y="57" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="30" font-weight="800">${initials}</text>
+  </svg>`;
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
+export function createServicePhotoSvg(
+  bg1: string,
+  bg2: string,
+  badge: string,
+  title: string,
+  subtitle: string
+): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+    <defs><linearGradient id="sv" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
+    <rect width="640" height="360" fill="url(#sv)"/>
+    <path d="M0 250 Q180 210 360 250 T640 235 L640 360 L0 360 Z" fill="rgba(255,255,255,0.12)"/>
+    <rect x="36" y="34" width="150" height="34" rx="17" fill="rgba(255,255,255,0.2)"/>
+    <text x="111" y="56" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="14" font-weight="700">${badge}</text>
+    <text x="36" y="155" fill="#ffffff" font-family="sans-serif" font-size="30" font-weight="800">${title}</text>
+    <text x="36" y="200" fill="rgba(255,255,255,0.92)" font-family="sans-serif" font-size="20" font-weight="600">${subtitle}</text>
+    <text x="36" y="325" fill="rgba(255,255,255,0.8)" font-family="sans-serif" font-size="14">บริการชุมชนบ้านทุ่งล้อม หมู่ที่ 9</text>
+  </svg>`;
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
 export const INITIAL_FARM_PLOTS: FarmPlot[] = [
   {
     id: 'PLOT-101-A',
@@ -152,7 +183,7 @@ export const INITIAL_FARM_PLOTS: FarmPlot[] = [
     userId: 'U-01',
     ownerName: 'นายสมศักดิ์ รักนา',
     ownerRole: 'ประธานกลุ่มเมล็ดพันธุ์ข้าว',
-    name: 'แปลงนาทุ่งล้อมเหนือ (แปลงที่ 1 - ริมคลองชลประทาน)',
+    name: 'แปลงนาทุ่งล้อมเหนือ (ริมคลองชลประทาน)',
     color: '#1b5e20',
     strokeColor: '#0d3b12',
     fillOpacity: 0.28,
@@ -172,6 +203,7 @@ export const INITIAL_FARM_PLOTS: FarmPlot[] = [
     lockFrameOnManualSize: true,
     manualSizeNote: 'อ้างอิงตามเอกสารโฉนดเลขที่ 48219 ต.ห้วยข้าวก่ำ (เว้นแนวคันดินริมคลอง 1.5 เมตร)',
     historyVisibility: 'SELECTIVE',
+    profilePhoto: createOwnerAvatarSvg('สม', '#1b5e20', '#2e7d32'),
   },
   {
     id: 'PLOT-101-B',
@@ -199,6 +231,7 @@ export const INITIAL_FARM_PLOTS: FarmPlot[] = [
     lockFrameOnManualSize: true,
     manualSizeNote: 'ระบุเนื้อที่ตามใบรับรองแปลงขยายพันธุ์เมล็ดพันธุ์ข้าวชั้นพันธุ์จำหน่าย',
     historyVisibility: 'PUBLIC_ALL',
+    profilePhoto: createOwnerAvatarSvg('สม', '#2e7d32', '#43a047'),
   },
   {
     id: 'PLOT-102-A',
@@ -226,6 +259,7 @@ export const INITIAL_FARM_PLOTS: FarmPlot[] = [
     lockFrameOnManualSize: false,
     manualSizeNote: 'คำนวณพื้นที่ตามพิกัดหมุดดาวเทียมจริง',
     historyVisibility: 'PUBLIC_ALL',
+    profilePhoto: createOwnerAvatarSvg('ดว', '#827717', '#afb42b'),
   },
   {
     id: 'PLOT-103-A',
@@ -253,6 +287,7 @@ export const INITIAL_FARM_PLOTS: FarmPlot[] = [
     lockFrameOnManualSize: true,
     manualSizeNote: 'อ้างอิงเอกสารสิทธิ์ น.ส.3 ก. โซนคลองส่งน้ำฝั่งตะวันตก',
     historyVisibility: 'PUBLIC_ALL',
+    profilePhoto: createOwnerAvatarSvg('วัช', '#0277bd', '#039be5'),
   },
   {
     id: 'PLOT-104-A',
@@ -280,6 +315,7 @@ export const INITIAL_FARM_PLOTS: FarmPlot[] = [
     lockFrameOnManualSize: false,
     manualSizeNote: 'พื้นที่เพาะปลูกข้าวไรซ์เบอร์รี่อินทรีย์มาตรฐานกลุ่ม',
     historyVisibility: 'PUBLIC_ALL',
+    profilePhoto: createOwnerAvatarSvg('ศรี', '#ad1457', '#d81b60'),
   },
   {
     id: 'PLOT-105-A',
@@ -307,6 +343,7 @@ export const INITIAL_FARM_PLOTS: FarmPlot[] = [
     lockFrameOnManualSize: true,
     manualSizeNote: 'แปลงผลิตเมล็ดพันธุ์ข้าวขาวดอกมะลิ 105 ชั้นพันธุ์ขยาย',
     historyVisibility: 'SELECTIVE',
+    profilePhoto: createOwnerAvatarSvg('ปร', '#e65100', '#fb8c00'),
   },
 ];
 
@@ -497,7 +534,13 @@ export const INITIAL_SERVICE_PINS: VillageServicePin[] = [
       'รับซื้อข้าวเปลือกและเมล็ดพันธุ์จากสมาชิกกลุ่ม ม.9 ให้ราคาพิเศษเมื่อแสดงใบรับรองประวัติการเพาะปลูกข้าว',
     lat: 19.3182,
     lng: 99.9845,
-    photoUrl: '',
+    photoUrl: createServicePhotoSvg(
+      '#065f46',
+      '#059669',
+      'โรงสีข้าว',
+      'โรงสีข้าวสหกรณ์บ้านทุ่งล้อม ม.9',
+      'รับซื้อ 12,000 บาท / ตัน (กข43)'
+    ),
     approvalStatus: 'APPROVED',
     createdBy: 'นายสมศักดิ์ รักนา (เจ้าของแปลง ม.9)',
     approvedBy: 'นายสมศักดิ์ รักนา (เจ้าของแปลง ม.9)',
@@ -515,7 +558,13 @@ export const INITIAL_SERVICE_PINS: VillageServicePin[] = [
       'บริการไถดะ ไถแปร ตีเทือก และปรับระดับหน้าดินในพื้นที่ใกล้เคียงบ้านทุ่งล้อม ม.9',
     lat: 19.3171,
     lng: 99.9858,
-    photoUrl: '',
+    photoUrl: createServicePhotoSvg(
+      '#92400e',
+      '#d97706',
+      'รถไถรับจ้าง',
+      'รถไถคูโบต้า 50 แรงม้า',
+      'อัตราค่าบริการ 500 บาท / ชั่วโมง'
+    ),
     approvalStatus: 'APPROVED',
     createdBy: 'แอดมินส่วนกลาง (ผู้ดูแลระบบสารสนเทศ)',
     approvedBy: 'แอดมินส่วนกลาง (ผู้ดูแลระบบสารสนเทศ)',
@@ -533,7 +582,13 @@ export const INITIAL_SERVICE_PINS: VillageServicePin[] = [
       'บริการดูดข้าวเปลือกขึ้นรถบรรทุกหรือขึ้นยุ้งฉางในพื้นที่ใกล้เคียง รวดเร็ว สะอาด ลดเมล็ดข้าวแตกหัก',
     lat: 19.3163,
     lng: 99.9871,
-    photoUrl: '',
+    photoUrl: createServicePhotoSvg(
+      '#312e81',
+      '#4f46e5',
+      'รถดูดข้าวเปลือก',
+      'รถดูดข้าวเปลือก ลุงคำ ม.9',
+      'อัตราค่าบริการ 600 บาท / ชั่วโมง'
+    ),
     approvalStatus: 'APPROVED',
     createdBy: 'นายสมศักดิ์ รักนา (เจ้าของแปลง ม.9)',
     approvedBy: 'นายสมศักดิ์ รักนา (เจ้าของแปลง ม.9)',
