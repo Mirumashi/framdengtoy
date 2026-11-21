@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const ROOT_DIR = path.resolve(__dirname, '..');
+const ROOT_DIR = path.resolve(__dirname, '..', 'เวอร์ชันเก่า_HTML');
 
 // ============================================================================
 // 1. In-Memory Storage Simulator (LocalStorage & SessionStorage)

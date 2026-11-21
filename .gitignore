@@ -11,6 +11,8 @@ desktop.ini
 
 # Node & logs
 node_modules/
+.next/
+__pycache__/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
