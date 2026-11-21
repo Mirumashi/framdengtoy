@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
@@ -50,9 +50,16 @@ export default function IssueReportsPage() {
   const [issueDetail, setIssueDetail] = useState<string>('');
   const [issueSolution, setIssueSolution] = useState<string>('');
   const [issuePhotoUrl, setIssuePhotoUrl] = useState<string>('');
+  const [formError, setFormError] = useState<string>('');
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [audienceFilter, setAudienceFilter] = useState<'ALL' | IssueTargetAudience>('ALL');
+
+  useEffect(() => {
+    if (selectedPlot?.id) {
+      setIssuePlotId(selectedPlot.id);
+    }
+  }, [selectedPlot?.id]);
 
   const isOrgMember = activeActor.role === 'MEMBER';
   const isExecutive = ['PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(activeActor.role);
@@ -97,6 +104,7 @@ export default function IssueReportsPage() {
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setIssuePhotoUrl(reader.result);
+        setFormError('');
       }
     };
     reader.readAsDataURL(file);
@@ -104,7 +112,19 @@ export default function IssueReportsPage() {
 
   const onSubmitIssue = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!issueDetail.trim()) return;
+    setFormError('');
+    if (!issueDetail.trim()) {
+      setFormError('กรุณากรอกรายละเอียดปัญหาหรือสิ่งที่ต้องการขอรับความช่วยเหลือ');
+      return;
+    }
+    const isSeedlingRequest =
+      issueType.includes('ขอรับต้นกล้า') || issueType.includes('เมล็ดพันธุ์สนับสนุน');
+    if ((activeActor.role === 'FARMER' || isSeedlingRequest) && !issuePhotoUrl) {
+      setFormError(
+        'กรุณาแนบรูปภาพหลักฐานจากแปลงนา (หรือกดปุ่มใช้ภาพตัวอย่างด้านบน) ก่อนส่งคำร้องแจ้งปัญหา/ขอรับต้นกล้า'
+      );
+      return;
+    }
     const ok = await handleSubmitIssueReport({
       plotId: issuePlotId,
       targetAudience: issueAudience,
@@ -118,6 +138,7 @@ export default function IssueReportsPage() {
       setIssueDetail('');
       setIssueSolution('');
       setIssuePhotoUrl('');
+      setFormError('');
     }
   };
 
@@ -328,14 +349,20 @@ export default function IssueReportsPage() {
                   </label>
                   <button
                     type="button"
-                    onClick={() => setIssuePhotoUrl(ISSUE_SAMPLE_PHOTOS.DISEASE)}
+                    onClick={() => {
+                      setIssuePhotoUrl(ISSUE_SAMPLE_PHOTOS.DISEASE);
+                      setFormError('');
+                    }}
                     className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
                   >
                     ใช้ภาพโรคพืชตัวอย่าง
                   </button>
                   <button
                     type="button"
-                    onClick={() => setIssuePhotoUrl(ISSUE_SAMPLE_PHOTOS.SEEDLING)}
+                    onClick={() => {
+                      setIssuePhotoUrl(ISSUE_SAMPLE_PHOTOS.SEEDLING);
+                      setFormError('');
+                    }}
                     className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
                   >
                     ใช้ภาพขอต้นกล้าตัวอย่าง
@@ -386,6 +413,12 @@ export default function IssueReportsPage() {
                   className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm text-stone-900"
                 />
               </div>
+
+              {formError && (
+                <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-sm font-bold text-rose-800">
+                  {formError}
+                </div>
+              )}
 
               <button
                 type="submit"

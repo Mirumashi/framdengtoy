@@ -22,6 +22,10 @@ import {
 
 export const ACTIVE_SESSION_STORAGE_KEY = 'thunglom_nextjs_active_session_v1';
 export const EXPLICIT_LOGOUT_SESSION_KEY = 'thunglom_explicit_logout';
+const PLOTS_STORAGE_KEY = 'thunglom_nextjs_plots_v2';
+const LOGS_STORAGE_KEY = 'thunglom_nextjs_logs_v2';
+const ISSUES_STORAGE_KEY = 'thunglom_nextjs_issues_v2';
+const PINS_STORAGE_KEY = 'thunglom_nextjs_pins_v2';
 
 export const apiClient = new ThungLomApiClient('http://localhost:8000');
 
@@ -135,6 +139,73 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
   const [issueReports, setIssueReports] =
     useState<IssueOrSystemFeedbackReport[]>(INITIAL_ISSUE_REPORTS);
   const [servicePins, setServicePins] = useState<VillageServicePin[]>(INITIAL_SERVICE_PINS);
+  const [storageHydrated, setStorageHydrated] = useState<boolean>(false);
+
+  // โหลดข้อมูลแปลงนา บันทึก ปัญหา และหมุดบริการจาก localStorage (รีเฟรชแล้วข้อมูลไม่หาย)
+  useEffect(() => {
+    try {
+      const savedPlots = window.localStorage.getItem(PLOTS_STORAGE_KEY);
+      if (savedPlots) {
+        const parsed = JSON.parse(savedPlots);
+        if (Array.isArray(parsed) && parsed.length > 0) setPlots(parsed);
+      }
+      const savedLogs = window.localStorage.getItem(LOGS_STORAGE_KEY);
+      if (savedLogs) {
+        const parsed = JSON.parse(savedLogs);
+        if (Array.isArray(parsed)) setActivityLogs(parsed);
+      }
+      const savedIssues = window.localStorage.getItem(ISSUES_STORAGE_KEY);
+      if (savedIssues) {
+        const parsed = JSON.parse(savedIssues);
+        if (Array.isArray(parsed)) setIssueReports(parsed);
+      }
+      const savedPins = window.localStorage.getItem(PINS_STORAGE_KEY);
+      if (savedPins) {
+        const parsed = JSON.parse(savedPins);
+        if (Array.isArray(parsed) && parsed.length > 0) setServicePins(parsed);
+      }
+    } catch {
+      // fallback to initial defaults
+    } finally {
+      setStorageHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!storageHydrated) return;
+    try {
+      window.localStorage.setItem(PLOTS_STORAGE_KEY, JSON.stringify(plots));
+    } catch {
+      // ignore quota error
+    }
+  }, [plots, storageHydrated]);
+
+  useEffect(() => {
+    if (!storageHydrated) return;
+    try {
+      window.localStorage.setItem(LOGS_STORAGE_KEY, JSON.stringify(activityLogs));
+    } catch {
+      // ignore quota error
+    }
+  }, [activityLogs, storageHydrated]);
+
+  useEffect(() => {
+    if (!storageHydrated) return;
+    try {
+      window.localStorage.setItem(ISSUES_STORAGE_KEY, JSON.stringify(issueReports));
+    } catch {
+      // ignore quota error
+    }
+  }, [issueReports, storageHydrated]);
+
+  useEffect(() => {
+    if (!storageHydrated) return;
+    try {
+      window.localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(servicePins));
+    } catch {
+      // ignore quota error
+    }
+  }, [servicePins, storageHydrated]);
   const [undoStackByPlot, setUndoStackByPlot] = useState<Record<string, LatLngTuple[][]>>({});
   const [redoStackByPlot, setRedoStackByPlot] = useState<Record<string, LatLngTuple[][]>>({});
   const [statusBanner, setStatusBanner] = useState<string>(

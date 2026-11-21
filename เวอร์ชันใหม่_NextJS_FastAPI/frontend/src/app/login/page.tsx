@@ -34,7 +34,7 @@ const DEFAULT_ACCOUNTS: StoredAccount[] = [
     memberId: 'M-101',
     email: 'anuk@thunglom.org',
     password: 'password123',
-    name: 'นายสมศักดิ์ รักนา (เจ้าของแปลง ม.9)',
+    name: 'นายอานุก (ประธานกลุ่ม)',
     phone: '081-234-5601',
     role: 'PRESIDENT',
     roleLabel: 'ประธานกลุ่มเมล็ดพันธุ์ข้าว',
@@ -44,7 +44,7 @@ const DEFAULT_ACCOUNTS: StoredAccount[] = [
     memberId: 'M-103',
     email: 'watchara@thunglom.org',
     password: 'password123',
-    name: 'นายวัชรา เดชอุปการ',
+    name: 'นายวัชรา เดชอุปการ (รองประธานกลุ่ม)',
     phone: '081-234-5602',
     role: 'VICE_PRESIDENT',
     roleLabel: 'รองประธานกลุ่มเมล็ดพันธุ์ข้าว',
@@ -54,7 +54,7 @@ const DEFAULT_ACCOUNTS: StoredAccount[] = [
     memberId: 'M-104',
     email: 'member@thunglom.org',
     password: 'password123',
-    name: 'นายประเสริฐ ทุ่งทอง',
+    name: 'นายสมศักดิ์ รักนา (สมาชิกองค์กร ม.9)',
     phone: '089-411-1001',
     role: 'MEMBER',
     roleLabel: 'สมาชิกกลุ่มหลัก (5 คน)',
@@ -64,7 +64,7 @@ const DEFAULT_ACCOUNTS: StoredAccount[] = [
     memberId: 'M-102',
     email: 'farmer1@thunglom.org',
     password: 'password123',
-    name: 'นางสาวดวงใจ ทุ่งล้อม (สมาชิกแปลงข้างเคียง)',
+    name: 'นางสาวดวงใจ ทุ่งล้อม (เกษตรกรเครือข่าย)',
     phone: '086-511-2001',
     role: 'FARMER',
     roleLabel: 'เกษตรกรเครือข่าย (20 คน)',
@@ -247,7 +247,7 @@ export default function LoginPage() {
             <p className="text-xs sm:text-sm text-emerald-100/85 mt-2 leading-relaxed">
               ระบบสารสนเทศตรวจสอบข้อมูลพื้นที่เพาะปลูกรายแปลง บันทึกกิจกรรมการทำนาตามระยะการเพาะปลูก
               ระบบความเป็นส่วนตัว 3 โหมด พิกัดโรงสีข้าวและบริการชุมชนในพื้นที่ใกล้เคียง
-              พร้อมออกใบรับรองประวัติการเพาะปลูกข้าวสำหรับนำไปแสดงเมื่อจำหน่ายผลผลิต
+              พร้อมศูนย์แจ้งปัญหาแปลงนาและขอรับต้นกล้าแบบติดตามสถานะได้ทันที
             </p>
 
             {/* Personnel Summary */}

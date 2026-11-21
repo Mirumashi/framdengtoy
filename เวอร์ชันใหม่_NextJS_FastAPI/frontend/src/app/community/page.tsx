@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { BarChart3, Lock, ShieldCheck } from 'lucide-react';
 import AppShell from '../../components/AppShell';
@@ -9,6 +9,34 @@ import { useThungLom } from '../../context/ThungLomContext';
 
 export default function CommunityPage() {
   const { activeActor, plots, issueReports, setStatusBanner } = useThungLom();
+  const [rosterSummary, setRosterSummary] = useState({
+    totalCount: 28,
+    boardCount: 2,
+    memberCount: 5,
+    farmerCount: 20,
+    adminCount: 1,
+  });
+
+  const handleRosterStatsChange = useCallback(
+    (stats: {
+      totalCount: number;
+      boardCount: number;
+      memberCount: number;
+      farmerCount: number;
+      adminCount: number;
+    }) => {
+      setRosterSummary((prev) =>
+        prev.totalCount === stats.totalCount &&
+        prev.boardCount === stats.boardCount &&
+        prev.memberCount === stats.memberCount &&
+        prev.farmerCount === stats.farmerCount &&
+        prev.adminCount === stats.adminCount
+          ? prev
+          : stats
+      );
+    },
+    []
+  );
 
   const canViewExecutive = ['PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(activeActor.role);
 
@@ -23,7 +51,11 @@ export default function CommunityPage() {
     const wah = remWah % 100;
 
     return {
-      totalMembers: 28,
+      totalMembers: rosterSummary.totalCount,
+      boardCount: rosterSummary.boardCount,
+      memberCount: rosterSummary.memberCount,
+      farmerCount: rosterSummary.farmerCount,
+      adminCount: rosterSummary.adminCount,
       areaFormatted: `${totalRai} ไร่ ${totalNgan} งาน ${wah} ตร.ว.`,
       totalPlots: plots.length,
       pending: issueReports.filter((i) => i.status === 'รอดำเนินการ').length,
@@ -34,7 +66,7 @@ export default function CommunityPage() {
       escalated: issueReports.filter((i) => Boolean(i.escalatedToPresident)).length,
       totalIssues: issueReports.length,
     };
-  }, [plots, issueReports]);
+  }, [plots, issueReports, rosterSummary]);
 
   return (
     <AppShell>
@@ -81,7 +113,7 @@ export default function CommunityPage() {
                     {executiveStats.totalMembers} คน
                   </div>
                   <div className="mt-0.5 text-[11px] text-[#5a665c]">
-                    ประธาน/รอง 2 • องค์กร 5 • เกษตรกร 20 • แอดมิน 1
+                    ประธาน/รอง {executiveStats.boardCount} • องค์กร {executiveStats.memberCount} • เกษตรกร {executiveStats.farmerCount} • แอดมิน {executiveStats.adminCount}
                   </div>
                 </div>
 
@@ -137,6 +169,7 @@ export default function CommunityPage() {
           currentSession={activeActor}
           onOpenCertificate={() => {}}
           onNotify={(msg) => setStatusBanner(msg)}
+          onRosterStatsChange={handleRosterStatsChange}
         />
       </div>
     </AppShell>

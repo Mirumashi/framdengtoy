@@ -29,6 +29,13 @@ export interface CommunityRosterPanelProps {
   currentSession: ActorSession;
   onOpenCertificate: (memberId: string) => void;
   onNotify: (msg: string) => void;
+  onRosterStatsChange?: (stats: {
+    totalCount: number;
+    boardCount: number;
+    memberCount: number;
+    farmerCount: number;
+    adminCount: number;
+  }) => void;
 }
 
 type CommunityTab = 'FEED' | 'ROSTER';
@@ -734,7 +741,11 @@ export default function CommunityRosterPanel({
   currentSession,
   onOpenCertificate,
   onNotify,
+  onRosterStatsChange,
 }: CommunityRosterPanelProps) {
+  const canManageRoster = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT', 'MEMBER'].includes(
+    currentSession.role
+  );
   const [activeTab, setActiveTab] = useState<CommunityTab>('FEED');
 
   // --- Community Feed State ---
@@ -922,6 +933,18 @@ export default function CommunityRosterPanel({
       adminCount,
     };
   }, [allRosterMembers]);
+
+  useEffect(() => {
+    if (!onRosterStatsChange) return;
+    const boardCount = allRosterMembers.filter((m) => m.roleGroup === 'BOARD').length;
+    onRosterStatsChange({
+      totalCount: rosterStats.totalCount,
+      boardCount,
+      memberCount: rosterStats.memberCount,
+      farmerCount: rosterStats.farmerCount,
+      adminCount: rosterStats.adminCount,
+    });
+  }, [allRosterMembers, rosterStats, onRosterStatsChange]);
 
   const filteredRoster = useMemo(() => {
     const q = rosterSearchQuery.trim().toLowerCase();
@@ -1693,13 +1716,15 @@ export default function CommunityRosterPanel({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddMemberForm((prev) => !prev)}
-                    className="rounded-md bg-[#1b5e20] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#144718]"
-                  >
-                    + เพิ่มรายชื่อสมาชิกใหม่
-                  </button>
+                  {canManageRoster && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddMemberForm((prev) => !prev)}
+                      className="rounded-md bg-[#1b5e20] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#144718]"
+                    >
+                      + เพิ่มรายชื่อสมาชิกใหม่
+                    </button>
+                  )}
                   <div className="relative w-full sm:w-64">
                     <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[#7a847b]" />
                     <input
@@ -1713,7 +1738,7 @@ export default function CommunityRosterPanel({
                 </div>
               </div>
 
-              {showAddMemberForm && (
+              {canManageRoster && showAddMemberForm && (
                 <form
                   onSubmit={handleAddMemberToRoster}
                   className="grid grid-cols-1 gap-2.5 rounded-lg border border-[#c8dfd0] bg-white p-3.5 text-xs sm:grid-cols-12"
