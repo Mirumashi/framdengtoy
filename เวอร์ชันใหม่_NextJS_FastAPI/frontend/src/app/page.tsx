@@ -506,165 +506,185 @@ export default function HomeVillageGisPage() {
 
           {/* ฝั่งขวา 4 คอลัมน์: ฟอร์มปักหมุด / วัดพื้นที่ + แปลงนาของเราขึ้นบนสุดก่อนรายการแปลงนา */}
           <div className="lg:col-span-4 space-y-5">
-            {/* PANEL A: ฟอร์มปักหมุดโรงสีข้าว / รถไถ / รถดูดข้าว */}
+            {/* PANEL A: ฟอร์มปักหมุดโรงสีข้าว / รถไถ / รถดูดข้าว แบบ 3 ขั้นตอนง่ายสำหรับเกษตรกร */}
             {mapMode === 'PIN_SERVICE' ? (
               <div className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-4">
                 <div className="pb-3 border-b border-stone-100">
-                  <span className="text-[11px] font-bold text-emerald-800 uppercase">
-                    บันทึกพิกัดบริการในพื้นที่ใกล้เคียง
+                  <span className="text-xs font-bold text-emerald-800 uppercase">
+                    ปักหมุดง่ายใน 3 ขั้นตอน
                   </span>
-                  <h2 className="font-heading font-bold text-base text-stone-900 mt-0.5">
+                  <h2 className="font-heading font-bold text-lg text-stone-950 mt-0.5">
                     ปักหมุดโรงสีข้าว / รถไถ / รถดูดข้าว
                   </h2>
-                  <p className="text-[11px] text-stone-500 mt-0.5">
-                    คลิกจุดที่ตั้งบนแผนที่ พร้อมแนบรูปภาพและแสดงอัตราค่าบริการ
+                  <p className="text-xs text-stone-600 mt-0.5">
+                    เลือกประเภท → เลือกจุดบนแผนที่หรือใช้ GPS → กรอกชื่อและค่าบริการ
                   </p>
                 </div>
 
-                <form onSubmit={handleSaveNewServicePin} className="space-y-3 text-xs">
+                <form onSubmit={handleSaveNewServicePin} className="space-y-4 text-sm">
+                  {/* ขั้นที่ 1: เลือกประเภทบริการแบบปุ่มใหญ่ชัดเจน */}
                   <div>
-                    <label className="block font-bold text-stone-700 mb-1">ประเภทหมุด:</label>
-                    <select
-                      value={newPinCategory}
-                      onChange={(e) => setNewPinCategory(e.target.value as PinCategory)}
-                      className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-stone-50 font-semibold text-xs"
-                    >
-                      <option value="TRACTOR">รถไถรับจ้าง</option>
-                      <option value="SUCTION">รถดูดข้าวเปลือก</option>
-                      <option value="MILL">โรงสีข้าวแต่ละแห่ง</option>
-                      <option value="OTHER">บริการชุมชนอื่นๆ</option>
-                    </select>
+                    <label className="block font-bold text-stone-800 mb-1.5">
+                      ขั้นที่ 1: เลือกประเภทบริการ
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          ['TRACTOR', 'รถไถรับจ้าง'],
+                          ['SUCTION', 'รถดูดข้าวเปลือก'],
+                          ['MILL', 'โรงสีข้าว'],
+                          ['OTHER', 'บริการอื่นๆ'],
+                        ] as const
+                      ).map(([catKey, catLabel]) => (
+                        <button
+                          key={catKey}
+                          type="button"
+                          onClick={() => setNewPinCategory(catKey)}
+                          className={`rounded-xl border-2 px-3 py-2.5 text-sm font-bold transition ${
+                            newPinCategory === catKey
+                              ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
+                              : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                          }`}
+                        >
+                          {catLabel}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block font-bold text-stone-700 mb-1">
-                      ชื่อโรงสีข้าว หรือ ชื่อบริการชุมชน:
-                    </label>
+                  {/* ขั้นที่ 2: กำหนดจุดปักหมุดแบบง่ายก่อนกรอก */}
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
+                    <div className="font-bold text-stone-900">
+                      ขั้นที่ 2: กำหนดตำแหน่งหมุดบนแผนที่
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (typeof navigator !== 'undefined' && navigator.geolocation) {
+                            navigator.geolocation.getCurrentPosition(
+                              (pos) => {
+                                const latV = Number(pos.coords.latitude.toFixed(6));
+                                const lngV = Number(pos.coords.longitude.toFixed(6));
+                                setNewPinLat(latV);
+                                setNewPinLng(lngV);
+                                setStatusBanner(`ดึงพิกัด GPS ปัจจุบันสำเร็จ (${latV}, ${lngV})`);
+                              },
+                              () => {
+                                setNewPinLat(19.3172);
+                                setNewPinLng(99.9858);
+                                setStatusBanner('วางหมุดไว้ที่ศูนย์กลางหมู่บ้านทุ่งล้อม ม.9 แล้ว');
+                              },
+                              { timeout: 4000 }
+                            );
+                          }
+                        }}
+                        className="rounded-lg bg-emerald-800 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-900"
+                      >
+                        ใช้พิกัด GPS ฉัน
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewPinLat(19.3168);
+                          setNewPinLng(99.9852);
+                          setStatusBanner('วางหมุดที่กลางหมู่บ้านแล้ว ลากหมุดแดงปรับจุดบนแผนที่ได้');
+                        }}
+                        className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                      >
+                        วางกลางหมู่บ้าน
+                      </button>
+                    </div>
+                    <div className="text-xs text-emerald-900 font-semibold">
+                      พิกัดที่เลือก: <span className="font-mono">{newPinLat.toFixed(5)}, {newPinLng.toFixed(5)}</span> (คลิกหรือลากหมุดแดงบนแผนที่ได้)
+                    </div>
+                  </div>
+
+                  {/* ขั้นที่ 3: กรอกข้อมูลบริการ */}
+                  <div className="space-y-3">
+                    <div className="font-bold text-stone-900">ขั้นที่ 3: กรอกข้อมูลและค่าบริการ</div>
                     <input
                       type="text"
                       required
                       value={newPinName}
                       onChange={(e) => setNewPinName(e.target.value)}
-                      placeholder="เช่น รถไถคูโบต้า พี่หนาน ม.9 / โรงสีบ้านทุ่ง"
-                      className="w-full px-3 py-2 rounded-lg border border-stone-300 text-xs"
+                      placeholder="ชื่อบริการ เช่น รถไถพี่หนาน ม.9 / โรงสีบ้านทุ่ง"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm"
                     />
-                  </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block font-bold text-stone-700 mb-1">อัตราค่าบริการ:</label>
+                    <div className="grid grid-cols-2 gap-2">
                       <input
                         type="text"
                         required
                         value={newPinPriceRate}
                         onChange={(e) => setNewPinPriceRate(e.target.value)}
-                        placeholder="เช่น 450 บาท/ชั่วโมง"
-                        className="w-full px-2.5 py-2 rounded-lg border border-amber-300 bg-amber-50/40 font-bold text-amber-900 text-xs"
+                        placeholder="ค่าบริการ เช่น 500 บ./ชม."
+                        className="w-full px-3 py-2.5 rounded-xl border border-amber-300 bg-amber-50/40 font-bold text-amber-950 text-sm"
                       />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-stone-700 mb-1">เบอร์โทรติดต่อ:</label>
                       <input
                         type="text"
                         value={newPinPhone}
                         onChange={(e) => setNewPinPhone(e.target.value)}
-                        placeholder="08X-XXX-XXXX"
-                        className="w-full px-2.5 py-2 rounded-lg border border-stone-300 text-xs"
+                        placeholder="เบอร์โทร 08X-XXX-XXXX"
+                        className="w-full px-3 py-2.5 rounded-xl border border-stone-300 text-sm"
                       />
                     </div>
-                  </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    {QUICK_RATES.map((rate) => (
-                      <button
-                        key={rate}
-                        type="button"
-                        onClick={() => setNewPinPriceRate(rate)}
-                        className="px-2 py-1 rounded-md bg-stone-100 hover:bg-amber-50 text-stone-800 border border-stone-200 font-semibold transition"
-                      >
-                        {rate}
-                      </button>
-                    ))}
-                  </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      {QUICK_RATES.map((rate) => (
+                        <button
+                          key={rate}
+                          type="button"
+                          onClick={() => setNewPinPriceRate(rate)}
+                          className="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-amber-50 text-stone-800 border border-stone-200 font-bold transition"
+                        >
+                          {rate}
+                        </button>
+                      ))}
+                    </div>
 
-                  <div>
-                    <label className="block font-bold text-stone-700 mb-1">
-                      ชื่อเจ้าของ / ผู้ให้บริการ:
-                    </label>
                     <input
                       type="text"
                       value={newPinOwner}
                       onChange={(e) => setNewPinOwner(e.target.value)}
-                      placeholder="เช่น นายสมชาย บ้านทุ่งล้อม ม.9"
-                      className="w-full px-3 py-2 rounded-lg border border-stone-300 text-xs"
+                      placeholder="ชื่อเจ้าของ / ผู้ให้บริการ"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm"
                     />
-                  </div>
 
-                  <div>
-                    <label className="block font-bold text-stone-700 mb-1">
-                      แนบรูปภาพของบริการ:
-                    </label>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handlePinPhotoUpload}
-                      className="w-full text-[11px] text-stone-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-bold file:bg-emerald-50 file:text-emerald-800 hover:file:bg-emerald-100 cursor-pointer border border-stone-200 rounded-lg p-1"
-                    />
-                    {newPinPhotoUrl && (
-                      <img
-                        src={newPinPhotoUrl}
-                        alt="ตัวอย่างรูปบริการ"
-                        className="mt-2 h-24 w-full rounded-lg border border-stone-200 object-cover"
+                    <div>
+                      <label className="block text-xs font-bold text-stone-700 mb-1">
+                        แนบรูปภาพของบริการ (ถ้ามี):
+                      </label>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handlePinPhotoUpload}
+                        className="w-full text-xs text-stone-700 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-50 file:text-emerald-900 hover:file:bg-emerald-100 cursor-pointer border border-stone-200 rounded-xl p-1"
                       />
-                    )}
-                  </div>
+                      {newPinPhotoUrl && (
+                        <img
+                          src={newPinPhotoUrl}
+                          alt="ตัวอย่างรูปบริการ"
+                          className="mt-2 h-24 w-full rounded-lg border border-stone-200 object-cover"
+                        />
+                      )}
+                    </div>
 
-                  <div>
-                    <label className="block font-bold text-stone-700 mb-1">
-                      รายละเอียดและขอบเขตการให้บริการ:
-                    </label>
                     <textarea
                       rows={2}
                       required
                       value={newPinDescription}
                       onChange={(e) => setNewPinDescription(e.target.value)}
-                      placeholder="ระบุรายละเอียดการให้บริการในพื้นที่ใกล้เคียง ม.9..."
-                      className="w-full px-3 py-2 rounded-lg border border-stone-300 text-xs"
+                      placeholder="รายละเอียดการให้บริการ เช่น รับไถดะ ไถแปร หรือดูดข้าวขึ้นยุ้ง..."
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm"
                     />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-stone-500 mb-0.5">
-                        ละติจูด (คลิกบนแผนที่ได้):
-                      </label>
-                      <input
-                        type="number"
-                        step="any"
-                        value={newPinLat}
-                        onChange={(e) => setNewPinLat(Number(e.target.value))}
-                        className="w-full px-2.5 py-1.5 rounded-md border border-stone-200 bg-stone-50 text-[11px] font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-stone-500 mb-0.5">
-                        ลองจิจูด:
-                      </label>
-                      <input
-                        type="number"
-                        step="any"
-                        value={newPinLng}
-                        onChange={(e) => setNewPinLng(Number(e.target.value))}
-                        className="w-full px-2.5 py-1.5 rounded-md border border-stone-200 bg-stone-50 text-[11px] font-mono"
-                      />
-                    </div>
                   </div>
 
                   <button
                     type="submit"
-                    className="w-full py-2.5 px-4 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-xs transition flex items-center justify-center space-x-1.5"
+                    className="w-full py-3 px-4 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-base shadow-xs transition flex items-center justify-center space-x-2"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-5 h-5" />
                     <span>บันทึกปักหมุดลงแผนที่</span>
                   </button>
                 </form>

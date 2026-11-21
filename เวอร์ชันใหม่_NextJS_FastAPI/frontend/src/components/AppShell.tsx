@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
+  AlertTriangle,
   CheckCircle2,
   ClipboardList,
   HelpCircle,
@@ -22,26 +23,32 @@ const NAV_ITEMS = [
   {
     href: '/',
     matchPaths: ['/', '/gis', '/pins'],
-    label: 'แผนที่และบริการชุมชน',
-    mobileLabel: 'แผนที่และบริการ',
+    label: 'แผนที่และบริการ',
+    mobileLabel: 'แผนที่',
     icon: MapPin,
+  },
+  {
+    href: '/checklists',
+    label: 'บันทึกการทำนา',
+    mobileLabel: 'บันทึกทำนา',
+    icon: ClipboardList,
+  },
+  {
+    href: '/reports',
+    label: 'แจ้งปัญหา',
+    mobileLabel: 'แจ้งปัญหา',
+    icon: AlertTriangle,
   },
   {
     href: '/community',
     label: 'สมาชิกและชุมชน',
-    mobileLabel: 'สมาชิกและชุมชน',
+    mobileLabel: 'สมาชิก',
     icon: Users,
-  },
-  {
-    href: '/checklists',
-    label: 'บันทึกการทำนาและปัญหา',
-    mobileLabel: 'บันทึกการทำนา',
-    icon: ClipboardList,
   },
   {
     href: '/weather',
     label: 'ราคาข้าวและอากาศ',
-    mobileLabel: 'ราคาข้าวและอากาศ',
+    mobileLabel: 'ราคา/อากาศ',
     icon: TrendingUp,
   },
 ];
@@ -101,8 +108,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </Link>
 
-          {/* Desktop Navigation Links */}
-          <nav className="hidden xl:flex items-center space-x-1 text-xs font-semibold shrink-0">
+          {/* Desktop Navigation Links (ตัวหนังสือใหญ่ อ่านง่ายสำหรับเกษตรกร) */}
+          <nav className="hidden xl:flex items-center space-x-1 text-sm font-semibold shrink-0">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = item.matchPaths
@@ -115,11 +122,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   className={`px-3 py-2 rounded-lg flex items-center space-x-1.5 whitespace-nowrap shrink-0 transition ${
                     isActive
                       ? 'bg-emerald-900 text-white shadow-xs'
-                      : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
+                      : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
                   }`}
                 >
                   <Icon
-                    className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-200' : 'text-stone-500'}`}
+                    className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-200' : 'text-stone-600'}`}
                   />
                   <span>{item.label}</span>
                 </Link>

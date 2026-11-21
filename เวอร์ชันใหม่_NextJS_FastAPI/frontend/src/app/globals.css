@@ -17,13 +17,15 @@
 
 html {
   scroll-behavior: smooth;
+  font-size: 16px;
 }
 
 body {
   font-family: 'Sarabun', 'IBM Plex Sans Thai', sans-serif;
   background-color: var(--surface-paper);
-  color: var(--ink-primary);
-  line-height: 1.6;
+  color: #111827;
+  font-size: 15px;
+  line-height: 1.65;
   -webkit-font-smoothing: antialiased;
 }
 
