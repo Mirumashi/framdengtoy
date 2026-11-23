@@ -45,10 +45,10 @@ const QUICK_RATES = [
 ];
 
 const MAP_BOUNDS = {
-  minLat: 19.3152,
-  maxLat: 19.3195,
-  minLng: 99.9832,
-  maxLng: 99.9885,
+  minLat: 18.2266,
+  maxLat: 18.2309,
+  minLng: 100.2403,
+  maxLng: 100.2456,
 };
 
 export default function VillageServicePinsPanel({
@@ -67,8 +67,8 @@ export default function VillageServicePinsPanel({
   const [phone, setPhone] = useState<string>('');
   const [priceRate, setPriceRate] = useState<string>('');
   const [description, setDescription] = useState<string>('');
-  const [lat, setLat] = useState<number>(19.3174);
-  const [lng, setLng] = useState<number>(99.9862);
+  const [lat, setLat] = useState<number>(18.2288);
+  const [lng, setLng] = useState<number>(100.2433);
   const [photoUrl, setPhotoUrl] = useState<string>('');
 
   const canApprove = canApproveServicePins(currentSession);

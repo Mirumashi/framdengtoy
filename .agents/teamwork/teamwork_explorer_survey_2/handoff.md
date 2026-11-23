@@ -1,353 +1,175 @@
-# Architectural Survey & Handoff Report: Community & Client-Side Storage Architecture
+# Phase 0 Survey Handoff: FastAPI Backend, Database & Runtime Survey
 
-**Author**: `teamwork_explorer_survey_2` (Read-only Investigation)  
-**Target Audience**: Orchestrator, Builder Agents (`cavecrew-builder`, `teamwork_builder_...`)  
-**Workspace**: `d:\งานred\ออกเเบบงาน`  
-**Date**: 2026-10-29  
+> **Summary:** `เวอร์ชันใหม่_NextJS_FastAPI/backend` exposes 18 FastAPI routes backed exclusively by volatile in-memory Python dictionaries (`PLOTS_DB`, `LOGS_DB`, `ISSUES_DB`, `PINS_DB`) with header-based trust auth (`X-Actor-Role`, `X-Actor-Member-Code`, `X-Actor-Name`) and disconnected PostgreSQL/PostGIS DDL in `init_database.sql`. Neither the Next.js server (`:3000`) nor FastAPI (`:8000`) is running on localhost, and significant schema, RBAC, persistence, and workflow gaps block R1–R5.
 
 ---
 
 ## 1. Observation
 
-### 1.1 Direct Codebase Observations & Exact Locations
+### 1.1 Complete File Inventory (Backend, Database, Config & Contracts)
 
-1. **Authentication and Session Management (`js/auth.js`)**:
-   - **Active Session Storage**: Stored at line 10 via `localStorage.getItem('thunglom_current_user_v2')`.
-   - **Explicit Logout Guard**: Checked at line 27 via `sessionStorage.getItem('thunglom_explicit_logout') === 'true'`. When explicit logout occurs (`handleLogout()`, line 191), `thunglom_explicit_logout` is set and `thunglom_current_user_v2` is cleared.
-   - **Auto-Login Fallback**: If no user is logged in and explicit logout was not flagged, lines 31-32 default the session to President Anuk (`registeredUsers[1] || registeredUsers[0]`).
-   - **Roles Hierarchy**: Lines 39-48 define 5 distinct roles:
-     - `'ADMIN'` → `'แอดมินระบบ'`
-     - `'PRESIDENT'` → `'ประธานกลุ่ม (อานุก)'`
-     - `'VICE_PRESIDENT'` → `'รองประธาน (วัชรา)'`
-     - `'MEMBER'` → `'สมาชิกกลุ่ม (5 คน)'`
-     - `'FARMER'` → `'เกษตรกร (20 คน)'`
-   - **User Switching**: Line 70 defines `switchUserRoleQuick(roleKey)`, which finds a user matching the role, writes to `thunglom_current_user_v2`, and refreshes the header UI.
-   - **Header UI Update**: Lines 50-67 update `#headerUserName`, `#headerUserEmail`, `#headerAvatar` (2-letter abbreviation), and `#headerUserRoleText`.
+| File Path | Size | Lines | Role / Current Status |
+|---|---:|---:|---|
+| `เวอร์ชันใหม่_NextJS_FastAPI/backend/main.py` | 29,012 B | 673 | FastAPI app (`v2.2.0`), CORS, in-memory dicts, RBAC helpers, 18 API endpoints |
+| `เวอร์ชันใหม่_NextJS_FastAPI/backend/schemas.py` | 6,083 B | 169 | Pydantic v2 domain models (`FarmPlot*`, `ActivityLog*`, `Issue*`, `ServicePin*`, `ExecutiveDashboardResponse`) |
+| `เวอร์ชันใหม่_NextJS_FastAPI/backend/requirements.txt` | 59 B | 3 | `fastapi>=0.111.0`, `uvicorn[standard]>=0.30.0`, `pydantic>=2.7.0` (no DB driver listed) |
+| `เวอร์ชันใหม่_NextJS_FastAPI/backend/__pycache__/` | — | — | `main.cpython-314.pyc`, `schemas.cpython-314.pyc` (compiled previously under Python 3.14) |
+| `เวอร์ชันใหม่_NextJS_FastAPI/init_database.sql` | 10,868 B | 155 | PostgreSQL + PostGIS DDL (7 tables, 8 indexes, 4 `rice_market_trends` rows); **not wired** to `backend/main.py` |
+| `เวอร์ชันใหม่_NextJS_FastAPI/เปิดเว็บแบบใหม่.bat` | 750 B | 11 | Launches `python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000` and `npm run dev` on `:3000` |
+| `เวอร์ชันใหม่_NextJS_FastAPI/frontend/next.config.mjs` | 301 B | 15 | Proxies `/api/v1/:path*` → `http://localhost:8000/api/v1/:path*` |
+| `เวอร์ชันใหม่_NextJS_FastAPI/frontend/package.json` | 1,018 B | 30 | Next.js `^14.2.16`, `dev: next dev -p 3000`, `typecheck: tsc --noEmit` |
+| `เวอร์ชันใหม่_NextJS_FastAPI/ts/types.ts` | 7,167 B | 221 | Legacy standalone TS contract (superseded by `frontend/src/types/thunglom.ts`) |
+| `เวอร์ชันใหม่_NextJS_FastAPI/frontend/src/types/thunglom.ts` | 36,930 B | 917 | Active TS types, `INITIAL_*` client seed arrays, `ThungLomApiClient` (`baseUrl='http://localhost:8000'`) |
+| `เวอร์ชันใหม่_NextJS_FastAPI/frontend/src/context/ThungLomContext.tsx` | 33,309 B | 832 | Hybrid `localStorage` + partial `ThungLomApiClient` state provider |
+| `เวอร์ชันเก่า_HTML/js/data.js` | — | 1,620 | Legacy static HTML app client-side seed data (not used by Next.js/FastAPI) |
+| `tests/test-runner.js` (+ `harness.js`, `tier1..4*.js`) | — | — | Node E2E test suite at repo root |
 
-2. **Central State & Storage Initialization (`js/data.js`)**:
-   - **User Accounts (`defaultUsers`)**: Lines 29-85 define 5 default user accounts (`usr-admin`, `usr-president`, `usr-vp`, `usr-mem1`, `usr-far1`).
-   - **Personnel Roster (`defaultCommunityRoster`)**: Lines 160-322 define the full 28-person roster (1 Admin `M-01`, 2 Board Members `M-02` Anuk and `M-03` Watchara, 5 Members `M-04`–`M-08`, and 20 Farmers `F-01`–`F-20`). Each record includes `id`, `code` (e.g. `TL-PRE-01`), `name`, `roleGroup` (`'ADMIN'`, `'BOARD'`, `'MEMBER'`, `'FARMER'`), `roleTitle`, `phone`, `rai`, `ngan`, `decimalRai`, `riceVariety`, `plotName`, `historySummary`, `issueStatus`, `issueDetail`, and `verifiedForSale`.
-   - **Plots (`defaultPlots`)**: Lines 328-413 define the starter GIS polygons linked to members via `memberId` (`M-02`, `M-03`, `M-04`, `F-01`).
-   - **Knowledge Sharing Posts (`defaultKnowledgePosts`)**: Lines 603-631 contain 3 starter posts:
-     ```javascript
-     {
-       id: "post-01",
-       author: "นายอานุก (ประธานกลุ่ม)",
-       roleBadge: "ประธานกลุ่ม",
-       date: "28 ต.ค. 2569",
-       topic: "เทคนิคการถอนพันธุ์ปน (Roguing) เพื่อให้ขายข้าวได้ราคาพิเศษ",
-       content: "...",
-       likes: 24
-     }
-     ```
-   - **LocalStorage v2 Keys Master Inventory (`initLocalStorage()`, lines 674-755)**:
-     | LocalStorage Key | In-Memory Variable | Initial Seed | Description |
-     |---|---|---|---|
-     | `thunglom_current_user_v2` | `currentUser` | `registeredUsers[1]` | Active user session JSON |
-     | `thunglom_users_v2` | `registeredUsers` | `defaultUsers` (5 accounts) | Registered user credentials & profiles |
-     | `thunglom_plots_v2` | `userPlots` | `defaultPlots` (4 plots) | Polygon coordinates, area, owner |
-     | `thunglom_active_plot_v2` | `activePlotId` | `"plot-01"` | Selected active plot ID string |
-     | `thunglom_roster_v2` | `communityRoster` | `defaultCommunityRoster` | 28 community personnel records |
-     | `thunglom_pins_v2` | `mapPins` | `defaultMapPins` (5 pins) | Mills, tractors, suction trucks |
-     | `thunglom_logs_v2` | `activityLogs` | `defaultActivityLogs` | Farming activity checklist |
-     | `thunglom_issues_v2` | `cropIssues` | `defaultCropIssues` | Problem log & resolution |
-     | `thunglom_posts_v2` | `knowledgePosts` | `defaultKnowledgePosts` | Community discussion posts |
-     | `thunglom_market_v2` | `riceMarketData` | `defaultRiceMarket` | RD43, KDML105, RD6, RD79, Riceberry |
-   - **Saving State (`saveAllState()`, lines 762-770)**: Persists `userPlots`, `communityRoster`, `mapPins`, `activityLogs`, `cropIssues`, `knowledgePosts`, and `riceMarketData` back to their respective `thunglom_*_v2` keys in `localStorage`.
+No `.env`, `.db`, `.sqlite`, `.json` storage files, `models.py`, or `database.py` exist under `เวอร์ชันใหม่_NextJS_FastAPI`.
 
-3. **Existing `community.html` and `js/community.js`**:
-   - `community.html` currently functions as a **Personnel Roster and Farm Checker**:
-     - Metric summary boxes: Total Rai (261.0 ไร่), Member count (5 คน), Farmer count (20 คน).
-     - Organization personnel cards: 5 boxes summarizing President Anuk, VP Watchara, 5 Members, 20 Farmers, and Admin.
-     - Role filter pills (`#btnRosterFilter_*`): `ALL`, `BOARD`, `MEMBER`, `FARMER`, `ADMIN`.
-     - Search input (`onSearchRosterInput`) and HTML table (`#communityTableBody`) rendering 28 rows.
-     - Individual history modal (`openMemberHistoryModal()`).
-     - Excel/CSV exporter (`exportCommunityCSV()`).
-   - `community.html` **currently lacks any social or discussion feed interface** — all existing discussion post rendering is in `checklists.html` (lines 257-320 of `js/checklist.js`).
+---
 
-4. **Existing Discussion Handling in `js/checklist.js`**:
-   - Lines 259-282: `renderKnowledgeSharingSection()` renders posts into `#knowledgePostsContainer`.
-   - Lines 284-311: `addNewKnowledgePost(event)` appends a new post using `newPostTopic` and `newPostContent`, stamped with `currentUser.fullName` and `likes: 1`, then prepends to `knowledgePosts` and calls `saveAllState()`.
-   - Lines 313-320: `likeKnowledgePost(postId)` increments `post.likes += 1` and calls `saveAllState()`.
-   - Notice: Comments, image attachments, toggleable user like states, and detailed author profile badges (avatars, farm locations) are currently not supported.
+### 1.2 Current Database Engine & Persistence Mechanism
 
-5. **Visual Styling & Assets (`css/styles.css`, Tailwind, Lucide)**:
-   - Fonts: `'Noto Sans Thai'`, `'Plus Jakarta Sans'`, and display font `'Chakra Petch'`.
-   - Color palette: Brand forest `#064e3b`, Emerald `#047857`, Amber harvest `#b45309`, Warm background `#faf9f5`, Card surface `#ffffff` with `.agri-card`.
-   - Icons: Loaded via `unpkg.com/lucide@latest` (e.g. `thumbs-up`, `message-circle`, `share-2`, `image`, `send`, `user`, `tag`).
-   - Media: In `js/data.js`, `createPinPhotoSvg()` creates inline SVG Data URLs (`data:image/svg+xml;utf8,...`); in `js/gis.js`, `handlePinPhotoUpload()` reads local files via `FileReader.readAsDataURL()`. There are no external asset folders for images.
+1. **Runtime Storage (`backend/main.py:56-130, 528-580`)**:
+   - Pure **in-memory Python dicts** initialized at module import:
+     - `PLOTS_DB`: 3 plots (`plot-01`, `plot-02`, `plot-03`) owned by `TL-PRE-01` and `TL-MEM-09` with coords near `18.23xx, 100.18xx`.
+     - `LOGS_DB`: 1 log (`log-101` on `plot-01`).
+     - `ISSUES_DB`: `{}` (empty at startup).
+     - `PINS_DB`: 3 pre-approved pins (`pin-mill-01`, `pin-tractor-01`, `pin-suction-01`) with coords near `19.31xx, 99.98xx` and `photo_url: ""`.
+   - Zero disk persistence (`sqlite3`, JSON file, PostgreSQL driver absent from `requirements.txt` and `main.py`). All writes are lost when `uvicorn` restarts.
+
+2. **PostgreSQL/PostGIS Schema (`init_database.sql:13-155`)**:
+   - Defines 7 tables: `group_members`, `farm_plots` (`GEOMETRY(Polygon, 4326)`, `history_visibility IN ('PUBLIC_ALL','PRIVATE_ALL','SELECTIVE')`), `farming_activity_logs` (`is_public`), `crop_issue_reports` (`target_audience IN ('GROUP_ORG','SYSTEM_ADMIN')`, `resolution_status`, `escalated_to_president`, `escalated_by`), `community_knowledge_posts`, `community_map_pins` (lacks `approval_status`, `created_by`, `approved_by`), and `rice_market_trends` (seeded with `RD6`, `KDML105`, `RD43`, `RD79`).
+   - **Disconnected** from `backend/main.py` and missing R2 Auto/Manual escalation, R3 rice variety request/dual-approval tables, and R4 `GROUP_ONLY` visibility.
+
+3. **Frontend Seed & Persistence Divergence (`thunglom.ts`, `ThungLomContext.tsx:25-28, 144-208`)**:
+   - Frontend seeds `INITIAL_FARM_PLOTS` (`PLOT-101-A`..`PLOT-105-A`, `memberId: M-101`..`M-105`, coords `19.31xx, 99.98xx`), `INITIAL_ACTIVITY_LOGS` (`LOG-2026-01`..`05`), `INITIAL_ISSUE_REPORTS` (`ISS-2026-00`..`02`), `INITIAL_SERVICE_PINS` (`pin-mill-01`, `pin-tractor-01`, `pin-suction-01`) into browser `localStorage` (`thunglom_nextjs_*_v2`).
+   - `ThungLomContext.tsx` **never calls `GET /api/v1/plots`, `GET /api/v1/logs`, `GET /api/v1/issues`, or `GET /api/v1/pins`** to hydrate from FastAPI, and backend seed IDs (`plot-01`, `TL-PRE-01`) do **not** match frontend seed IDs (`PLOT-101-A`, `M-101`).
+
+---
+
+### 1.3 Authentication, Session & Role Identification Mechanism
+
+- **Frontend (`app/login/page.tsx:31-174`, `thunglom.ts:110-146`)**: Mock/local `localStorage` session (`thunglom_nextjs_active_session_v1`) with 5 roles: `ADMIN`, `PRESIDENT`, `VICE_PRESIDENT`, `MEMBER`, `FARMER` (and `DEFAULT_ACCOUNTS` with hardcoded `"password123"`). No backend `/login` endpoint, JWT, or cookie exists.
+- **Backend (`main.py`)**: Stateless trust-based HTTP headers:
+  - `X-Actor-Role` (`x_actor_role: str = Header(default="FARMER")`)
+  - `X-Actor-Member-Code` (`x_actor_member_code: str = Header(default="TL-PRE-01")`)
+  - `X-Actor-Name` (`x_actor_name: str = Header(default=...)`)
+- **Role normalization (`main.py:351-359`)**:
+  ```python
+  def normalize_role_tier(role: str) -> str:
+      key = (role or "").strip().lower()
+      if key == "admin": return "admin"
+      if key in ("president", "vice_president"): return "president"
+      if key in ("org_member", "member"): return "org_member"
+      return "farmer"
+  ```
+  - **Critical finding**: `PRESIDENT` and `VICE_PRESIDENT` collapse into `"president"`.
+- **Ownership check (`main.py:133-145`)**: `verify_plot_ownership_or_admin` allows `ADMIN` or `plot.get("member_id") == actor_member_code`.
+- **Header Default Auth Bug (`main.py:201, 241, 260, 281, 308, 328`)**: `x_actor_member_code` defaults to `"TL-PRE-01"`, which is the owner of `plot-01` and `plot-02`. Thus omitting `X-Actor-Member-Code` grants read/write/delete access to `plot-01` and `plot-02` even when `x_actor_role` defaults to `"FARMER"`.
+
+---
+
+### 1.4 Current API Endpoint Catalog (18 Endpoints in `backend/main.py`)
+
+| # | Method & Path | Auth / Role Check | Request Schema / Params | Response Schema & Status | Business Rules & Observations |
+|---:|---|---|---|---|---|
+| 1 | `GET /health/live` (`main.py:165`) | None | None | `dict` (`200`) | Returns `{"status":"ok","service":"ban-thung-lom-m9-api","version":"2.2.0"}` |
+| 2 | `GET /api/v1/plots` (`main.py:170`) | None | `Query: member_id?: str` | `List[FarmPlotResponse]` (`200`) | Filters `PLOTS_DB` by `member_id` if given |
+| 3 | `POST /api/v1/plots` (`main.py:178`) | **None** | `FarmPlotCreate` | `FarmPlotResponse` (`201`) | Generates `plot-{ms}`, inserts into `PLOTS_DB` without role/ownership check |
+| 4 | `PATCH /api/v1/plots/{plot_id}/manual-size` (`main.py:192`) | `X-Actor-Role`, `X-Actor-Member-Code` | `FarmPlotSizeManualUpdate` | `FarmPlotResponse` (`200`, `403`, `404`) | Blocks `FARMER` if `plot["member_id"] != x_actor_member_code`; note `PRESIDENT`/`VICE_PRESIDENT`/`MEMBER` pass `role_upper == "FARMER"` check! |
+| 5 | `PATCH /api/v1/plots/{plot_id}/privacy` (`main.py:232`) | `verify_plot_ownership_or_admin` | `FarmPlotPrivacyUpdate` (`PUBLIC_ALL\|PRIVATE_ALL\|SELECTIVE`) | `FarmPlotResponse` (`200`, `403`, `404`) | Updates `plot["history_visibility"]` |
+| 6 | `GET /api/v1/logs` (`main.py:252`) | `can_actor_view_log` | `Query: plot_id?: str` | `List[ActivityLogResponse]` (`200`) | Filters by `plot_id` & plot `history_visibility` (`ADMIN` or owner sees all; `PRIVATE_ALL` hides all; `SELECTIVE` checks `is_public`; `PUBLIC_ALL` checks `is_public`) |
+| 7 | `POST /api/v1/logs` (`main.py:272`) | `verify_plot_ownership_or_admin` | `ActivityLogCreate` + `X-Actor-Name` | `ActivityLogResponse` (`201`, `403`, `404`) | Creates `log-{ms}` with `likes=0` |
+| 8 | `PATCH /api/v1/logs/{log_id}/visibility` (`main.py:299`) | `verify_plot_ownership_or_admin` | `ActivityLogVisibilityUpdate` (`is_public: bool`) | `ActivityLogResponse` (`200`, `403`, `404`) | Toggles `log["is_public"]` |
+| 9 | `DELETE /api/v1/logs/{log_id}` (`main.py:320`) | `verify_plot_ownership_or_admin` | Path `log_id` | `ActivityLogDeleteResponse` (`200`, `403`, `404`) | Deletes from `LOGS_DB` |
+| 10 | `POST /api/v1/issues` (`main.py:362`) | `X-Actor-Role`, `X-Actor-Name` | `IssueReportCreate` | `IssueReportResponse` (`201`, `422`) | If `target_audience=="GROUP_ORG"` and (`farmer` or `"ต้นกล้า"` in `issue_type`), requires non-empty `photo_url` (`422`); sets `status="รอดำเนินการ"`, `escalated_to_president=False` |
+| 11 | `GET /api/v1/issues` (`main.py:509`) | None | `Query: target_audience?: str` | `List[IssueReportResponse]` (`200`) | Filters by `target_audience` unless `"ALL"` |
+| 12 | `PATCH /api/v1/issues/{issue_id}/status` (`main.py:412`) | `normalize_role_tier` != `farmer` | `IssueStatusUpdate` (`รอดำเนินการ\|กำลังตรวจสอบ\|แก้ไขแล้ว`) | `IssueReportResponse` (`200`, `403`, `404`) | If `escalated_to_president` and `status=="แก้ไขแล้ว"`, requires `president` (incl. `vice_president`) or `admin` |
+| 13 | `PATCH /api/v1/issues/{issue_id}/escalate` (`main.py:444`) | `normalize_role_tier` != `farmer` | Path `issue_id`, `X-Actor-Name` | `IssueReportResponse` (`200`, `403`, `404`) | Sets `escalated_to_president=True`, `escalated_by`, `status="กำลังตรวจสอบ"` |
+| 14 | `GET /api/v1/dashboard/executive` (`main.py:469`) | `normalize_role_tier` in `("president","admin")` | None | `ExecutiveDashboardResponse` (`200`, `403`) | Aggregates `PLOTS_DB` area and `ISSUES_DB` counts (`total_members` hardcoded `28`) |
+| 15 | `GET /api/v1/pins` (`main.py:587`) | None | `Query: category?, approval_status?` | `List[ServicePinResponse]` (`200`) | Filters `PINS_DB` |
+| 16 | `POST /api/v1/pins` (`main.py:604`) | `can_actor_approve_pins` (`admin`, `president`, `org_member`) | `ServicePinCreate` + `X-Actor-Role`, `X-Actor-Name` | `ServicePinResponse` (`201`) | **Auto-approves** (`APPROVED`) if caller is `admin`/`president`/`org_member`; only `FARMER` gets `PENDING` |
+| 17 | `PATCH /api/v1/pins/{pin_id}/approval` (`main.py:632`) | `can_actor_approve_pins` | `ServicePinApprovalUpdate` (`APPROVED\|PENDING\|REJECTED`) | `ServicePinResponse` (`200`, `403`, `404`) | Updates `approval_status` and `approved_by` |
+| 18 | `DELETE /api/v1/pins/{pin_id}` (`main.py:656`) | `can_actor_approve_pins` | Path `pin_id` | `{"deleted": True, "pin_id": str}` (`200`, `403`, `404`) | Deletes from `PINS_DB` |
+
+---
+
+### 1.5 Runtime Environment Check (Read-Only)
+
+- **Port 3000 (`next dev`)**: **Not running**. `netstat -ano | Select-String ":3000|:8000"` and `Get-NetTCPConnection -LocalPort 3000,8000` returned empty; `Invoke-WebRequest http://127.0.0.1:3000` failed (`Unable to connect to the remote server`).
+- **Port 8000 (FastAPI `uvicorn`)**: **Not running**. `Invoke-WebRequest http://127.0.0.1:8000/health/live` failed (`Unable to connect to the remote server`).
+- **Running Processes**: `Get-Process -Name node, python*` returned empty.
+- **Node.js / npm**: `node v24.20.0`, `npm 11.19.0`; `เวอร์ชันใหม่_NextJS_FastAPI/frontend/node_modules` exists.
+- **Python**: `where python` shows `C:\Python314\python.exe` and `C:\Windows\py.exe`, and `backend/__pycache__/main.cpython-314.pyc` confirms Python 3.14 was used outside the sandbox. However, executing `python`, `C:\Python314\python.exe`, or `cmd /c python` inside this tool sandbox returned `Access is denied` (`UnauthorizedAccessException`), and `fs.existsSync('C:\\Python314\\python.exe')` returned `false` (sandbox restriction). No `.venv` / `venv` exists in the repository.
 
 ---
 
 ## 2. Logic Chain
 
-```
-[Observation 1: LocalStorage has 'thunglom_posts_v2' backed by 'knowledgePosts' in data.js]
-  │
-  ├──> [Deduction 1: We must maintain 'thunglom_posts_v2' as the single source of truth for discussion posts]
-  │      - Modifying or renaming this key would break cross-page consistency with checklists.html.
-  │      - Upgrading the schema of objects inside 'knowledgePosts' ensures compatibility across all pages.
-  │
-[Observation 2: User model in auth.js tracks currentUser; 28 members are in communityRoster]
-  │
-  ├──> [Deduction 2: Profile information (Name, Role, Farm Location, Avatar) can be dynamically unified]
-  │      - currentUser provides active user ID, email, role, and fullName.
-  │      - communityRoster provides plotName (farm location), riceVariety, and memberCode.
-  │      - A helper function `getUserProfileMeta(userIdOrName)` can cross-reference both datasets.
-  │
-[Observation 3: Requirement R2 demands Facebook-style discussion feed in community.html]
-  │
-  ├──> [Deduction 3: community.html must be redesigned to feature the Facebook-style Feed as its primary view]
-  │      - The existing 28-member roster and CSV export are valuable and must not be discarded.
-  │      - Coexistence Strategy: Introduce a clean top-level view toggle (Tab 1: "กระดานสนทนาชุมชน (Facebook Feed)", Tab 2: "ทำเนียบไร่นาสมาชิก (28 คน) & ตัวเช็คประวัติ").
-  │      - This satisfies R2 completely while ensuring 100% regression safety for existing features.
-  │
-[Observation 4: Requirement R2 & R4 require image attachments, mock avatars, and realistic sample photos]
-  │
-  ├──> [Deduction 4: Media persistence requires size discipline to respect LocalStorage quota (~5MB ceiling)]
-  │      - Storing uncompressed 4MB camera uploads directly in LocalStorage will throw `QuotaExceededError`.
-  │      - Solution: An in-browser Canvas resizer (max 800px width/height, 0.75 quality JPEG) compresses uploads to ~40–60KB before saving as Data URL.
-  │      - Additionally, a curated preset gallery of agricultural images (paddy field, golden ears, pest roguing, tractor, harvester) allows 1-click sample image selection.
-```
+1. **Why R1–R5 cannot rely on current backend as-is**:
+   - From Obs 1.2, `backend/main.py` has no disk/DB persistence and its seed IDs (`plot-01`, `TL-PRE-01`) mismatch `thunglom.ts` (`PLOT-101-A`, `M-101`). Meanwhile `ThungLomContext.tsx` never hydrates from FastAPI GET endpoints and only invokes 6 of 18 backend routes (`POST /plots`, `PATCH /plots/{id}/manual-size`, `PATCH /plots/{id}/privacy`, `PATCH /logs/{id}/visibility`, `POST /issues`, `POST /pins`, `PATCH /pins/{id}/approval`).
+2. **Exact R1 Gaps (Service Pins)**:
+   - Obs 1.4 (#16): `create_service_pin` auto-approves pins for `MEMBER`, `PRESIDENT`, `VICE_PRESIDENT`, `ADMIN` (`approval_status = "APPROVED"`). R1 explicitly requires every newly created pin to enter status `"รอตรวจสอบ"` (`PENDING` / `รอตรวจสอบ`), remain visible on the map as a circular marker in `"รอตรวจสอบ"` state, and transition to `"ยืนยันแล้ว"` (`APPROVED` / `ยืนยันแล้ว`) only after a separate verification call by an eligible reviewer (`MEMBER`, `PRESIDENT`, `VICE_PRESIDENT` — and optionally `ADMIN`).
+   - Also `ServicePinApprovalUpdate` / `ServicePinResponse` use `"APPROVED" | "PENDING" | "REJECTED"` without Thai status labels (`"รอตรวจสอบ"` / `"ยืนยันแล้ว"`), and `DELETE /api/v1/pins/{pin_id}` is never called by frontend (`VillageServicePinsPanel.tsx:185`).
+3. **Exact R2 Gaps (Issue Progress Stepper, Group Member Review & Auto/Manual Escalation)**:
+   - Obs 1.4 (#10, #12, #13): `IssueReportCreate` and `IssueReportResponse` lack:
+     - Explicit workflow stage / stepper field (e.g., `workflow_stage`: submitted → group member reviewed → escalated to president & vice president → in progress → resolved).
+     - Group member review tracking (`group_reviewed: bool`, `group_reviewed_by`, `group_reviewed_at`, `group_review_note`) mandatory **before** forwarding to president & vice president.
+     - Forwarding mode fields (`escalation_mode: Literal["AUTO", "MANUAL"]`, `forward_to_executives: bool` / manual confirmation state). Currently `escalate_issue_to_president` (`main.py:449`) does not enforce prior group-member review or support Auto vs Manual semantics, and `update_issue_status` (`main.py:422`) lets `MEMBER` skip straight to `"แก้ไขแล้ว"` when unescalated, whereas R2 states president, vice president, and admin update progress after escalation/routing.
+     - Frontend `handleUpdateIssueStatus` and `handleEscalateIssueToPresident` (`ThungLomContext.tsx:740-781`) do not call backend at all.
+4. **Exact R3 Gaps (Rice Variety Request -> Dual Approval by President & Vice President -> Admin Add)**:
+   - Obs 1.2 & 1.4: Zero rice variety tables, schemas, or endpoints exist in `backend/main.py` or `backend/schemas.py`. Frontend hardcodes `RD43`, `KDML105`, `RD6`, `RD79`, `RICEBERRY` across 6+ components.
+   - Obs 1.3: `normalize_role_tier` (`main.py:355-356`) merges `"president"` and `"vice_president"` into `"president"`. For R3 dual approval, backend **must** check exact roles `PRESIDENT` vs `VICE_PRESIDENT` independently so one cannot satisfy both approvals.
+   - Required endpoints/models:
+     - `RICE_VARIETIES` store (seeded with `RD43`, `KDML105`, `RD6`, `RD79`, `RICEBERRY`) + `GET /api/v1/rice-varieties`.
+     - `RICE_VARIETY_REQUESTS` store + `GET/POST /api/v1/rice-variety-requests`.
+     - Approval endpoint (`PATCH /api/v1/rice-variety-requests/{id}/approve`) enforcing distinct `PRESIDENT` and `VICE_PRESIDENT` sign-off (`president_approved`, `vice_president_approved`).
+     - Admin publish endpoint (`POST /api/v1/rice-variety-requests/{id}/publish` or `add`) enforcing `ADMIN` role AND blocking (`400`/`403`/`409`) unless BOTH `president_approved` and `vice_president_approved` are `True`.
+5. **Exact R4 Gaps (Plot Checklists per Member & Plot with `PRIVATE`, `GROUP_ONLY`, `PUBLIC` 3-Tier Sharing)**:
+   - Obs 1.4 (#6–#9) & 1.3:
+     - Current backend uses `HistoryVisibilityMode = "PUBLIC_ALL" | "PRIVATE_ALL" | "SELECTIVE"` + `is_public: bool`. There is **no `GROUP_ONLY`** tier distinguishing logged-in group members/farmers/executives (`FARMER`, `MEMBER`, `PRESIDENT`, `VICE_PRESIDENT`, `ADMIN`) from `PUBLIC`/guest viewers!
+     - `GET /api/v1/logs` filters only by `plot_id` (not `member_id`), and defaults `x_actor_member_code="TL-PRE-01"`, leaking `plot-01`/`plot-02` private logs to unauthenticated callers.
+     - `PATCH /api/v1/plots/{plot_id}/manual-size` (`main.py:212`) only checks `if role_upper == "FARMER"`, inadvertently allowing `MEMBER`/`PRESIDENT`/`VICE_PRESIDENT` to edit another owner's plot size; and `ThungLomContext.tsx` does not sync `handleAddActivityLog` (`POST /api/v1/logs`) or `handleToggleLogDone` (`PATCH /api/v1/logs/{id}` missing entirely).
+6. **Exact R5 Gaps (Backend-Frontend Sync & Durable Storage)**:
+   - `backend/main.py` needs durable storage (e.g., SQLite via Python stdlib `sqlite3` or JSON persistence file in `backend/`, plus updated `init_database.sql` for PostgreSQL parity), unified seed IDs matching `thunglom.ts`, and `ThungLomApiClient` methods for all new/missing endpoints (`GET` hydration, logs CRUD/toggle, issues status/review/escalate, pins delete, rice varieties & requests).
 
 ---
 
 ## 3. Caveats
 
-1. **LocalStorage Capacity**: Browsers enforce a strict 5MB to 10MB quota per origin. All attached images must be compressed before writing to `thunglom_posts_v2`. Uncompressed raw camera files will exhaust storage.
-2. **Tab Synchronization**: If a user creates a post in one browser tab, other open tabs will only reflect the change upon refresh unless a `window.addEventListener('storage', ...)` listener or reactive polling is implemented.
-3. **Mock Identity Scope**: In this client-side demo, all 5 core users use password `"password123"`. The quick account switcher is intended for reviewers to simulate multi-user conversations (e.g. President posts, VP comments, Farmer asks).
+- Because `C:\Python314\python.exe` returned `Access is denied` inside the agent sandbox, Python package versions installed globally (`fastapi`, `uvicorn`, `pydantic`, `pytest`) and live `uvicorn` startup could not be executed inside this sandbox; observations on Python version (`3.14`) rely on `where python` and `__pycache__/*.cpython-314.pyc`.
+- `เวอร์ชันใหม่_NextJS_FastAPI/frontend/src/components/UnifiedVillageGisMap.tsx` and `ServicePinsLeafletMap.tsx` were not read in full (handled by Explorer 1); only rice-variety/API references were grepped across `frontend/src/`.
+- No source files were modified; all observations reflect the repository state at `2026-11-21T07:08:00Z`.
 
 ---
 
-## 4. Conclusion & Recommended Architecture
+## 4. Conclusion
 
-### 4.1 Upgraded Data Models
-
-#### 4.1.1 Enhanced Post Model (`thunglom_posts_v2`)
-Each element in `knowledgePosts` should conform to this extended specification:
-
-```typescript
-interface CommunityPost {
-  id: string;               // e.g. "post-01", "post-" + Date.now()
-  authorId: string;         // e.g. "usr-president", "usr-vp", "M-02"
-  author: string;           // Display name e.g. "นายอานุก"
-  authorRole: string;       // "PRESIDENT" | "VICE_PRESIDENT" | "MEMBER" | "FARMER" | "ADMIN"
-  roleBadge: string;        // "ประธานกลุ่ม" | "รองประธาน" | "สมาชิกกลุ่ม (1/5)" | "เกษตรกร (1/20)"
-  farmLocation: string;     // e.g. "ทุ่งล้อมเหนือ ม.9 (แปลงต้นแบบ 18.5 ไร่)"
-  authorAvatar: string;     // Data URL, SVG, or high-res portrait URL
-  date: string;             // Display date e.g. "28 ต.ค. 2569 • 09:30 น."
-  timestamp: number;        // Epoch millis for sorting (Date.now())
-  category: string;         // "เมล็ดพันธุ์ & เทคนิค" | "โรคและศัตรูพืช" | "ราคา & ตลาด" | "เครื่องจักร" | "ประกาศกลุ่ม"
-  topic?: string;           // Legacy topic title support for checklists.html compatibility
-  content: string;          // Main post text body
-  image?: string | null;    // Attached photo (Compressed Data URL or curated preset URL)
-  likes: number;            // Total like count
-  likedBy: string[];        // Array of user IDs who liked (e.g. ["usr-president", "usr-vp"])
-  comments: CommunityComment[]; // Threaded comments
-}
-
-interface CommunityComment {
-  id: string;               // e.g. "comment-" + Date.now()
-  authorId: string;         // User ID of commenter
-  author: string;           // Display name
-  authorRole: string;       // Role identifier
-  roleBadge: string;        // Badge string
-  farmLocation: string;     // e.g. "คลองซอย 2 ม.9"
-  authorAvatar: string;     // Avatar Data URL or SVG
-  content: string;          // Comment text body
-  date: string;             // Thai formatted timestamp
-  timestamp: number;        // Epoch millis
-  likes: number;            // Comment like count
-  likedBy: string[];        // User IDs who liked comment
-}
-```
-
-#### 4.1.2 Backward Compatibility & Sanitization
-In `js/data.js` inside `initLocalStorage()`:
-```javascript
-// Ensure existing posts in localStorage receive defaults without crashing:
-knowledgePosts.forEach(post => {
-  if (!Array.isArray(post.comments)) post.comments = [];
-  if (!Array.isArray(post.likedBy)) post.likedBy = [];
-  if (!post.farmLocation) post.farmLocation = "บ้านทุ่งล้อม ม.9";
-  if (!post.category) post.category = "เมล็ดพันธุ์ & เทคนิค";
-  if (!post.authorAvatar) post.authorAvatar = getFarmerAvatar(post.authorRole || 'FARMER');
-  if (typeof post.likes !== 'number') post.likes = 0;
-});
-```
-
----
-
-### 4.2 UI/UX Architecture Map for `community.html`
-
-```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ TOP APP NAVIGATION BAR (Sticky, Header, Current User Avatar & Logout)        │
-└──────────────────────────────────────────────────────────────────────────────┘
-                                      │
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ QUICK ACCOUNT SWITCHER BAR (Simulate Multi-User Dialogue with 1 Click)       │
-│ [👑 ประธาน: อานุก]  [🛡️ รองประธาน: วัชรา]  [🌾 สมาชิก: สมศักดิ์]  [👨‍🌾 เกษตรกร: คำพัน]  │
-└──────────────────────────────────────────────────────────────────────────────┘
-                                      │
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ VIEW NAVIGATION TABS                                                         │
-│ [📰 กระดานสนทนาชุมชน (Facebook Feed)]      [👥 ทำเนียบไร่นาสมาชิก (28 คน)]     │
-└──────────────────────────────────────────────────────────────────────────────┘
-                                      │
-     ┌────────────────────────────────┴────────────────────────────────┐
-     ▼ (Tab 1 Active)                                                  ▼ (Tab 2 Active)
-┌───────────────────────────────────────────┐             ┌─────────────────────────┐
-│ 1. CREATE POST CARD (Facebook-style)      │             │ 1. Total Metrics & 5    │
-│    - Current user avatar & role badge     │             │    Personnel Boxes      │
-│    - "คุณกำลังคิดอะไรอยู่?..." Textarea   │             │ 2. Category Filter Pills│
-│    - Category selector pills              │             │ 3. Search & 28-Member   │
-│    - Media attachment bar:                │             │    Table with History & │
-│      [📷 แนบรูปภาพ] [🖼️ เลือกภาพตัวอย่าง] │             │    Sale Check Buttons   │
-│    - Live Image Preview with remove (✕)   │             │ 4. Excel CSV Exporter   │
-│    - [ โพสต์สู่ชุมชน ] Action Button     │             └─────────────────────────┘
-├───────────────────────────────────────────┤
-│ 2. FEED FILTER & SEARCH BAR               │
-│    - Search posts by keyword or author    │
-│    - Category chips (ทั้งหมด, เมล็ดพันธุ์, │
-│      โรคข้าว, เครื่องจักร, ประกาศกลุ่ม)   │
-│    - Sort by: "ล่าสุด" vs "ยอดนิยม"      │
-├───────────────────────────────────────────┤
-│ 3. INTERACTIVE FEED STREAM (Post Cards)   │
-│    ┌─────────────────────────────────┐    │
-│    │ POST CARD #1 (e.g. Anuk)        │    │
-│    │ - Author Avatar + Role Badge    │    │
-│    │ - Farm Location & Timestamp     │    │
-│    │ - Category Tag                  │    │
-│    │ - Post Content & Topic          │    │
-│    │ - High-Res Image (Click to Zoom)│    │
-│    │ - Engagement Stats (👍 24, 💬 3) │    │
-│    │ - Action Buttons:               │    │
-│    │   [👍 ถูกใจ] [💬 แสดงความเห็น] │    │
-│    │   [🔗 แชร์ลิงก์]                │    │
-│    │ ─────────────────────────────── │    │
-│    │ COMMENTS SECTION:               │    │
-│    │ • Comment 1 (Watchara + Avatar) │    │
-│    │ • Comment 2 (Khampan + Avatar)  │    │
-│    │ • Write Comment Input Box + Send│    │
-│    └─────────────────────────────────┘    │
-└───────────────────────────────────────────┘
-```
-
----
-
-### 4.3 Realistic Mock Image Presets & Farmer Avatars
-
-To satisfy Requirement R4, the implementation should incorporate:
-
-1. **Pre-Loaded Sample Rice Farm Images**:
-   - `PADDY_GREEN`: Lush green rice field during vegetative stage
-   - `RICE_EARS_GOLD`: Close-up of golden ripe panicles ready for harvest
-   - `ROGUING_INSPECTION`: Farmer inspecting purity and removing off-types (Roguing)
-   - `DISEASE_LEAF_BLAST`: Close-up leaf examination for brown spot / blast diagnosis
-   - `TRACTOR_FIELD`: Tractor with rotary tiller leveling soil with laser guide
-   - `SUCTION_TRUCK`: Community high-pressure grain suction truck in operation
-   *Implementation Note*: Provide both high-fidelity SVG vector illustration Data URLs and verified Unsplash direct CDN photography URLs, guaranteeing fallback display without network dependence.
-
-2. **Farmer Role Avatars**:
-   - Distinct, colorful border badges around avatars:
-     - President: Amber gold `#d97706` ring with `👑` crown indicator
-     - Vice President: Emerald green `#059669` ring with `🛡️` shield indicator
-     - Member: Teal blue `#0d9488` ring with `🌾` rice stalk indicator
-     - Farmer: Sky blue `#0284c7` ring with `👨‍🌾` farmer indicator
-     - Admin: Slate dark `#334155` ring with `⚙️` gear indicator
-
----
-
-### 4.4 Client-Side Image Resizer Specification
-
-To prevent LocalStorage overflow, any user-uploaded image must pass through a lightweight canvas downscaler before being stored:
-
-```javascript
-function compressImageFile(file, maxWidth = 800, maxHeight = 600, quality = 0.75) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        let width = img.width;
-        let height = img.height;
-        if (width > height) {
-          if (width > maxWidth) {
-            height = Math.round((height * maxWidth) / width);
-            width = maxWidth;
-          }
-        } else {
-          if (height > maxHeight) {
-            width = Math.round((width * maxHeight) / height);
-            height = maxHeight;
-          }
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.onerror = reject;
-      img.src = e.target.result;
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-```
+The existing FastAPI backend (`เวอร์ชันใหม่_NextJS_FastAPI/backend/main.py`, `schemas.py`) is an in-memory v2.2.0 prototype with 18 endpoints that is only partially wired to `ThungLomContext.tsx`, lacks disk/SQL persistence, uses mismatched seed IDs, and has a default `X-Actor-Member-Code: TL-PRE-01` bypass. To satisfy R1–R5, the implementation phase must:
+1. Add durable persistence (SQLite/JSON in `backend/` with optional PostgreSQL DDL updates in `init_database.sql`) and align seed IDs/records with `thunglom.ts`.
+2. Fix header auth defaults (default guest/public actor instead of `TL-PRE-01`) and separate `PRESIDENT` vs `VICE_PRESIDENT` in role checks.
+3. Update R1 (`/api/v1/pins` POST to start as `PENDING`/`รอตรวจสอบ` without auto-approve, plus verification endpoint/rules for `MEMBER`/`PRESIDENT`/`VICE_PRESIDENT`).
+4. Extend R2 (`/api/v1/issues` schemas & endpoints for progress stepper stages, mandatory group-member review before escalation, `AUTO`/`MANUAL` forwarding modes, and executive/admin status updates).
+5. Build R3 (`/api/v1/rice-varieties` and `/api/v1/rice-variety-requests` with strict dual-approval by both `PRESIDENT` and `VICE_PRESIDENT` before `ADMIN` can publish to active varieties).
+6. Extend R4 (`PRIVATE` / `GROUP_ONLY` / `PUBLIC` visibility enforcement across `PUBLIC`/guest vs group roles vs owner/`ADMIN`, `member_id` & `plot_id` filtering, and `POST`/`PATCH`/`DELETE` log sync including `done` toggle).
 
 ---
 
 ## 5. Verification Method
 
-To verify the completed community feed implementation independently:
-
-1. **Feed Rendering Test**:
-   - Open `community.html` in browser.
-   - Verify that starter posts from `defaultKnowledgePosts` render as Facebook-styled cards containing:
-     - Author avatar image
-     - Author name and role badge (e.g. `👑 ประธานกลุ่ม`)
-     - Farm location (e.g. `📍 ทุ่งล้อมเหนือ ม.9`)
-     - Date/time stamp
-     - Formatted text body
-     - Attached crop image preview
-     - Reaction stats and comment list
-
-2. **Post Creation & Persistence Test**:
-   - Write a new post in the Create Post card.
-   - Click "🖼️ เลือกภาพตัวอย่าง" and pick a sample farm image.
-   - Select a category (e.g. "โรคและศัตรูพืช") and click "โพสต์สู่ชุมชน".
-   - Confirm the new post appears immediately at the top of the feed with the active user's avatar and farm location.
-   - Refresh the browser page (`F5`) and verify the post persists from LocalStorage (`thunglom_posts_v2`).
-
-3. **Reactions (Likes) Toggle Test**:
-   - Click the "👍 ถูกใจ" button on any post.
-   - Verify the like counter increments and button enters active state.
-   - Click "👍 ถูกใจ" again and verify counter decrements (unlike toggle).
-   - Verify state persists across page reload.
-
-4. **Comments & Replies Test**:
-   - In the comment input box under a post, type: `"ทดสอบแสดงความคิดเห็นจากเกษตรกร"` and click "ส่ง".
-   - Verify the comment appears immediately with the commenter's avatar, name, and farm location.
-   - Verify the post's comment count increments by 1.
-   - Refresh the page and confirm the comment remains under the post.
-
-5. **Multi-User Role Switching Test**:
-   - Click "สลับผู้ใช้งาน: 🛡️ รองประธาน (วัชรา)" in the quick switch bar.
-   - Post a comment on the same post.
-   - Verify the comment displays Vice President Watchara's name, badge, and farm location (`คลองซอย 2 ม.9`).
-
-6. **Regression Proofing**:
-   - Click the "👥 ทำเนียบไร่นาสมาชิก (28 คน)" tab in `community.html`.
-   - Confirm all 28 rows, group filter buttons, search input, member history modal, and CSV export function without errors.
-   - Navigate to `checklists.html` and verify `renderKnowledgeSharingSection()` continues to function without console errors.
-
-7. **Invalidation Conditions**:
-   - Any `QuotaExceededError` thrown when uploading images.
-   - Disappearance of posts or comments upon browser reload.
-   - Missing author role badge, avatar, or farm location on posts/comments.
-   - Broken links or JavaScript errors on `community.html`, `index.html`, or `checklists.html`.
+1. **Inspect backend files directly**:
+   - `เวอร์ชันใหม่_NextJS_FastAPI/backend/main.py` (lines 1–673)
+   - `เวอร์ชันใหม่_NextJS_FastAPI/backend/schemas.py` (lines 1–169)
+   - `เวอร์ชันใหม่_NextJS_FastAPI/init_database.sql` (lines 1–155)
+   - `เวอร์ชันใหม่_NextJS_FastAPI/frontend/src/types/thunglom.ts` (lines 612–917)
+   - `เวอร์ชันใหม่_NextJS_FastAPI/frontend/src/context/ThungLomContext.tsx` (lines 131–832)
+2. **Check localhost runtime (from host/terminal)**:
+   - `netstat -ano | Select-String ":3000|:8000"`
+   - `Invoke-WebRequest http://127.0.0.1:8000/health/live` and `http://127.0.0.1:3000`
+3. **Project verification commands (post-implementation)**:
+   - `npm --prefix "d:\งานred\ออกเเบบงาน\เวอร์ชันใหม่_NextJS_FastAPI\frontend" run typecheck`
+   - `node tests/test-runner.js`
+   - FastAPI `TestClient` / HTTP endpoint checks verifying status codes (`200`, `201`, `403`, `409`, `422`), RBAC enforcement (`PRESIDENT` + `VICE_PRESIDENT` dual approval), and `PRIVATE`/`GROUP_ONLY`/`PUBLIC` isolation.
+4. **Invalidation conditions**:
+   - Any external startup of `uvicorn` on `:8000` or `next dev` on `:3000` after `2026-11-21T07:08:00Z` invalidates Section 1.5 runtime status.

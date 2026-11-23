@@ -1,15 +1,17 @@
-# Progress Heartbeat — teamwork_explorer_survey_1
+# Progress — Explorer 1 (Frontend Next.js Survey)
 
-Last visited: 2026-10-29T14:08:00Z
+Last visited: 2026-11-21T07:12:00Z
 
-## Status
-- [x] Initialized DISPATCH.md and BRIEFING.md
-- [x] Read ORIGINAL_REQUEST.md
-- [x] Catalog codebase directory structure and map files
-- [x] Analyze index.html and gis.html
-- [x] Analyze JS and CSS map components (Leaflet, plot loading, styling, events)
-- [x] Investigate plot color customization (fill/stroke) across map and UI
-- [x] Investigate view toggle control ("แปลงนาทั้งหมดในชุมชน" vs "แปลงนาของฉัน")
-- [x] Investigate owner profile card/badge on hover/click
-- [x] Synthesize findings into handoff.md
-- [x] Notify orchestrator
+- [x] Read `ORIGINAL_REQUEST.md`, `GEMINI.md`, `AGENTS.md`
+- [x] Update `DISPATCH.md` and `BRIEFING.md`
+- [x] List directory structure of `เวอร์ชันใหม่_NextJS_FastAPI/frontend` and root workspace
+- [x] Read `package.json`, `tsconfig.json`, `next.config.*`
+- [x] Read `ThungLomContext` and types/API clients
+- [x] Inspect `UnifiedVillageGisMap.tsx` and `app/page.tsx` (R1)
+- [x] Inspect `app/reports/page.tsx` (R2)
+- [x] Inspect rice variety definitions/dropdowns/filters across codebase (R3)
+- [x] Inspect `app/checklists/page.tsx` (R4)
+- [x] Inspect remaining pages (`community`, `login`, `weather`, `certificate`, `gis`, `pins`, `smart-engine`)
+- [x] Inspect remaining components (`CommunityRosterPanel`, `InteractiveSatelliteMap`, `SaleCertificatePanel`, `ServicePinsLeafletMap`, `VillageServicePinsPanel`, `WeatherMarketPanel`)
+- [x] Check root legacy files / `tests/` interaction and run `typecheck` baseline
+- [x] Write `handoff.md` and notify parent

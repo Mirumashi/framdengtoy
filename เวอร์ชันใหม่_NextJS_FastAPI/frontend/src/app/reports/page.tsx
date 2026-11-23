@@ -1,18 +1,42 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
+  Edit3,
+  Folder,
+  FolderOpen,
   Forward,
   MapPin,
+  MessageSquare,
+  Send,
+  ShieldAlert,
+  ShieldCheck,
+  Star,
   Wrench,
+  X,
 } from 'lucide-react';
 import AppShell from '../../components/AppShell';
 import { useThungLom } from '../../context/ThungLomContext';
-import { IssueTargetAudience } from '../../types/thunglom';
+import {
+  EscalationMode,
+  ISSUE_WORKFLOW_STAGES,
+  IssueOrSystemFeedbackReport,
+  IssueStatus,
+  IssueTargetAudience,
+  MAP_ALERT_VISIBILITY_META,
+  MapAlertVisibility,
+  canEscalateIssue,
+  canReviewIssueAsMember,
+  canUpdateIssueStatus,
+  normalizeIssueWorkflowStage,
+} from '../../types/thunglom';
 
 function makeIssueSampleSvg(bg1: string, bg2: string, title: string, subtitle: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
@@ -30,7 +54,17 @@ const ISSUE_SAMPLE_PHOTOS = {
   SEEDLING: makeIssueSampleSvg('#065f46', '#10b981', 'ภาพแปลงขอรับต้นกล้าสนับสนุน', 'พื้นที่นาเตรียมพร้อมรอรับต้นกล้าพันธุ์ดี ม.9'),
 };
 
-type StatusFilter = 'ALL' | 'PENDING' | 'REVIEWING' | 'RESOLVED' | 'ESCALATED';
+const STARRED_STORAGE_KEY = 'thunglom_starred_issues_v1';
+
+type StatusFilter = 'ALL' | 'PENDING' | 'REVIEWING' | 'RESOLVED' | 'ESCALATED' | 'STARRED';
+
+interface PendingActionConfirm {
+  issueId: string;
+  issueTitle: string;
+  actionLabel: string;
+  warningText: string;
+  onConfirm: () => Promise<void> | void;
+}
 
 export default function IssueReportsPage() {
   const {
@@ -38,8 +72,12 @@ export default function IssueReportsPage() {
     plots,
     selectedPlot,
     issueReports,
+    setStatusBanner,
     handleSubmitIssueReport,
+    handleMemberReviewIssue,
     handleUpdateIssueStatus,
+    handleEditIssueDetails,
+    handleAddIssueReply,
     handleEscalateIssueToPresident,
   } = useThungLom();
 
@@ -50,7 +88,29 @@ export default function IssueReportsPage() {
   const [issueDetail, setIssueDetail] = useState<string>('');
   const [issueSolution, setIssueSolution] = useState<string>('');
   const [issuePhotoUrl, setIssuePhotoUrl] = useState<string>('');
+  const [issueEscalationMode, setIssueEscalationMode] = useState<EscalationMode>('MANUAL');
+  const [issueMapVisibility, setIssueMapVisibility] = useState<MapAlertVisibility>('MEMBERS');
   const [formError, setFormError] = useState<string>('');
+
+  // สถานะเปิด-ปิดแฟ้มแต่ละรายการ (Accordion Folder UI)
+  const [openFolderIds, setOpenFolderIds] = useState<Record<string, boolean>>({});
+  // ติดดาวติดตามปัญหาแยกรายผู้ใช้งาน
+  const [starredIds, setStarredIds] = useState<string[]>([]);
+  // โหมดแก้ไขรายละเอียดแฟ้มปัญหา
+  const [editingIssueId, setEditingIssueId] = useState<string | null>(null);
+  const [editDetailDraft, setEditDetailDraft] = useState<string>('');
+  const [editSolutionDraft, setEditSolutionDraft] = useState<string>('');
+  const [editSeverityDraft, setEditSeverityDraft] = useState<string>('');
+  const [editMapVisibilityDraft, setEditMapVisibilityDraft] = useState<MapAlertVisibility>('MEMBERS');
+  // กล่องแจ้งเตือนยืนยันก่อนดำเนินการ
+  const [pendingConfirm, setPendingConfirm] = useState<PendingActionConfirm | null>(null);
+
+  // สถานะคัดกรองรายรายการ
+  const [reviewModeByIssue, setReviewModeByIssue] = useState<Record<string, EscalationMode>>({});
+  const [reviewNoteByIssue, setReviewNoteByIssue] = useState<Record<string, string>>({});
+  const [manualConfirmByIssue, setManualConfirmByIssue] = useState<Record<string, boolean>>({});
+  const [solutionDraftByIssue, setSolutionDraftByIssue] = useState<Record<string, string>>({});
+  const [replyDraftByIssue, setReplyDraftByIssue] = useState<Record<string, string>>({});
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [audienceFilter, setAudienceFilter] = useState<'ALL' | IssueTargetAudience>('ALL');
@@ -61,9 +121,53 @@ export default function IssueReportsPage() {
     }
   }, [selectedPlot?.id]);
 
-  const isOrgMember = activeActor.role === 'MEMBER';
+  // โหลดรายการที่ติดดาวของผู้ใช้ปัจจุบัน
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(`${STARRED_STORAGE_KEY}_${activeActor.userId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setStarredIds(parsed);
+        else setStarredIds([]);
+      } else {
+        setStarredIds([]);
+      }
+    } catch {
+      setStarredIds([]);
+    }
+  }, [activeActor.userId]);
+
+  const toggleStarIssue = (issueId: string, issueTitle: string) => {
+    setStarredIds((prev) => {
+      const exists = prev.includes(issueId);
+      const next = exists ? prev.filter((id) => id !== issueId) : [...prev, issueId];
+      try {
+        window.localStorage.setItem(
+          `${STARRED_STORAGE_KEY}_${activeActor.userId}`,
+          JSON.stringify(next)
+        );
+      } catch {
+        // ignore storage error
+      }
+      setStatusBanner(
+        exists
+          ? `ยกเลิกการติดดาวติดตาม "${issueTitle}" แล้ว`
+          : `ติดดาวติดตามปัญหา "${issueTitle}" เรียบร้อยแล้ว`
+      );
+      return next;
+    });
+  };
+
+  const toggleFolder = (issueId: string) => {
+    setOpenFolderIds((prev) => ({
+      ...prev,
+      [issueId]: !prev[issueId],
+    }));
+  };
+
+  const isMemberReviewer = canReviewIssueAsMember(activeActor);
+  const isEscalator = canEscalateIssue(activeActor);
   const isExecutive = ['PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(activeActor.role);
-  const canTriage = isOrgMember || isExecutive;
 
   const selectedSourcePlot = useMemo(
     () => plots.find((p) => p.id === issuePlotId) ?? selectedPlot,
@@ -78,12 +182,14 @@ export default function IssueReportsPage() {
       ).length,
       resolved: issueReports.filter((i) => i.status === 'แก้ไขแล้ว').length,
       escalated: issueReports.filter((i) => Boolean(i.escalatedToPresident)).length,
+      starred: issueReports.filter((i) => starredIds.includes(i.id)).length,
     };
-  }, [issueReports]);
+  }, [issueReports, starredIds]);
 
   const filteredIssues = useMemo(() => {
     return issueReports.filter((item) => {
       if (audienceFilter !== 'ALL' && item.targetAudience !== audienceFilter) return false;
+      if (statusFilter === 'STARRED' && !starredIds.includes(item.id)) return false;
       if (statusFilter === 'PENDING' && item.status !== 'รอดำเนินการ') return false;
       if (
         statusFilter === 'REVIEWING' &&
@@ -95,7 +201,7 @@ export default function IssueReportsPage() {
       if (statusFilter === 'ESCALATED' && !item.escalatedToPresident) return false;
       return true;
     });
-  }, [issueReports, audienceFilter, statusFilter]);
+  }, [issueReports, audienceFilter, statusFilter, starredIds]);
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -110,6 +216,13 @@ export default function IssueReportsPage() {
     reader.readAsDataURL(file);
   };
 
+  const resetSubmitForm = () => {
+    setIssueDetail('');
+    setIssueSolution('');
+    setIssuePhotoUrl('');
+    setFormError('');
+  };
+
   const onSubmitIssue = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -121,7 +234,7 @@ export default function IssueReportsPage() {
       issueType.includes('ขอรับต้นกล้า') || issueType.includes('เมล็ดพันธุ์สนับสนุน');
     if ((activeActor.role === 'FARMER' || isSeedlingRequest) && !issuePhotoUrl) {
       setFormError(
-        'กรุณาแนบรูปภาพหลักฐานจากแปลงนา (หรือกดปุ่มใช้ภาพตัวอย่างด้านบน) ก่อนส่งคำร้องแจ้งปัญหา/ขอรับต้นกล้า'
+        'กรุณาแนบรูปภาพหลักฐานจากแปลงนา (หรือกดปุ่มใช้ภาพตัวอย่างด้านบน) ก่อนส่งคำร้องแจ้งปัญหาหรือขอรับต้นกล้า'
       );
       return;
     }
@@ -133,30 +246,62 @@ export default function IssueReportsPage() {
       detail: issueDetail,
       solution: issueSolution,
       photoUrl: issuePhotoUrl || undefined,
+      escalationMode: issueEscalationMode,
+      mapAlertVisibility: issueMapVisibility,
     });
     if (ok) {
-      setIssueDetail('');
-      setIssueSolution('');
-      setIssuePhotoUrl('');
-      setFormError('');
+      resetSubmitForm();
     }
+  };
+
+  const startEditingIssue = (item: IssueOrSystemFeedbackReport) => {
+    setEditingIssueId(item.id);
+    setEditDetailDraft(item.detail);
+    setEditSolutionDraft(item.solution);
+    setEditSeverityDraft(item.severity);
+    setEditMapVisibilityDraft(item.mapAlertVisibility ?? 'MEMBERS');
+    setOpenFolderIds((prev) => ({ ...prev, [item.id]: true }));
+  };
+
+  const canEditIssue = (item: IssueOrSystemFeedbackReport) => {
+    const actorShortName = activeActor.name.split(' (')[0].trim();
+    return (
+      isExecutive ||
+      isMemberReviewer ||
+      item.ownerMemberId === activeActor.memberId ||
+      item.ownerName === actorShortName
+    );
   };
 
   return (
     <AppShell>
       <div className="space-y-6">
-        {/* หัวข้อหน้าและสรุปสถานะ 3 สีแบบตัวหนังสือใหญ่ อ่านง่าย */}
+        {/* ส่วนหัวแฟ้มรายงานปัญหาและสถิติ */}
         <section className="rounded-xl border border-stone-200 bg-white p-5 sm:p-6 shadow-2xs space-y-4">
-          <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-amber-800 block">
-              ศูนย์รับแจ้งปัญหาแปลงนาและคัดกรองคำร้อง 2 ระดับ
-            </span>
-            <h1 className="mt-1 font-heading text-xl sm:text-2xl font-bold text-stone-950">
-              แจ้งปัญหาโรคพืช ขอรับต้นกล้า และติดตามสถานะการแก้ไข
-            </h1>
-            <p className="mt-1 text-sm text-stone-700">
-              เกษตรกรแจ้งปัญหาพร้อมแนบรูปภาพและพิกัดแปลงนา • สมาชิกองค์กรคัดกรองเบื้องต้นและส่งต่อเคสสำคัญให้ประธานอนุมัติ
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="text-xs font-bold uppercase tracking-wider text-amber-800 block">
+                ศูนย์แฟ้มรับแจ้งปัญหาแปลงนา คัดกรองโดยสมาชิกกลุ่ม และส่งต่อถึงประธานและรองประธาน
+              </span>
+              <h1 className="mt-1 font-heading text-xl sm:text-2xl font-bold text-stone-950">
+                แฟ้มแจ้งปัญหาโรคพืช ขอรับต้นกล้า และติดตามขั้นตอนการแก้ไข 5 ระดับ
+              </h1>
+              <p className="mt-1 text-sm text-stone-700">
+                กดเปิด-ปิดแต่ละแฟ้มเพื่อดูรายละเอียด ติดดาวติดตามปัญหาที่สำคัญ และมีระบบแจ้งเตือนยืนยันพร้อมปุ่มแก้ไขหรือยกเลิกทุกขั้นตอน
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStatusFilter(statusFilter === 'STARRED' ? 'ALL' : 'STARRED')}
+              className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-bold transition ${
+                statusFilter === 'STARRED'
+                  ? 'border-amber-500 bg-amber-100 text-amber-950 ring-2 ring-amber-300'
+                  : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+              }`}
+            >
+              <Star className="h-4 w-4 fill-amber-500 text-amber-600" />
+              <span>แฟ้มที่ติดดาวติดตาม • {summary.starred}</span>
+            </button>
           </div>
 
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -173,7 +318,7 @@ export default function IssueReportsPage() {
               <div className="mt-1 font-heading text-3xl font-extrabold text-rose-900">
                 {summary.pending}
               </div>
-              <div className="mt-0.5 text-xs text-rose-700">ป้ายสีแดง • รอรับเรื่อง</div>
+              <div className="mt-0.5 text-xs text-rose-700">รอสมาชิกกลุ่มตรวจสอบ</div>
             </button>
 
             <button
@@ -189,7 +334,7 @@ export default function IssueReportsPage() {
               <div className="mt-1 font-heading text-3xl font-extrabold text-amber-950">
                 {summary.reviewing}
               </div>
-              <div className="mt-0.5 text-xs text-amber-800">ป้ายสีเหลือง • กำลังดูแล</div>
+              <div className="mt-0.5 text-xs text-amber-800">กำลังดำเนินการแก้ไข</div>
             </button>
 
             <button
@@ -205,7 +350,7 @@ export default function IssueReportsPage() {
               <div className="mt-1 font-heading text-3xl font-extrabold text-emerald-950">
                 {summary.resolved}
               </div>
-              <div className="mt-0.5 text-xs text-emerald-800">ป้ายสีเขียว • ปิดเคสแล้ว</div>
+              <div className="mt-0.5 text-xs text-emerald-800">ปิดแฟ้มเรียบร้อยแล้ว</div>
             </button>
 
             <button
@@ -217,29 +362,28 @@ export default function IssueReportsPage() {
                   : 'border-purple-200 bg-purple-50/60 hover:bg-purple-50'
               }`}
             >
-              <div className="text-sm font-bold text-purple-900">ส่งต่อให้ประธาน</div>
+              <div className="text-sm font-bold text-purple-900">ส่งต่อถึงประธานและรองประธาน</div>
               <div className="mt-1 font-heading text-3xl font-extrabold text-purple-950">
                 {summary.escalated}
               </div>
-              <div className="mt-0.5 text-xs text-purple-800">เคสขอต้นกล้า / แปลงใหญ่</div>
+              <div className="mt-0.5 text-xs text-purple-800">ผ่านสมาชิกตรวจและส่งต่อผู้บริหารแล้ว</div>
             </button>
           </div>
         </section>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-          {/* ฝั่งซ้าย 5 คอลัมน์: ฟอร์มแจ้งปัญหาแบบอ่านง่าย กดง่าย */}
+          {/* ฝั่งซ้าย 5 คอลัมน์: ฟอร์มเปิดแฟ้มแจ้งปัญหาใหม่ */}
           <section className="rounded-xl border border-stone-200 bg-white p-5 sm:p-6 shadow-2xs lg:col-span-5 space-y-4">
             <div className="border-b border-stone-100 pb-3">
               <h2 className="font-heading text-lg font-bold text-stone-950">
-                ส่งเรื่องแจ้งปัญหาหรือขอรับต้นกล้า
+                สร้างแฟ้มแจ้งปัญหาหรือขอรับต้นกล้าใหม่
               </h2>
               <p className="mt-1 text-sm text-stone-600">
-                เลือกแปลงนา แนบรูปภาพ และระบุรายละเอียดให้ชัดเจน
+                เลือกแปลงนา แนบรูปภาพ และกำหนดรูปแบบการส่งต่อถึงประธานและรองประธาน
               </p>
             </div>
 
             <form onSubmit={onSubmitIssue} className="space-y-4 text-sm">
-              {/* ช่องทางปลายทาง 2 ปุ่มใหญ่ */}
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <button
                   type="button"
@@ -273,7 +417,6 @@ export default function IssueReportsPage() {
                 </button>
               </div>
 
-              {/* เลือกแปลงนาต้นทางพร้อมพิกัด */}
               <div>
                 <label className="block font-bold text-stone-800 mb-1.5">
                   1. เลือกแปลงนาต้นทาง (แนบพิกัดอัตโนมัติ):
@@ -300,7 +443,6 @@ export default function IssueReportsPage() {
                 )}
               </div>
 
-              {/* ประเภทเรื่อง & ระดับความสำคัญ */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block font-bold text-stone-800 mb-1.5">2. ประเภทเรื่อง:</label>
@@ -331,7 +473,6 @@ export default function IssueReportsPage() {
                 </div>
               </div>
 
-              {/* แนบรูปภาพหลักฐาน (บังคับสำหรับเกษตรกร/ขอต้นกล้า) */}
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-2.5">
                 <div className="font-bold text-stone-900">
                   3. แนบรูปภาพหลักฐาน (บังคับสำหรับเกษตรกร / ขอรับต้นกล้า):
@@ -386,7 +527,6 @@ export default function IssueReportsPage() {
                 )}
               </div>
 
-              {/* รายละเอียด */}
               <div>
                 <label className="block font-bold text-stone-800 mb-1.5">
                   4. รายละเอียดปัญหาหรือสิ่งที่ต้องการขอรับความช่วยเหลือ:
@@ -414,36 +554,127 @@ export default function IssueReportsPage() {
                 />
               </div>
 
+              <div className="rounded-xl border border-purple-200 bg-purple-50/50 p-3.5 space-y-2">
+                <div className="font-bold text-purple-950 text-xs">
+                  5. รูปแบบการส่งต่อให้ประธานและรองประธานหลังสมาชิกกลุ่มตรวจสอบแล้ว:
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+                  <label
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg border p-2.5 font-semibold ${
+                      issueEscalationMode === 'AUTO'
+                        ? 'border-purple-700 bg-purple-100 text-purple-950'
+                        : 'border-stone-200 bg-white text-stone-700'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="issueEscalationMode"
+                      value="AUTO"
+                      checked={issueEscalationMode === 'AUTO'}
+                      onChange={() => setIssueEscalationMode('AUTO')}
+                      className="accent-purple-800"
+                    />
+                    <span>ส่งต่ออัตโนมัติ (Auto) ทันทีเมื่อสมาชิกตรวจผ่าน</span>
+                  </label>
+                  <label
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg border p-2.5 font-semibold ${
+                      issueEscalationMode === 'MANUAL'
+                        ? 'border-purple-700 bg-purple-100 text-purple-950'
+                        : 'border-stone-200 bg-white text-stone-700'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="issueEscalationMode"
+                      value="MANUAL"
+                      checked={issueEscalationMode === 'MANUAL'}
+                      onChange={() => setIssueEscalationMode('MANUAL')}
+                      className="accent-purple-800"
+                    />
+                    <span>ส่งต่อแบบกำหนดเอง (Manual) ติ๊กยืนยันก่อนส่ง</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3.5 space-y-2">
+                <div className="font-bold text-rose-950 text-xs">
+                  6. สิทธิ์การแสดงจุดแดงแจ้งเตือนบนแผนที่แปลงนา:
+                </div>
+                <div className="grid grid-cols-1 gap-2 text-xs">
+                  {(['FARMER', 'MEMBERS', 'LEADERS'] as MapAlertVisibility[]).map((scopeKey) => {
+                    const meta = MAP_ALERT_VISIBILITY_META[scopeKey];
+                    const active = issueMapVisibility === scopeKey;
+                    return (
+                      <label
+                        key={scopeKey}
+                        className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 font-semibold ${
+                          active
+                            ? 'border-rose-700 bg-rose-100 text-rose-950'
+                            : 'border-stone-200 bg-white text-stone-700'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="issueMapVisibility"
+                          value={scopeKey}
+                          checked={active}
+                          onChange={() => setIssueMapVisibility(scopeKey)}
+                          className="mt-0.5 accent-rose-700"
+                        />
+                        <span>
+                          <span className="block font-bold">{meta.label}</span>
+                          <span className="block text-[11px] font-normal opacity-80">
+                            {meta.description}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
               {formError && (
                 <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-sm font-bold text-rose-800">
                   {formError}
                 </div>
               )}
 
-              <button
-                type="submit"
-                className={`w-full rounded-xl py-3 text-base font-bold text-white shadow-xs transition ${
-                  issueAudience === 'GROUP_ORG'
-                    ? 'bg-emerald-800 hover:bg-emerald-900'
-                    : 'bg-blue-800 hover:bg-blue-900'
-                }`}
-              >
-                {issueAudience === 'GROUP_ORG'
-                  ? 'ส่งรายงานแจ้งปัญหาถึงกลุ่ม'
-                  : 'ส่งแจ้งปัญหาถึงแอดมินระบบ'}
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetSubmitForm();
+                    setStatusBanner('ยกเลิกการกรอกข้อมูลและล้างแบบฟอร์มแล้ว');
+                  }}
+                  className="rounded-xl border border-stone-300 bg-white px-4 py-3 text-sm font-bold text-stone-700 hover:bg-stone-100"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  className={`flex-1 rounded-xl py-3 text-base font-bold text-white shadow-xs transition ${
+                    issueAudience === 'GROUP_ORG'
+                      ? 'bg-emerald-800 hover:bg-emerald-900'
+                      : 'bg-blue-800 hover:bg-blue-900'
+                  }`}
+                >
+                  {issueAudience === 'GROUP_ORG'
+                    ? 'ส่งรายงานแจ้งปัญหาถึงกลุ่ม'
+                    : 'ส่งแจ้งปัญหาถึงแอดมินระบบ'}
+                </button>
+              </div>
             </form>
           </section>
 
-          {/* ฝั่งขวา 7 คอลัมน์: รายการติดตามและคัดกรองปัญหา 2 ระดับ */}
+          {/* ฝั่งขวา 7 คอลัมน์: ตู้แฟ้มเปิด-ปิดรายการปัญหา */}
           <section className="rounded-xl border border-stone-200 bg-white p-5 sm:p-6 shadow-2xs lg:col-span-7 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-3">
               <div>
                 <h2 className="font-heading text-lg font-bold text-stone-950">
-                  รายการติดตามและคัดกรองปัญหา
+                  แฟ้มเอกสารติดตามและคัดกรองปัญหา
                 </h2>
                 <p className="text-sm text-stone-600">
-                  กดตัวกรองด้านบนหรือปุ่มด้านล่างเพื่อดูเฉพาะสถานะที่ต้องการ
+                  คลิกที่สันแฟ้มเพื่อเปิด-ปิดอ่านรายละเอียด หรือกดปุ่มดาวเพื่อติดตามเรื่องสำคัญ
                 </p>
               </div>
               <select
@@ -460,15 +691,15 @@ export default function IssueReportsPage() {
               </select>
             </div>
 
-            {/* แถบกรองสถานะแบบปุ่มใหญ่ */}
             <div className="flex flex-wrap gap-2 text-xs font-bold">
               {(
                 [
                   ['ALL', 'ทั้งหมด'],
+                  ['STARRED', 'ที่ติดดาวติดตาม'],
                   ['PENDING', 'รอดำเนินการ'],
                   ['REVIEWING', 'กำลังตรวจสอบ'],
                   ['RESOLVED', 'แก้ไขแล้ว'],
-                  ['ESCALATED', 'ส่งต่อให้ประธาน'],
+                  ['ESCALATED', 'ส่งต่อถึงประธานและรองประธาน'],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -486,15 +717,21 @@ export default function IssueReportsPage() {
               ))}
             </div>
 
-            <div className="space-y-3.5">
+            <div className="space-y-3">
               {filteredIssues.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-8 text-center text-sm text-stone-600">
-                  ไม่พบรายการแจ้งปัญหาในหมวดที่เลือก
+                  ไม่พบแฟ้มรายการแจ้งปัญหาในหมวดที่เลือก
                 </div>
               ) : (
-                filteredIssues.map((item) => {
+                filteredIssues.map((item, idx) => {
+                  const workflowStage = normalizeIssueWorkflowStage(item);
+                  const currentStageObj =
+                    ISSUE_WORKFLOW_STAGES.find((s) => s.key === workflowStage) ??
+                    ISSUE_WORKFLOW_STAGES[0];
+                  const currentStepNum = currentStageObj.step;
+
                   const isPending = item.status === 'รอดำเนินการ';
-                  const isResolved = item.status === 'แก้ไขแล้ว';
+                  const isResolved = item.status === 'แก้ไขแล้ว' || workflowStage === 'RESOLVED';
                   const badgeClass = isPending
                     ? 'bg-rose-100 text-rose-900 border-rose-300'
                     : isResolved
@@ -503,91 +740,652 @@ export default function IssueReportsPage() {
                   const statusLabel =
                     item.status === 'กำลังติดตาม' ? 'กำลังตรวจสอบ' : item.status;
 
+                  const isStarred = starredIds.includes(item.id);
+                  const isOpen = openFolderIds[item.id] ?? idx === 0;
+                  const isEditingThis = editingIssueId === item.id;
+
+                  const selectedReviewMode: EscalationMode =
+                    reviewModeByIssue[item.id] ?? item.escalationMode ?? 'MANUAL';
+                  const reviewNote = reviewNoteByIssue[item.id] ?? '';
+                  const isManualConfirmed = manualConfirmByIssue[item.id] ?? true;
+                  const canExecUpdate = canUpdateIssueStatus(activeActor, item);
+
+                  const folderTopColor = isResolved
+                    ? 'border-emerald-300 bg-emerald-50/40'
+                    : item.escalatedToPresident
+                    ? 'border-purple-300 bg-purple-50/35'
+                    : isPending
+                    ? 'border-rose-300 bg-rose-50/40'
+                    : 'border-amber-300 bg-amber-50/40';
+
                   return (
                     <article
                       key={item.id}
-                      className="rounded-xl border border-stone-200 bg-stone-50/60 p-4 space-y-2.5"
+                      className={`overflow-hidden rounded-xl border-2 transition shadow-2xs ${folderTopColor}`}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${badgeClass}`}
-                          >
-                            {statusLabel}
+                      {/* สันแฟ้ม (Folder Tab Header) — คลิกเพื่อเปิด/ปิดแฟ้ม */}
+                      <div className="flex items-start justify-between gap-3 bg-white/90 px-4 py-3.5 border-b border-stone-200/80">
+                        <button
+                          type="button"
+                          onClick={() => toggleFolder(item.id)}
+                          className="flex flex-1 items-start gap-3 text-left min-w-0"
+                        >
+                          <div className="mt-0.5 rounded-lg bg-amber-100 p-2 text-amber-900 shrink-0 border border-amber-200">
+                            {isOpen ? (
+                              <FolderOpen className="h-5 w-5" />
+                            ) : (
+                              <Folder className="h-5 w-5" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${badgeClass}`}
+                              >
+                                {statusLabel}
+                              </span>
+                              <span className="rounded-md border border-stone-200 bg-stone-100 px-2 py-0.5 text-[11px] font-bold text-stone-700">
+                                ขั้นที่ {currentStepNum}: {currentStageObj.shortLabel}
+                              </span>
+                              {item.escalatedToPresident && (
+                                <span className="rounded-md border border-purple-300 bg-purple-100 px-2 py-0.5 text-[11px] font-bold text-purple-900">
+                                  ถึงประธานและรองประธาน
+                                </span>
+                              )}
+                            </div>
+                            <h3 className="font-heading text-base font-bold text-stone-950 truncate">
+                              {item.issueType}
+                            </h3>
+                            <div className="text-xs font-semibold text-emerald-900 truncate">
+                              {item.plotName} • ผู้แจ้ง: {item.ownerName} • {item.date}
+                            </div>
+                          </div>
+                          <span className="mt-1 shrink-0 text-stone-500">
+                            {isOpen ? (
+                              <ChevronDown className="h-5 w-5" />
+                            ) : (
+                              <ChevronRight className="h-5 w-5" />
+                            )}
                           </span>
-                          <span
-                            className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
-                              item.targetAudience === 'SYSTEM_ADMIN'
-                                ? 'bg-blue-100 text-blue-900'
-                                : 'bg-emerald-100 text-emerald-900'
+                        </button>
+
+                        {/* ปุ่มติดดาวติดตามปัญหา */}
+                        <button
+                          type="button"
+                          onClick={() => toggleStarIssue(item.id, item.issueType)}
+                          title={isStarred ? 'ยกเลิกติดดาวติดตาม' : 'ติดดาวติดตามปัญหานี้'}
+                          className={`shrink-0 rounded-lg border px-2.5 py-2 text-xs font-bold transition flex items-center gap-1 ${
+                            isStarred
+                              ? 'border-amber-400 bg-amber-100 text-amber-950'
+                              : 'border-stone-200 bg-stone-50 text-stone-600 hover:bg-amber-50'
+                          }`}
+                        >
+                          <Star
+                            className={`h-4 w-4 ${
+                              isStarred ? 'fill-amber-500 text-amber-600' : 'text-stone-400'
                             }`}
-                          >
-                            {item.targetAudience === 'SYSTEM_ADMIN'
-                              ? 'ถึงแอดมินระบบ'
-                              : 'ถึงกลุ่มเมล็ดพันธุ์'}
+                          />
+                          <span className="hidden sm:inline">
+                            {isStarred ? 'ติดตามอยู่' : 'ติดดาว'}
                           </span>
-                          {item.escalatedToPresident && (
-                            <span className="rounded-lg border border-purple-300 bg-purple-100 px-2.5 py-1 text-xs font-bold text-purple-900">
-                              ส่งต่อให้ประธานแล้ว
-                            </span>
-                          )}
-                        </div>
-                        <span className="font-mono text-xs text-stone-500">{item.date}</span>
+                        </button>
                       </div>
 
-                      <h3 className="font-heading text-base font-bold text-stone-950">
-                        {item.issueType}
-                      </h3>
-                      <div className="text-xs font-semibold text-emerald-900">
-                        แปลงต้นทาง: {item.plotName} • {item.plotRaiInfo}
-                        {item.plotCoords ? ` • พิกัด ${item.plotCoords}` : ''}
-                      </div>
-                      <p className="text-sm leading-relaxed text-stone-800">{item.detail}</p>
+                      {/* เนื้อหาภายในแฟ้มเมื่อเปิดออก */}
+                      {isOpen && (
+                        <div className="p-4 space-y-3 bg-white/70">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`rounded-lg px-2.5 py-1 font-bold ${
+                                  item.targetAudience === 'SYSTEM_ADMIN'
+                                    ? 'bg-blue-100 text-blue-900'
+                                    : 'bg-emerald-100 text-emerald-900'
+                                }`}
+                              >
+                                {item.targetAudience === 'SYSTEM_ADMIN'
+                                  ? 'ถึงแอดมินระบบ'
+                                  : 'ถึงกลุ่มเมล็ดพันธุ์'}
+                              </span>
+                              <span className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 font-semibold text-stone-700">
+                                โหมดส่งต่อ:{' '}
+                                {item.escalationMode === 'AUTO'
+                                  ? 'อัตโนมัติ (Auto)'
+                                  : 'กำหนดเอง (Manual)'}
+                              </span>
+                              <span className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 font-semibold text-stone-700">
+                                ความเร่งด่วน: {item.severity}
+                              </span>
+                            </div>
 
-                      {item.photoUrl && (
-                        <img
-                          src={item.photoUrl}
-                          alt="ภาพหลักฐานปัญหา"
-                          className="h-32 w-48 rounded-lg border border-stone-300 object-cover"
-                        />
-                      )}
+                            {canEditIssue(item) && !isEditingThis && (
+                              <button
+                                type="button"
+                                onClick={() => startEditingIssue(item)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                              >
+                                <Edit3 className="h-3.5 w-3.5 text-emerald-800" />
+                                <span>แก้ไขข้อมูลแฟ้ม</span>
+                              </button>
+                            )}
+                          </div>
 
-                      <div className="rounded-lg border border-stone-200 bg-white px-3.5 py-2 text-xs text-stone-700">
-                        <strong>แนวทางดำเนินการ:</strong> {item.solution}
-                      </div>
+                          {/* 5-Stage Visual Progress Stepper */}
+                          <div className="rounded-xl border border-stone-200 bg-white p-3 space-y-2">
+                            <div className="flex items-center justify-between text-xs font-bold text-stone-800">
+                              <span>ขั้นตอนการดำเนินงานแก้ไขปัญหา 5 ขั้นตอน:</span>
+                              <span className="text-emerald-800">
+                                ขั้นที่ {currentStepNum}: {currentStageObj.label}
+                              </span>
+                            </div>
+                            <ol className="grid grid-cols-1 gap-1.5 sm:grid-cols-5 text-[11px]">
+                              {ISSUE_WORKFLOW_STAGES.map((stage) => {
+                                const isDoneStep =
+                                  stage.step < currentStepNum || workflowStage === 'RESOLVED';
+                                const isCurrentStep =
+                                  stage.step === currentStepNum && workflowStage !== 'RESOLVED';
+                                return (
+                                  <li
+                                    key={stage.key}
+                                    className={`rounded-lg border px-2.5 py-2 font-semibold transition ${
+                                      isDoneStep
+                                        ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                                        : isCurrentStep
+                                        ? 'border-amber-400 bg-amber-50 text-amber-950 ring-1 ring-amber-300'
+                                        : 'border-stone-200 bg-stone-50 text-stone-500'
+                                    }`}
+                                  >
+                                    <div className="font-bold">
+                                      ขั้นที่ {stage.step}: {stage.shortLabel}
+                                    </div>
+                                    <div className="mt-0.5 text-[10px] leading-snug">
+                                      {stage.label}
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ol>
+                          </div>
 
-                      {canTriage && !isResolved && (
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          {isPending && (
+                          {/* โหมดแก้ไขข้อมูลแฟ้ม (มีปุ่มบันทึก + ยกเลิก) */}
+                          {isEditingThis ? (
+                            <div className="rounded-xl border-2 border-emerald-300 bg-emerald-50/40 p-3.5 space-y-3 text-xs">
+                              <div className="font-bold text-emerald-950">
+                                แก้ไขรายละเอียดและแนวทางดำเนินการในแฟ้มนี้:
+                              </div>
+                              <div>
+                                <label className="block font-bold text-stone-800 mb-1">
+                                  ระดับความเร่งด่วน:
+                                </label>
+                                <select
+                                  value={editSeverityDraft}
+                                  onChange={(e) => setEditSeverityDraft(e.target.value)}
+                                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 font-semibold"
+                                >
+                                  <option value="ต่ำ (เฝ้าระวังทั่วไป)">ต่ำ (เฝ้าระวังทั่วไป)</option>
+                                  <option value="ปานกลาง (ต้องรีบดูแล)">ปานกลาง (ต้องรีบดูแล)</option>
+                                  <option value="สูง (เร่งด่วน / ระบาดหนัก)">สูง (เร่งด่วน / ระบาดหนัก)</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block font-bold text-stone-800 mb-1">
+                                  รายละเอียดปัญหา:
+                                </label>
+                                <textarea
+                                  rows={3}
+                                  value={editDetailDraft}
+                                  onChange={(e) => setEditDetailDraft(e.target.value)}
+                                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2"
+                                />
+                              </div>
+                              <div>
+                                <label className="block font-bold text-stone-800 mb-1">
+                                  แนวทางดำเนินการ:
+                                </label>
+                                <input
+                                  type="text"
+                                  value={editSolutionDraft}
+                                  onChange={(e) => setEditSolutionDraft(e.target.value)}
+                                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2"
+                                />
+                              </div>
+                              <div>
+                                <label className="block font-bold text-stone-800 mb-1">
+                                  สิทธิ์การเห็นจุดแดงแจ้งเตือนบนแผนที่:
+                                </label>
+                                <select
+                                  value={editMapVisibilityDraft}
+                                  onChange={(e) =>
+                                    setEditMapVisibilityDraft(e.target.value as MapAlertVisibility)
+                                  }
+                                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2"
+                                >
+                                  <option value="FARMER">เฉพาะเกษตรกรเจ้าของแปลง</option>
+                                  <option value="MEMBERS">สมาชิกกลุ่ม ประธาน และรองประธาน</option>
+                                  <option value="LEADERS">เฉพาะประธานและรองประธาน</option>
+                                </select>
+                              </div>
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingIssueId(null);
+                                    setStatusBanner('ยกเลิกการแก้ไขข้อมูลแฟ้มแล้ว');
+                                  }}
+                                  className="rounded-lg border border-stone-300 bg-white px-3.5 py-1.5 font-bold text-stone-700 hover:bg-stone-100"
+                                >
+                                  ยกเลิก
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleEditIssueDetails(item.id, {
+                                      detail: editDetailDraft,
+                                      solution: editSolutionDraft,
+                                      severity: editSeverityDraft,
+                                      mapAlertVisibility: editMapVisibilityDraft,
+                                    });
+                                    setEditingIssueId(null);
+                                  }}
+                                  className="rounded-lg bg-emerald-800 px-4 py-1.5 font-bold text-white hover:bg-emerald-900"
+                                >
+                                  บันทึกการแก้ไข
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50/70 px-3 py-2 text-xs">
+                                <span className="inline-flex items-center gap-1.5 font-bold text-rose-900">
+                                  <span className="inline-block h-2.5 w-2.5 rounded-full bg-rose-600" />
+                                  จุดแดงบนแผนที่:{' '}
+                                  {
+                                    MAP_ALERT_VISIBILITY_META[
+                                      item.mapAlertVisibility ?? 'MEMBERS'
+                                    ].label
+                                  }
+                                </span>
+                                <Link
+                                  href={`/?plotId=${item.plotId}`}
+                                  className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-2.5 py-1 font-bold text-rose-900 hover:bg-rose-100"
+                                >
+                                  <MapPin className="h-3.5 w-3.5" />
+                                  <span>ดูตำแหน่งจุดแดงบนแผนที่</span>
+                                </Link>
+                              </div>
+                              <p className="text-sm leading-relaxed text-stone-800 bg-white rounded-lg border border-stone-200 p-3">
+                                {item.detail}
+                              </p>
+
+                              {item.photoUrl && (
+                                <img
+                                  src={item.photoUrl}
+                                  alt="ภาพหลักฐานปัญหา"
+                                  className="h-32 w-48 rounded-lg border border-stone-300 object-cover"
+                                />
+                              )}
+
+                              <div className="rounded-lg border border-stone-200 bg-white px-3.5 py-2.5 text-xs text-stone-700 space-y-1">
+                                <div>
+                                  <strong>แนวทางดำเนินการ:</strong> {item.solution}
+                                </div>
+                                {item.memberReviewed && (
+                                  <div className="text-emerald-800">
+                                    <strong>ผู้ตรวจสอบขั้นสมาชิกกลุ่ม:</strong>{' '}
+                                    {item.memberReviewedBy || 'สมาชิกองค์กร'}
+                                    {item.memberReviewNote
+                                      ? ` • หมายเหตุ: ${item.memberReviewNote}`
+                                      : ''}
+                                  </div>
+                                )}
+                                {item.escalatedToPresident && (
+                                  <div className="text-purple-900">
+                                    <strong>ส่งต่อถึงประธานและรองประธานโดย:</strong>{' '}
+                                    {item.escalatedBy || item.memberReviewedBy || 'สมาชิกองค์กร'}
+                                  </div>
+                                )}
+                                {item.updatedBy && (
+                                  <div className="text-stone-500">
+                                    <strong>อัปเดตสถานะล่าสุดโดย:</strong> {item.updatedBy}
+                                  </div>
+                                )}
+                              </div>
+                            </>
+                          )}
+
+                          {/* ขั้นที่ 1 -> 2: สมาชิกกลุ่มตรวจเบื้องต้น (มีแจ้งเตือนยืนยัน + ยกเลิก) */}
+                          {!item.memberReviewed && !isResolved && (
+                            <div className="rounded-xl border border-amber-300 bg-amber-50/75 p-3.5 space-y-2.5 text-xs">
+                              <div className="flex items-center gap-1.5 font-bold text-amber-950">
+                                <ShieldCheck className="h-4 w-4 text-amber-800" />
+                                <span>
+                                  ขั้นที่ 2: การตรวจสอบเบื้องต้นจากสมาชิกกลุ่ม (ต้องผ่านขั้นตอนนี้ก่อนส่งต่อถึงประธานและรองประธาน)
+                                </span>
+                              </div>
+
+                              {isMemberReviewer ? (
+                                <div className="space-y-2.5">
+                                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-stone-800">
+                                    <input
+                                      type="checkbox"
+                                      checked={selectedReviewMode === 'AUTO'}
+                                      onChange={(e) =>
+                                        setReviewModeByIssue((prev) => ({
+                                          ...prev,
+                                          [item.id]: e.target.checked ? 'AUTO' : 'MANUAL',
+                                        }))
+                                      }
+                                      className="h-4 w-4 accent-purple-800"
+                                    />
+                                    <span>
+                                      ติ๊กส่งต่ออัตโนมัติ (Auto) ให้ประธานและรองประธานทันทีเมื่อยืนยันผลตรวจ
+                                    </span>
+                                  </label>
+
+                                  <div className="flex flex-wrap gap-2">
+                                    <input
+                                      type="text"
+                                      value={reviewNote}
+                                      onChange={(e) =>
+                                        setReviewNoteByIssue((prev) => ({
+                                          ...prev,
+                                          [item.id]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder="บันทึกผลตรวจเบื้องต้นของสมาชิกกลุ่ม (ถ้ามี)..."
+                                      className="flex-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPendingConfirm({
+                                          issueId: item.id,
+                                          issueTitle: item.issueType,
+                                          actionLabel:
+                                            selectedReviewMode === 'AUTO'
+                                              ? 'ยืนยันผ่านการตรวจและส่งต่ออัตโนมัติ'
+                                              : 'ยืนยันผ่านการตรวจจากสมาชิกกลุ่ม',
+                                          warningText:
+                                            selectedReviewMode === 'AUTO'
+                                              ? 'เมื่อยืนยันแล้ว แฟ้มนี้จะถูกส่งต่อถึงประธานและรองประธานโดยอัตโนมัติ'
+                                              : 'เมื่อยืนยันแล้ว แฟ้มนี้จะผ่านขั้นสมาชิกกลุ่มและรอการยืนยันส่งต่อแบบ Manual',
+                                          onConfirm: async () => {
+                                            await handleMemberReviewIssue(item.id, {
+                                              escalationMode: selectedReviewMode,
+                                              note: reviewNote,
+                                            });
+                                          },
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-900"
+                                    >
+                                      <CheckCircle2 className="h-3.5 w-3.5" />
+                                      <span>
+                                        {selectedReviewMode === 'AUTO'
+                                          ? 'ยืนยันผ่านการตรวจและส่งต่ออัตโนมัติ (Auto)'
+                                          : 'ยืนยันผ่านการตรวจจากสมาชิกกลุ่ม (Manual)'}
+                                      </span>
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="text-amber-900 font-medium">
+                                  แฟ้มนี้กำลังรอสมาชิกกลุ่ม (MEMBER) ตรวจสอบเบื้องต้นก่อนส่งต่อให้ประธานและรองประธานพิจารณา
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* ขั้นที่ 2 -> 3: ส่งต่อแบบ MANUAL */}
+                          {item.memberReviewed && !item.escalatedToPresident && !isResolved && (
+                            <div className="rounded-xl border border-purple-300 bg-purple-50/75 p-3.5 space-y-2.5 text-xs">
+                              <div className="font-bold text-purple-950">
+                                ขั้นที่ 3: ยืนยันการส่งต่อแฟ้มให้ประธานและรองประธานพิจารณา (โหมดกำหนดเอง Manual)
+                              </div>
+                              {isEscalator ? (
+                                <div className="space-y-2.5">
+                                  <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-purple-950">
+                                    <input
+                                      type="checkbox"
+                                      checked={isManualConfirmed}
+                                      onChange={(e) =>
+                                        setManualConfirmByIssue((prev) => ({
+                                          ...prev,
+                                          [item.id]: e.target.checked,
+                                        }))
+                                      }
+                                      className="h-4 w-4 accent-purple-800"
+                                    />
+                                    <span>
+                                      ติ๊กยืนยันส่งต่อแฟ้มนี้ให้ประธานและรองประธานพิจารณาอนุมัติ
+                                    </span>
+                                  </label>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={!isManualConfirmed}
+                                      onClick={() =>
+                                        setPendingConfirm({
+                                          issueId: item.id,
+                                          issueTitle: item.issueType,
+                                          actionLabel: 'ยืนยันส่งต่อถึงประธานและรองประธาน',
+                                          warningText:
+                                            'เมื่อส่งต่อแล้ว ประธานและรองประธานจะได้รับแฟ้มนี้เพื่อดำเนินการแก้ไขหรืออนุมัติต่อไป',
+                                          onConfirm: async () => {
+                                            await handleEscalateIssueToPresident(item.id, {
+                                              forwardToExecutives: true,
+                                              escalationMode: 'MANUAL',
+                                            });
+                                          },
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1.5 rounded-lg bg-purple-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-purple-800 disabled:opacity-50"
+                                    >
+                                      <Forward className="h-3.5 w-3.5" />
+                                      <span>ส่งต่อถึงประธานและรองประธาน</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPendingConfirm({
+                                          issueId: item.id,
+                                          issueTitle: item.issueType,
+                                          actionLabel: 'ยืนยันไม่ส่งต่อให้ประธานและรองประธาน',
+                                          warningText:
+                                            'แฟ้มนี้จะถูกพักไว้ในขั้นการตรวจสอบของสมาชิกกลุ่ม โดยไม่ส่งต่อถึงประธานและรองประธาน',
+                                          onConfirm: async () => {
+                                            setManualConfirmByIssue((prev) => ({
+                                              ...prev,
+                                              [item.id]: false,
+                                            }));
+                                            await handleEscalateIssueToPresident(item.id, {
+                                              forwardToExecutives: false,
+                                              escalationMode: 'MANUAL',
+                                            });
+                                          },
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                                    >
+                                      <X className="h-3.5 w-3.5 text-rose-700" />
+                                      <span>ยืนยันไม่ส่งต่อให้ประธานและรองประธาน</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="text-purple-900">
+                                  ผ่านการตรวจสอบจากสมาชิกกลุ่มแล้ว รอยืนยันการส่งต่อถึงประธานและรองประธาน
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* ขั้นที่ 4 -> 5: ประธาน รองประธาน และแอดมิน อัปเดตสถานะ */}
+                          {isExecutive && !isResolved && (
+                            <div className="rounded-xl border border-emerald-200 bg-white p-3.5 space-y-2 text-xs">
+                              <div className="font-bold text-stone-900">
+                                การพิจารณาและอัปเดตสถานะโดยประธาน รองประธาน และแอดมิน:
+                              </div>
+                              {canExecUpdate ? (
+                                <div className="space-y-2">
+                                  <input
+                                    type="text"
+                                    value={solutionDraftByIssue[item.id] ?? item.solution}
+                                    onChange={(e) =>
+                                      setSolutionDraftByIssue((prev) => ({
+                                        ...prev,
+                                        [item.id]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="ระบุผลการพิจารณาหรือการดำเนินการแก้ไข..."
+                                    className="w-full rounded-lg border border-stone-300 bg-stone-50 px-3 py-1.5 text-xs"
+                                  />
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPendingConfirm({
+                                          issueId: item.id,
+                                          issueTitle: item.issueType,
+                                          actionLabel: 'รับเรื่องและกำลังดำเนินการแก้ไข',
+                                          warningText:
+                                            'ระบบจะเปลี่ยนสถานะแฟ้มเป็น "กำลังดำเนินการแก้ไข" และบันทึกชื่อผู้ดำเนินการ',
+                                          onConfirm: async () => {
+                                            await handleUpdateIssueStatus(
+                                              item.id,
+                                              'กำลังตรวจสอบ' as IssueStatus,
+                                              solutionDraftByIssue[item.id] ?? item.solution
+                                            );
+                                          },
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700"
+                                    >
+                                      <Clock className="h-3.5 w-3.5" />
+                                      <span>รับเรื่อง / กำลังดำเนินการแก้ไข</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPendingConfirm({
+                                          issueId: item.id,
+                                          issueTitle: item.issueType,
+                                          actionLabel: 'ปิดแฟ้มว่าแก้ไขแล้ว',
+                                          warningText:
+                                            'คำเตือน: เมื่อกดยืนยันแล้ว แฟ้มนี้จะถูกปิดสถานะเป็น "แก้ไขแล้ว" กรุณาตรวจสอบแนวทางแก้ไขให้ถูกต้องก่อนยืนยัน',
+                                          onConfirm: async () => {
+                                            await handleUpdateIssueStatus(
+                                              item.id,
+                                              'แก้ไขแล้ว',
+                                              solutionDraftByIssue[item.id] ?? item.solution
+                                            );
+                                          },
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800"
+                                    >
+                                      <CheckCircle2 className="h-3.5 w-3.5" />
+                                      <span>ทำเครื่องหมายว่าแก้ไขแล้ว</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="text-amber-800 font-semibold">
+                                  ต้องผ่านการตรวจสอบจากสมาชิกกลุ่มและส่งต่อถึงประธานและรองประธานก่อน จึงจะอัปเดตสถานะขั้นผู้บริหารได้
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* กล่องตอบกลับและสื่อสารภายในแฟ้มปัญหา */}
+                          <div className="rounded-xl border border-stone-200 bg-white p-3.5 space-y-2.5 text-xs">
+                            <div className="flex items-center gap-1.5 font-bold text-stone-900">
+                              <MessageSquare className="h-4 w-4 text-emerald-800" />
+                              <span>บันทึกการตอบกลับและสื่อสารในแฟ้มปัญหานี้</span>
+                            </div>
+
+                            {(item.replies ?? []).length === 0 ? (
+                              <div className="text-stone-500">
+                                ยังไม่มีข้อความตอบกลับในแฟ้มนี้ — พิมพ์ข้อความด้านล่างเพื่อสอบถามหรือแจ้งความคืบหน้าได้ทันที
+                              </div>
+                            ) : (
+                              <div className="space-y-2">
+                                {(item.replies ?? []).map((rep) => (
+                                  <div
+                                    key={rep.id}
+                                    className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 space-y-0.5"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="font-bold text-emerald-950">
+                                        {rep.authorName}{' '}
+                                        <span className="font-semibold text-stone-600">
+                                          • {rep.authorRoleLabel}
+                                        </span>
+                                      </span>
+                                      <span className="text-[11px] text-stone-500">
+                                        {rep.createdAt}
+                                      </span>
+                                    </div>
+                                    <p className="text-stone-800 leading-relaxed">{rep.message}</p>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                const draft = (replyDraftByIssue[item.id] ?? '').trim();
+                                if (!draft) return;
+                                handleAddIssueReply(item.id, draft);
+                                setReplyDraftByIssue((prev) => ({ ...prev, [item.id]: '' }));
+                              }}
+                              className="flex flex-wrap items-center gap-2 pt-1"
+                            >
+                              <input
+                                type="text"
+                                value={replyDraftByIssue[item.id] ?? ''}
+                                onChange={(e) =>
+                                  setReplyDraftByIssue((prev) => ({
+                                    ...prev,
+                                    [item.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="พิมพ์ข้อความตอบกลับปัญหา สอบถาม หรือแจ้งความคืบหน้า..."
+                                className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-stone-50 px-3 py-2 text-xs text-stone-900 focus:bg-white"
+                              />
+                              {(replyDraftByIssue[item.id] ?? '').trim().length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setReplyDraftByIssue((prev) => ({ ...prev, [item.id]: '' }));
+                                    setStatusBanner('ยกเลิกการพิมพ์ข้อความตอบกลับแล้ว');
+                                  }}
+                                  className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-700 hover:bg-stone-100"
+                                >
+                                  ยกเลิก
+                                </button>
+                              )}
+                              <button
+                                type="submit"
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-900"
+                              >
+                                <Send className="h-3.5 w-3.5" />
+                                <span>ส่งตอบกลับ</span>
+                              </button>
+                            </form>
+                          </div>
+
+                          {/* ปุ่มพับปิดแฟ้มด้านล่าง */}
+                          <div className="flex justify-end pt-1">
                             <button
                               type="button"
-                              onClick={() => handleUpdateIssueStatus(item.id, 'กำลังตรวจสอบ')}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700"
+                              onClick={() => toggleFolder(item.id)}
+                              className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100"
                             >
-                              <Clock className="h-3.5 w-3.5" />
-                              <span>รับเรื่อง / กำลังตรวจสอบ</span>
+                              พับปิดแฟ้มนี้
                             </button>
-                          )}
-                          {isOrgMember && !item.escalatedToPresident && (
-                            <button
-                              type="button"
-                              onClick={() => handleEscalateIssueToPresident(item.id)}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-purple-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-purple-800"
-                            >
-                              <Forward className="h-3.5 w-3.5" />
-                              <span>ส่งต่อให้ประธาน</span>
-                            </button>
-                          )}
-                          {(isExecutive || (isOrgMember && !item.escalatedToPresident)) && (
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateIssueStatus(item.id, 'แก้ไขแล้ว')}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>ทำเครื่องหมายว่าแก้ไขแล้ว</span>
-                            </button>
-                          )}
+                          </div>
                         </div>
                       )}
                     </article>
@@ -598,6 +1396,83 @@ export default function IssueReportsPage() {
           </section>
         </div>
       </div>
+
+      {/* โมดอลแจ้งเตือนยืนยันก่อนดำเนินการสำคัญ (มีปุ่มยืนยัน + แก้ไข/ยกเลิก) */}
+      {pendingConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4"
+          onClick={() => setPendingConfirm(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border-2 border-amber-300 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-stone-100 pb-3">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="h-5 w-5 text-amber-700 shrink-0" />
+                <h3 className="font-heading text-base font-bold text-stone-950">
+                  แจ้งเตือนยืนยันการดำเนินการ
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingConfirm(null)}
+                className="rounded-md p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <div className="font-bold text-stone-900">แฟ้ม: {pendingConfirm.issueTitle}</div>
+                <div className="mt-1 font-semibold text-emerald-900">
+                  การดำเนินการ: {pendingConfirm.actionLabel}
+                </div>
+              </div>
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950 font-medium leading-relaxed">
+                {pendingConfirm.warningText}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = issueReports.find((r) => r.id === pendingConfirm.issueId);
+                  setPendingConfirm(null);
+                  if (target) startEditingIssue(target);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                <span>แก้ไขก่อน</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingConfirm(null);
+                  setStatusBanner('ยกเลิกการดำเนินการเรียบร้อยแล้ว');
+                }}
+                className="rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-800 hover:bg-rose-100"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const fn = pendingConfirm.onConfirm;
+                  setPendingConfirm(null);
+                  await fn();
+                }}
+                className="rounded-lg bg-emerald-800 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-900"
+              >
+                ยืนยันดำเนินการ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }

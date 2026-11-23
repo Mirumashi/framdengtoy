@@ -67,7 +67,7 @@ export default function InteractiveSatelliteMap({
   const servicePinsLayerRef = useRef<L.LayerGroup | null>(null);
   const lastFocusedPlotIdRef = useRef<string | null>(null);
 
-  const { servicePins } = useThungLom();
+  const { servicePins, riceVarieties } = useThungLom();
   const [basemap, setBasemap] = useState<BasemapType>('google-hybrid');
   const [ownerFilter, setOwnerFilter] = useState<string>('ALL');
   const [showServicePins, setShowServicePins] = useState<boolean>(true);
@@ -163,7 +163,7 @@ export default function InteractiveSatelliteMap({
     if (!mapContainerRef.current || mapRef.current) return;
 
     const map = L.map(mapContainerRef.current, {
-      center: [19.3142, 99.9845],
+      center: [18.2256, 100.2416],
       zoom: 15,
       maxZoom: 21,
       zoomControl: true,
@@ -574,12 +574,12 @@ export default function InteractiveSatelliteMap({
           map.flyTo([pos.coords.latitude, pos.coords.longitude], 17, { duration: 0.5 });
         },
         () => {
-          map.flyTo([19.3142, 99.9845], 16, { duration: 0.5 });
+          map.flyTo([18.2256, 100.2416], 16, { duration: 0.5 });
         },
         { timeout: 4000 }
       );
     } else {
-      map.flyTo([19.3142, 99.9845], 16, { duration: 0.5 });
+      map.flyTo([18.2256, 100.2416], 16, { duration: 0.5 });
     }
   };
 
@@ -618,7 +618,7 @@ export default function InteractiveSatelliteMap({
                   : 'text-[#4a554c] hover:bg-[#f1f2ec]'
               }`}
             >
-              ทุกแปลง ({plots.length})
+              ทุกแปลง
             </button>
             <button
               type="button"
@@ -641,11 +641,11 @@ export default function InteractiveSatelliteMap({
               onChange={(e) => setOwnerFilter(e.target.value)}
               className="rounded-md border border-[#cfd4c9] bg-white px-2 py-1 text-[11px] font-semibold text-[#1c241e]"
             >
-              <option value="ALL">แสดงสมาชิกทุกคน ({ownerSummaryList.length} คน)</option>
+              <option value="ALL">แสดงสมาชิกทุกคน</option>
               <option value="MINE">เฉพาะแปลงของฉัน</option>
               {ownerSummaryList.map((o) => (
                 <option key={o.memberId} value={o.memberId}>
-                  {o.ownerName} ({o.count} แปลง)
+                  {o.ownerName}
                 </option>
               ))}
             </select>
@@ -802,11 +802,11 @@ export default function InteractiveSatelliteMap({
               onChange={(e) => setDraftVariety(e.target.value)}
               className="rounded-md border border-[#d97706]/50 bg-white px-2.5 py-1.5 text-xs font-medium text-[#1c241e] sm:col-span-3"
             >
-              <option value="KDML105">ขาวดอกมะลิ 105</option>
-              <option value="RD6">กข6 (ข้าวเหนียว)</option>
-              <option value="RD43">กข43 (น้ำตาลต่ำ)</option>
-              <option value="RD79">กข79</option>
-              <option value="RICEBERRY">ไรซ์เบอร์รี่</option>
+              {riceVarieties.map((v) => (
+                <option key={v.code} value={v.code}>
+                  {v.nameTh} ({v.code})
+                </option>
+              ))}
             </select>
             <button
               type="submit"

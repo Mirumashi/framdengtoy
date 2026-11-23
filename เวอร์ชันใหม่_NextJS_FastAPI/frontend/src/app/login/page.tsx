@@ -304,7 +304,7 @@ export default function LoginPage() {
                 onClick={() => handleQuickRoleLogin('MEMBER')}
                 className="p-2.5 rounded-lg bg-emerald-900/90 hover:bg-emerald-800 text-emerald-100 font-semibold text-left transition flex items-center justify-between border border-emerald-700"
               >
-                <span>สมาชิกกลุ่มหลัก (5 คน)</span>
+                <span>สมาชิกกลุ่มหลัก</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
               <button
@@ -312,7 +312,7 @@ export default function LoginPage() {
                 onClick={() => handleQuickRoleLogin('FARMER')}
                 className="p-2.5 rounded-lg bg-emerald-900/90 hover:bg-emerald-800 text-emerald-100 font-semibold text-left transition flex items-center justify-between border border-emerald-700"
               >
-                <span>เกษตรกรเครือข่าย (20 คน)</span>
+                <span>เกษตรกรเครือข่าย</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
               <button
@@ -458,8 +458,8 @@ export default function LoginPage() {
                       onChange={(e) => setRegRole(e.target.value as UserRole)}
                       className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-stone-50 font-semibold"
                     >
-                      <option value="FARMER">เกษตรกรในเครือข่าย (20 คน)</option>
-                      <option value="MEMBER">สมาชิกกลุ่มเมล็ดพันธุ์ (5 คน)</option>
+                      <option value="FARMER">เกษตรกรในเครือข่าย</option>
+                      <option value="MEMBER">สมาชิกกลุ่มเมล็ดพันธุ์</option>
                       <option value="VICE_PRESIDENT">รองประธานกลุ่ม</option>
                       <option value="PRESIDENT">ประธานกลุ่ม</option>
                       <option value="ADMIN">แอดมินระบบ</option>

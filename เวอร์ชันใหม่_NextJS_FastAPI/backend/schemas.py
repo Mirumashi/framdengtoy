@@ -4,21 +4,37 @@ Domain Schemas & Data Contracts (Pydantic v2)
 """
 
 from typing import List, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 RoleGroupType = Literal["ADMIN", "PRESIDENT", "VICE_PRESIDENT", "MEMBER", "FARMER"]
-HistoryVisibilityMode = Literal["PUBLIC_ALL", "PRIVATE_ALL", "SELECTIVE"]
+CanonicalVisibilityMode = Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"]
+HistoryVisibilityMode = Literal[
+    "PRIVATE", "GROUP_ONLY", "PUBLIC", "PUBLIC_ALL", "PRIVATE_ALL", "SELECTIVE"
+]
 IssueTargetAudience = Literal["GROUP_ORG", "SYSTEM_ADMIN"]
+
+
+def normalize_visibility_mode(raw: Optional[str]) -> CanonicalVisibilityMode:
+    key = (raw or "").strip().upper()
+    if key in ("PRIVATE", "PRIVATE_ALL"):
+        return "PRIVATE"
+    if key in ("GROUP_ONLY", "SELECTIVE"):
+        return "GROUP_ONLY"
+    return "PUBLIC"
 
 
 class FarmPlotBase(BaseModel):
     name: str = Field(..., min_length=2, max_length=150)
     member_id: str = Field(..., min_length=2, max_length=40)
+    user_id: Optional[str] = Field(default="", max_length=40)
     owner_name: str = Field(..., min_length=2, max_length=150)
     owner_role: str = Field(default="สมาชิกกลุ่ม", max_length=100)
     rice_variety: str = Field(default="RD43", max_length=40)
     color: str = Field(default="#059669", pattern=r"^#[0-9a-fA-F]{6}$")
+    stroke_color: Optional[str] = Field(default="", max_length=20)
+    fill_opacity: float = Field(default=0.25, ge=0.0, le=1.0)
+    start_date: Optional[str] = Field(default="", max_length=40)
     rai: int = Field(default=0, ge=0, le=1000)
     ngan: int = Field(default=0, ge=0, le=3)
     wah: int = Field(default=0, ge=0, le=99)
@@ -34,14 +50,47 @@ class FarmPlotBase(BaseModel):
         max_length=500,
         description="หมายเหตุขนาดแปลงนาตามเอกสารสิทธิ์กรณีปักหมุดคลาดเคลื่อน",
     )
-    history_visibility: HistoryVisibilityMode = Field(
-        default="PUBLIC_ALL",
-        description="การเปิดเผยบันทึกการทำนา: PUBLIC_ALL, PRIVATE_ALL, SELECTIVE",
+    history_visibility: CanonicalVisibilityMode = Field(
+        default="PUBLIC",
+        description="การเปิดเผยบันทึกการทำนา 3 ระดับ: PRIVATE, GROUP_ONLY, PUBLIC",
     )
+    profile_photo: Optional[str] = Field(default="")
+
+    @field_validator("history_visibility", mode="before")
+    @classmethod
+    def _normalize_history_visibility(cls, value: Optional[str]) -> CanonicalVisibilityMode:
+        return normalize_visibility_mode(value)
 
 
 class FarmPlotCreate(FarmPlotBase):
     pass
+
+
+class FarmPlotUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=150)
+    rice_variety: Optional[str] = Field(default=None, min_length=1, max_length=40)
+    color: Optional[str] = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    stroke_color: Optional[str] = Field(default=None, max_length=20)
+    fill_opacity: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    start_date: Optional[str] = Field(default=None, max_length=40)
+    points: Optional[List[List[float]]] = Field(default=None, min_length=3)
+    rai: Optional[int] = Field(default=None, ge=0, le=1000)
+    ngan: Optional[int] = Field(default=None, ge=0, le=3)
+    wah: Optional[int] = Field(default=None, ge=0, le=99)
+    decimal_rai: Optional[float] = Field(default=None, ge=0.0)
+    area_sqm: Optional[float] = Field(default=None, ge=0.0)
+    lock_frame_on_manual_size: Optional[bool] = None
+    manual_size_note: Optional[str] = Field(default=None, max_length=500)
+    history_visibility: Optional[CanonicalVisibilityMode] = None
+
+    @field_validator("history_visibility", mode="before")
+    @classmethod
+    def _normalize_optional_visibility(
+        cls, value: Optional[str]
+    ) -> Optional[CanonicalVisibilityMode]:
+        if value is None:
+            return None
+        return normalize_visibility_mode(value)
 
 
 class FarmPlotSizeManualUpdate(BaseModel):
@@ -49,11 +98,16 @@ class FarmPlotSizeManualUpdate(BaseModel):
     ngan: int = Field(..., ge=0, le=3)
     wah: int = Field(default=0, ge=0, le=99)
     lock_frame_on_manual_size: bool = Field(default=True)
-    manual_size_note: Optional[str] = Field(default="")
+    manual_size_note: Optional[str] = Field(default="", max_length=500)
 
 
 class FarmPlotPrivacyUpdate(BaseModel):
-    history_visibility: HistoryVisibilityMode
+    history_visibility: CanonicalVisibilityMode
+
+    @field_validator("history_visibility", mode="before")
+    @classmethod
+    def _normalize_privacy_update(cls, value: Optional[str]) -> CanonicalVisibilityMode:
+        return normalize_visibility_mode(value)
 
 
 class FarmPlotResponse(FarmPlotBase):
@@ -69,9 +123,19 @@ class ActivityLogCreate(BaseModel):
     done: bool = Field(default=True)
     is_public: bool = Field(
         default=True,
-        description="กำหนดให้คนอื่นดูบันทึกนี้ได้หรือไม่ (ใช้ร่วมกับโหมด SELECTIVE)",
+        description="กำหนดให้เปิดเผยบันทึกรายชิ้นหรือไม่ (ใช้ร่วมกับสิทธิ์การเข้าถึง 3 ระดับ)",
     )
     photo_url: Optional[str] = Field(default="")
+
+
+class ActivityLogUpdate(BaseModel):
+    done: Optional[bool] = None
+    title: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    note: Optional[str] = None
+    stage: Optional[str] = Field(default=None, min_length=2)
+    date: Optional[str] = Field(default=None, min_length=4)
+    is_public: Optional[bool] = None
+    photo_url: Optional[str] = None
 
 
 class ActivityLogVisibilityUpdate(BaseModel):
@@ -82,6 +146,14 @@ class ActivityLogResponse(ActivityLogCreate):
     id: str
     by: str
     likes: int = 0
+    liked_by: List[str] = Field(default_factory=list)
+    replies: List[dict] = Field(default_factory=list)
+
+
+class IssueReplyCreate(BaseModel):
+    author_name: Optional[str] = None
+    author_role_label: Optional[str] = None
+    message: str = Field(..., min_length=1, max_length=2000)
 
 
 class ActivityLogDeleteResponse(BaseModel):
@@ -91,6 +163,14 @@ class ActivityLogDeleteResponse(BaseModel):
     message: str
 
 
+EscalationMode = Literal["AUTO", "MANUAL"]
+IssueWorkflowStage = Literal[
+    "SUBMITTED",
+    "MEMBER_REVIEWED",
+    "ESCALATED_TO_EXECUTIVES",
+    "IN_PROGRESS",
+    "RESOLVED",
+]
 IssueStatusType = Literal["รอดำเนินการ", "กำลังตรวจสอบ", "แก้ไขแล้ว"]
 
 
@@ -108,21 +188,56 @@ class IssueReportCreate(BaseModel):
     severity: str = Field(default="ปานกลาง")
     detail: str = Field(..., min_length=2, max_length=1000)
     solution: Optional[str] = Field(default="")
+    escalation_mode: EscalationMode = Field(
+        default="MANUAL",
+        description="โหมดการส่งต่อ: AUTO = ส่งต่ออัตโนมัติหลังสมาชิกตรวจ, MANUAL = รอยืนยันส่งต่อเอง",
+    )
+
+
+class IssueMemberReviewUpdate(BaseModel):
+    escalation_mode: Optional[EscalationMode] = None
+    note: Optional[str] = Field(default="", max_length=1000)
+
+
+class IssueEscalateUpdate(BaseModel):
+    forward_to_executives: bool = True
+    escalation_mode: Optional[EscalationMode] = None
 
 
 class IssueStatusUpdate(BaseModel):
     status: IssueStatusType
+    solution: Optional[str] = Field(default=None, max_length=1000)
+    workflow_stage: Optional[IssueWorkflowStage] = None
 
 
 class IssueReportResponse(IssueReportCreate):
     id: str
     owner_name: str
+    owner_member_id: str = ""
     date: str
     target_label: str
     status: str = "รอดำเนินการ"
+    workflow_stage: IssueWorkflowStage = "SUBMITTED"
+    escalation_mode: EscalationMode = "MANUAL"
+    member_reviewed: bool = False
+    member_reviewed_by: Optional[str] = None
+    member_reviewed_at: Optional[str] = None
+    member_review_note: str = ""
     escalated_to_president: bool = False
     escalated_by: Optional[str] = None
+    escalated_at: Optional[str] = None
+    manual_forward_confirmed: bool = False
+    updated_by: Optional[str] = None
+    updated_at: Optional[str] = None
     likes: int = 0
+    liked_by: List[str] = Field(default_factory=list)
+    replies: List[dict] = Field(default_factory=list)
+
+
+class IssueReplyCreate(BaseModel):
+    author_name: Optional[str] = None
+    author_role_label: Optional[str] = None
+    message: str = Field(..., min_length=1, max_length=2000)
 
 
 class ExecutiveDashboardResponse(BaseModel):
@@ -155,6 +270,22 @@ class ServicePinCreate(BaseModel):
     photo_url: Optional[str] = Field(default="")
 
 
+class ServicePinUpdate(BaseModel):
+    category: Optional[str] = None
+    category_label: Optional[str] = None
+    name: Optional[str] = None
+    owner_name: Optional[str] = None
+    phone: Optional[str] = None
+    price_rate: Optional[str] = None
+    description: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    photo_url: Optional[str] = None
+    approval_status: Optional[PinApprovalStatus] = None
+    approved_by: Optional[str] = None
+    approved_at: Optional[str] = None
+
+
 class ServicePinApprovalUpdate(BaseModel):
     approval_status: PinApprovalStatus
 
@@ -164,6 +295,74 @@ class ServicePinResponse(ServicePinCreate):
     category_label: str
     approval_status: PinApprovalStatus
     created_by: str
+    created_by_member_id: str = ""
     approved_by: Optional[str] = None
+    approved_at: Optional[str] = None
     created_at: str
 
+
+class RiceVarietyResponse(BaseModel):
+    code: str
+    name_th: str
+    description: str = ""
+    harvest_days: Optional[int] = None
+    is_default: bool = False
+    created_by: str
+    created_at: str
+
+
+RiceVarietyRequestStatus = Literal[
+    "PENDING_APPROVAL",
+    "READY_FOR_ADMIN",
+    "PUBLISHED",
+    "REJECTED",
+]
+RiceVarietyApprovalDecision = Literal["APPROVE", "REJECT"]
+
+
+class RiceVarietyRequestCreate(BaseModel):
+    code: str = Field(..., min_length=2, max_length=30)
+    name_th: str = Field(..., min_length=2, max_length=150)
+    description: Optional[str] = Field(default="", max_length=1000)
+    harvest_days: Optional[int] = Field(default=None, ge=60, le=240)
+
+
+class RiceVarietyApprovalUpdate(BaseModel):
+    decision: RiceVarietyApprovalDecision = "APPROVE"
+    reason: Optional[str] = Field(default="", max_length=500)
+
+
+class RiceVarietyRequestResponse(BaseModel):
+    id: str
+    code: str
+    name_th: str
+    description: str = ""
+    harvest_days: Optional[int] = None
+    requested_by: str
+    requested_by_member_id: str = ""
+    requested_by_role: str
+    requested_at: str
+    president_approved: bool = False
+    president_approved_by: Optional[str] = None
+    president_approved_at: Optional[str] = None
+    vice_president_approved: bool = False
+    vice_president_approved_by: Optional[str] = None
+    vice_president_approved_at: Optional[str] = None
+    admin_published: bool = False
+    published_by: Optional[str] = None
+    published_at: Optional[str] = None
+    status: RiceVarietyRequestStatus = "PENDING_APPROVAL"
+    rejection_reason: Optional[str] = None
+
+
+class GoogleMapsResolveRequest(BaseModel):
+    url: str = Field(..., min_length=3, max_length=2000)
+
+
+class GoogleMapsResolveResponse(BaseModel):
+    ok: bool
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    resolved_url: str = ""
+    google_maps_url: str = ""
+    message: str = ""

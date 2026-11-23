@@ -1,15 +1,15 @@
-# Progress: Community & Storage Architecture Investigation
+# Progress: FastAPI Backend, Database & Runtime Survey (Phase 0)
 
-Last visited: 2026-10-29T14:03:45Z
+Last visited: 2026-11-21T07:09:00Z
 
 ## Status
-- [x] Initialized DISPATCH.md and BRIEFING.md
-- [x] Read ORIGINAL_REQUEST.md
-- [x] Scan directory tree & identify relevant files
-- [x] Analyze login.html and authentication / session management
-- [x] Analyze storage architecture (LocalStorage usage, models, keys)
-- [x] Analyze community.html current structure & UI
-- [x] Detail required changes for Facebook-style discussion feed (feed, post creation, reactions, comments, media attachments, badges)
-- [x] Synthesize findings into handoff.md
-- [x] Update BRIEFING.md
-- [x] Report completion to orchestrator
+- [x] Read ORIGINAL_REQUEST.md and GEMINI.md
+- [x] Logged new dispatch in DISPATCH.md
+- [x] Inventoried `เวอร์ชันใหม่_NextJS_FastAPI/backend/` and `init_database.sql`
+- [x] Read `backend/main.py`, `backend/schemas.py`, `backend/requirements.txt`, `init_database.sql`, `เปิดเว็บแบบใหม่.bat`
+- [x] Checked frontend integration (`ThungLomContext.tsx`, `thunglom.ts`, `ts/types.ts`, pages/components)
+- [x] Checked localhost runtime (ports 3000, 8000, Python, Node, processes)
+- [x] Analyzed R1–R5 backend & DB gaps
+- [x] Updated BRIEFING.md
+- [x] Wrote complete `handoff.md`
+- [x] Ready to send completion message to parent

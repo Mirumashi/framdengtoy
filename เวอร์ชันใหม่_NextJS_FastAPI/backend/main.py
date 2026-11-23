@@ -1,41 +1,124 @@
 """
 ระบบสารสนเทศกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9
-FastAPI Production Backend (RBAC, Ownership Guard, Multi-Plot, Privacy & Issue Routing)
+FastAPI Production Backend (SQLite Persistence, RBAC, Ownership Guard, Multi-Plot, R1-R6)
 Run with: uvicorn backend.main:app --reload --port 8000
 """
 
+from __future__ import annotations
+
+import re
 import time
-from datetime import date
-from typing import Dict, List, Optional
-from fastapi import FastAPI, Header, HTTPException, Query, status
+import urllib.parse
+import urllib.request
+import uuid
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timezone
+from typing import Dict, List, Optional, Tuple
+
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend import storage
 from backend.schemas import (
     ActivityLogCreate,
     ActivityLogDeleteResponse,
     ActivityLogResponse,
+    ActivityLogUpdate,
     ActivityLogVisibilityUpdate,
     ExecutiveDashboardResponse,
     FarmPlotCreate,
     FarmPlotPrivacyUpdate,
     FarmPlotResponse,
     FarmPlotSizeManualUpdate,
+    FarmPlotUpdate,
+    GoogleMapsResolveRequest,
+    GoogleMapsResolveResponse,
+    IssueEscalateUpdate,
+    IssueMemberReviewUpdate,
     IssueReportCreate,
     IssueReportResponse,
+    IssueReplyCreate,
     IssueStatusUpdate,
+    RiceVarietyApprovalUpdate,
+    RiceVarietyRequestCreate,
+    RiceVarietyRequestResponse,
+    RiceVarietyResponse,
     ServicePinApprovalUpdate,
     ServicePinCreate,
     ServicePinResponse,
+    ServicePinUpdate,
+    normalize_visibility_mode,
 )
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}-{int(time.time() * 1000)}-{uuid.uuid4().hex[:4].upper()}"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def decode_actor_header(value: Optional[str], default: str = "") -> str:
+    raw = (value if value is not None else default).strip()
+    if not raw:
+        return default
+    return urllib.parse.unquote(raw).strip()
+
+
+def normalize_role_tier(role: Optional[str]) -> str:
+    key = (role or "").strip().lower()
+    if key == "admin":
+        return "admin"
+    if key == "president":
+        return "president"
+    if key == "vice_president":
+        return "vice_president"
+    if key in ("org_member", "member"):
+        return "org_member"
+    if key == "farmer":
+        return "farmer"
+    return "public"
+
+
+class ActorContext:
+    def __init__(self, role: str, member_code: str, name: str) -> None:
+        self.role_raw = role
+        self.role_tier = normalize_role_tier(role)
+        self.member_code = member_code
+        self.name = name
+
+
+def get_actor_context(
+    x_actor_role: str = Header(default="PUBLIC"),
+    x_actor_member_code: str = Header(default=""),
+    x_actor_name: str = Header(default="ผู้เยี่ยมชม"),
+) -> ActorContext:
+    role = decode_actor_header(x_actor_role, "PUBLIC").upper() or "PUBLIC"
+    member_code = decode_actor_header(x_actor_member_code, "")
+    actor_name = decode_actor_header(x_actor_name, "ผู้เยี่ยมชม") or "ผู้เยี่ยมชม"
+    return ActorContext(role=role, member_code=member_code, name=actor_name)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    storage.init_db()
+    yield
+
+
+# Initialize SQLite database at import time as well so TestClient works with or without lifespan context
+storage.init_db()
 
 app = FastAPI(
     title="ระบบสารสนเทศกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9 API",
-    version="2.2.0",
+    version="2.3.0",
     description=(
         "REST API สำหรับจัดการพื้นที่เพาะปลูกหลายแปลง (Multi-Plot), "
-        "ระบบปกป้องและตั้งค่าความเป็นส่วนตัวของบันทึกการทำนา, "
-        "การแก้ไขขนาดแปลงนาแบบล็อกกรอบหมุด และการแยกแจ้งปัญหากลุ่ม/แอดมินพร้อมแนบแปลงนาต้นทาง"
+        "ระบบปกป้องและตั้งค่าความเป็นส่วนตัวของบันทึกการทำนา 3 ระดับ, "
+        "ระบบปักหมุดบริการหมู่บ้านและการตรวจรับรอง, ขั้นตอนแก้ไขปัญหา 5 ระยะ, "
+        "และเวิร์กโฟลว์ขอเพิ่มพันธุ์ข้าวใหม่แบบอนุมัติคู่ (ประธานและรองประธาน)"
     ),
+    lifespan=lifespan,
 )
 
 NEXTJS_CORS_ORIGINS = [
@@ -53,126 +136,73 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# In-memory store pre-seeded for immediate execution with Next.js frontend (can be swapped with SQLAlchemy session)
-PLOTS_DB: Dict[str, dict] = {
-    "plot-01": {
-        "id": "plot-01",
-        "name": "แปลงที่ 1: แปลงต้นแบบประธานอานุก (ทุ่งล้อมเหนือ)",
-        "member_id": "TL-PRE-01",
-        "owner_name": "นายอานุก (ประธานกลุ่ม)",
-        "owner_role": "ประธานกลุ่ม",
-        "rice_variety": "RD43",
-        "color": "#059669",
-        "rai": 18,
-        "ngan": 2,
-        "wah": 0,
-        "decimal_rai": 18.5,
-        "area_sqm": 29600.0,
-        "points": [[18.2360, 100.1875], [18.2382, 100.1875], [18.2382, 100.1908], [18.2360, 100.1908]],
-        "lock_frame_on_manual_size": False,
-        "manual_size_note": "",
-        "history_visibility": "PUBLIC_ALL",
-    },
-    "plot-02": {
-        "id": "plot-02",
-        "name": "แปลงที่ 2: แปลงขยายพันธุ์ข้าวเหนียว กข6 (คลองชลประทาน)",
-        "member_id": "TL-PRE-01",
-        "owner_name": "นายอานุก (ประธานกลุ่ม)",
-        "owner_role": "ประธานกลุ่ม",
-        "rice_variety": "RD6",
-        "color": "#2563eb",
-        "rai": 12,
-        "ngan": 1,
-        "wah": 20,
-        "decimal_rai": 12.3,
-        "area_sqm": 19680.0,
-        "points": [[18.2335, 100.1880], [18.2355, 100.1880], [18.2355, 100.1912], [18.2335, 100.1912]],
-        "lock_frame_on_manual_size": True,
-        "manual_size_note": "อ้างอิงขนาดตามโฉนดเลขที่ 4821 (ล็อกกรอบหมุดแผนที่คงเดิม)",
-        "history_visibility": "SELECTIVE",
-    },
-    "plot-03": {
-        "id": "plot-03",
-        "name": "แปลงนาสมาชิก: แปลงข้าวหอมมะลิ 105 (ท้ายหมู่บ้าน ม.9)",
-        "member_id": "TL-MEM-09",
-        "owner_name": "นางสาวมะลิ บ้านทุ่งล้อม",
-        "owner_role": "สมาชิกกลุ่ม",
-        "rice_variety": "KDML105",
-        "color": "#d97706",
-        "rai": 9,
-        "ngan": 0,
-        "wah": 0,
-        "decimal_rai": 9.0,
-        "area_sqm": 14400.0,
-        "points": [[18.2310, 100.1850], [18.2330, 100.1850], [18.2330, 100.1875], [18.2310, 100.1875]],
-        "lock_frame_on_manual_size": False,
-        "manual_size_note": "",
-        "history_visibility": "PUBLIC_ALL",
-    },
-}
 
-LOGS_DB: Dict[str, dict] = {
-    "log-101": {
-        "id": "log-101",
-        "plot_id": "plot-01",
-        "date": "2026-10-15",
-        "stage": "ตรวจตัดพันธุ์ปน",
-        "title": "เดินสำรวจและถอนพันธุ์ปน / ข้าวดีด (Roguing) รอบที่ 2",
-        "note": "แปลงสะอาด ผ่านเกณฑ์เมล็ดพันธุ์บริสุทธิ์",
-        "done": True,
-        "is_public": True,
-        "photo_url": "",
-        "by": "นายอานุก (ประธานกลุ่ม)",
-        "likes": 5,
-    }
-}
-
-ISSUES_DB: Dict[str, dict] = {}
-
-
-def verify_plot_ownership_or_admin(plot: dict, actor_role: str, actor_member_code: str) -> None:
+def verify_plot_ownership_or_admin(plot: dict, actor: ActorContext) -> None:
     """
-    ป้องกันไม่ให้เกษตรกรหรือสมาชิกคนอื่นมาแก้ไขบันทึกนาหรือแปลงนาของเรา
-    อนุญาตเฉพาะเจ้าของแปลงนา (member_id ตรงกับ actor_member_code) หรือ ADMIN เท่านั้น
+    ป้องกันไม่ให้เกษตรกรหรือสมาชิกท่านอื่นแก้ไขบันทึกนาหรือแปลงนาของผู้อื่น
+    อนุญาตเฉพาะเจ้าของแปลงนา (member_id ตรงกับ actor.member_code) หรือ ADMIN เท่านั้น
     """
-    role_upper = (actor_role or "FARMER").upper()
-    if role_upper == "ADMIN":
+    if actor.role_tier == "admin":
         return
-    if plot.get("member_id") != actor_member_code:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="ปฏิเสธการเข้าถึง: ห้ามแก้ไขบันทึกการทำนาหรือการตั้งค่าแปลงนาของเกษตรกรท่านอื่น (อนุญาตเฉพาะเจ้าของแปลงและแอดมิน)",
-        )
+    if actor.role_tier != "public" and actor.member_code and plot.get("member_id") == actor.member_code:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="ปฏิเสธการเข้าถึง: ห้ามแก้ไขบันทึกการทำนาหรือการตั้งค่าแปลงนาของเกษตรกรท่านอื่น (อนุญาตเฉพาะเจ้าของแปลงและแอดมิน)",
+    )
 
 
-def can_actor_view_log(log_item: dict, plot: dict, actor_role: str, actor_member_code: str) -> bool:
+def can_actor_view_log(log_item: dict, plot: dict, actor: ActorContext) -> bool:
     """
-    ตรวจสอบสิทธิ์การเปิดดูบันทึกการทำนาตามโหมดความเป็นส่วนตัวที่เจ้าของแปลงตั้งไว้:
-    - PUBLIC_ALL: ดูได้ทุกบันทึกที่ไม่ได้ถูกซ่อนรายชิ้น
-    - SELECTIVE: ดูได้เฉพาะบันทึกที่เจ้าของเปิด is_public = True
-    - PRIVATE_ALL: ปิดซ่อนทั้งหมด (ดูได้เฉพาะเจ้าของแปลงและแอดมิน)
+    ตรวจสอบสิทธิ์การเปิดดูบันทึกการทำนาภายใต้สิทธิ์การแชร์ 3 ระดับ:
+    - เจ้าของแปลงนา (member_id ตรงกัน) และ ADMIN: ดูได้เสมอ
+    - รายการที่เจ้าของตั้งค่า is_public=False: ซ่อนจากผู้อื่นเสมอ
+    - PRIVATE: ซ่อนจากผู้อื่นทั้งหมด
+    - GROUP_ONLY: เปิดให้สมาชิกกลุ่ม ประธาน รองประธาน และแอดมินดูได้ (ซ่อนจาก FARMER และ PUBLIC)
+    - PUBLIC: เปิดเผยให้ทุกบทบาทรวมถึงเกษตรกรเครือข่ายและผู้เยี่ยมชมดูได้
     """
-    if (actor_role or "").upper() == "ADMIN" or plot.get("member_id") == actor_member_code:
+    if actor.role_tier == "admin":
         return True
-    vis = plot.get("history_visibility", "PUBLIC_ALL")
-    if vis == "PRIVATE_ALL":
+    if actor.member_code and plot.get("member_id") == actor.member_code:
+        return True
+    if not bool(log_item.get("is_public", True)):
         return False
-    if vis == "SELECTIVE":
-        return bool(log_item.get("is_public", True))
-    return bool(log_item.get("is_public", True))
+    vis = normalize_visibility_mode(plot.get("history_visibility"))
+    if vis == "PRIVATE":
+        return False
+    if vis == "GROUP_ONLY":
+        return actor.role_tier in {"org_member", "president", "vice_president", "admin"}
+    return True
 
+
+def can_actor_approve_pins(actor: ActorContext) -> bool:
+    return actor.role_tier in {"admin", "president", "vice_president", "org_member"}
+
+
+PIN_CATEGORY_LABELS: Dict[str, str] = {
+    "MILL": "โรงสีข้าวแต่ละแห่ง",
+    "TRACTOR": "รถไถรับจ้าง",
+    "SUCTION": "รถดูดข้าวเปลือก",
+    "OTHER": "บริการชุมชนอื่นๆ",
+}
+
+
+# =============================================================================
+# System Health
+# =============================================================================
 
 @app.get("/health/live", tags=["System"])
 def health_live() -> dict:
-    return {"status": "ok", "service": "ban-thung-lom-m9-api", "version": "2.2.0"}
+    return {"status": "ok", "service": "ban-thung-lom-m9-api", "version": "2.3.0"}
 
+
+# =============================================================================
+# Farm Plots (Multi-Plot, Ownership Guard, Manual Size, 3-Level Privacy)
+# =============================================================================
 
 @app.get("/api/v1/plots", response_model=List[FarmPlotResponse], tags=["Farm Plots (Multi-Plot & GIS)"])
 def list_farm_plots(member_id: Optional[str] = Query(default=None)) -> List[dict]:
-    plots = list(PLOTS_DB.values())
-    if member_id:
-        plots = [p for p in plots if p["member_id"] == member_id]
-    return plots
+    return storage.list_plots(member_id=member_id)
 
 
 @app.post(
@@ -181,12 +211,51 @@ def list_farm_plots(member_id: Optional[str] = Query(default=None)) -> List[dict
     status_code=status.HTTP_201_CREATED,
     tags=["Farm Plots (Multi-Plot & GIS)"],
 )
-def create_farm_plot(payload: FarmPlotCreate) -> dict:
-    plot_id = f"plot-{int(time.time() * 1000)}"
+def create_farm_plot(
+    payload: FarmPlotCreate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="กรุณาเข้าสู่ระบบก่อนสร้างข้อมูลแปลงนาใหม่",
+        )
+    if actor.role_tier != "admin":
+        if not actor.member_code or payload.member_id != actor.member_code:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="ปฏิเสธการเข้าถึง: ไม่สามารถสร้างแปลงนาในชื่อสมาชิกท่านอื่นได้",
+            )
+
+    plot_id = _new_id(f"PLOT-{payload.member_id}")
     record = payload.model_dump()
     record["id"] = plot_id
-    PLOTS_DB[plot_id] = record
-    return record
+    record["history_visibility"] = normalize_visibility_mode(record.get("history_visibility"))
+    return storage.insert_plot(record)
+
+
+@app.patch(
+    "/api/v1/plots/{plot_id}",
+    response_model=FarmPlotResponse,
+    tags=["Farm Plots (Multi-Plot & GIS)"],
+)
+def update_farm_plot(
+    plot_id: str,
+    payload: FarmPlotUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    plot = storage.get_plot(plot_id)
+    if not plot:
+        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนา")
+    verify_plot_ownership_or_admin(plot, actor)
+
+    updates = payload.model_dump(exclude_unset=True)
+    if "history_visibility" in updates and updates["history_visibility"] is not None:
+        updates["history_visibility"] = normalize_visibility_mode(updates["history_visibility"])
+    updated = storage.update_plot(plot_id, updates)
+    if not updated:
+        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนา")
+    return updated
 
 
 @app.patch(
@@ -197,36 +266,35 @@ def create_farm_plot(payload: FarmPlotCreate) -> dict:
 def update_plot_manual_size(
     plot_id: str,
     payload: FarmPlotSizeManualUpdate,
-    x_actor_role: str = Header(default="FARMER"),
-    x_actor_member_code: str = Header(default="TL-PRE-01"),
+    actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
     """
     ปรับแก้ตัวเลขไร่-งาน-ตารางวา โดยสามารถล็อกกรอบหมุดบนแผนที่ไว้ตามเดิม (lock_frame_on_manual_size=True)
-    เหมาะสำหรับกรณีปักหมุดคลาดเคลื่อนแต่ต้องการระบุตัวเลขตามเอกสารสิทธิ์/โฉนด
+    อนุญาตเฉพาะเจ้าของแปลงนาหรือแอดมินเท่านั้น
     """
-    plot = PLOTS_DB.get(plot_id)
+    plot = storage.get_plot(plot_id)
     if not plot:
         raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนา")
 
-    role_upper = (x_actor_role or "FARMER").upper()
-    if role_upper == "FARMER" and plot["member_id"] != x_actor_member_code:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="เกษตรกรสามารถแก้ไขขนาดแปลงนาได้เฉพาะแปลงของตนเองเท่านั้น",
-        )
+    verify_plot_ownership_or_admin(plot, actor)
 
     area_sqm = (payload.rai * 1600) + (payload.ngan * 400) + (payload.wah * 4)
     decimal_rai = round(area_sqm / 1600.0, 2)
 
-    plot["rai"] = payload.rai
-    plot["ngan"] = payload.ngan
-    plot["wah"] = payload.wah
-    plot["area_sqm"] = float(area_sqm)
-    plot["decimal_rai"] = decimal_rai
-    plot["lock_frame_on_manual_size"] = payload.lock_frame_on_manual_size
-    plot["manual_size_note"] = payload.manual_size_note or ""
-    # เมื่อ lock_frame_on_manual_size เป็น True พิกัด plot["points"] จะไม่ถูกย่อ/ขยายตามตัวเลข
-    return plot
+    updated = storage.update_plot(
+        plot_id,
+        {
+            "rai": payload.rai,
+            "ngan": payload.ngan,
+            "wah": payload.wah,
+            "area_sqm": float(area_sqm),
+            "decimal_rai": decimal_rai,
+            "lock_frame_on_manual_size": payload.lock_frame_on_manual_size,
+            "manual_size_note": payload.manual_size_note or "",
+        },
+    )
+    assert updated is not None
+    return updated
 
 
 @app.patch(
@@ -237,17 +305,22 @@ def update_plot_manual_size(
 def update_plot_history_privacy(
     plot_id: str,
     payload: FarmPlotPrivacyUpdate,
-    x_actor_role: str = Header(default="FARMER"),
-    x_actor_member_code: str = Header(default="TL-PRE-01"),
+    actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
-    plot = PLOTS_DB.get(plot_id)
+    plot = storage.get_plot(plot_id)
     if not plot:
         raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนา")
 
-    verify_plot_ownership_or_admin(plot, x_actor_role, x_actor_member_code)
-    plot["history_visibility"] = payload.history_visibility
-    return plot
+    verify_plot_ownership_or_admin(plot, actor)
+    normalized = normalize_visibility_mode(payload.history_visibility)
+    updated = storage.update_plot(plot_id, {"history_visibility": normalized})
+    assert updated is not None
+    return updated
 
+
+# =============================================================================
+# Activity Logs (R4: Member Filter, 3-Level Visibility, CRUD)
+# =============================================================================
 
 @app.get(
     "/api/v1/logs",
@@ -256,15 +329,15 @@ def update_plot_history_privacy(
 )
 def list_activity_logs(
     plot_id: Optional[str] = Query(default=None),
-    x_actor_role: str = Header(default="FARMER"),
-    x_actor_member_code: str = Header(default="TL-PRE-01"),
+    member_id: Optional[str] = Query(default=None),
+    actor: ActorContext = Depends(get_actor_context),
 ) -> List[dict]:
-    results = []
-    for log_item in LOGS_DB.values():
-        if plot_id and log_item["plot_id"] != plot_id:
-            continue
-        plot = PLOTS_DB.get(log_item["plot_id"], {})
-        if can_actor_view_log(log_item, plot, x_actor_role, x_actor_member_code):
+    plots_by_id = {p["id"]: p for p in storage.list_plots()}
+    logs = storage.list_activity_logs(plot_id=plot_id, member_id=member_id)
+    results: List[dict] = []
+    for log_item in logs:
+        plot = plots_by_id.get(log_item["plot_id"], {})
+        if can_actor_view_log(log_item, plot, actor):
             results.append(log_item)
     return results
 
@@ -277,23 +350,43 @@ def list_activity_logs(
 )
 def create_activity_log(
     payload: ActivityLogCreate,
-    x_actor_role: str = Header(default="FARMER"),
-    x_actor_member_code: str = Header(default="TL-PRE-01"),
-    x_actor_name: str = Header(default="สมาชิกกลุ่มบ้านทุ่งล้อม ม.9"),
+    actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
-    plot = PLOTS_DB.get(payload.plot_id)
+    plot = storage.get_plot(payload.plot_id)
     if not plot:
         raise HTTPException(status_code=404, detail="ไม่พบแปลงนาที่ระบุ")
 
-    verify_plot_ownership_or_admin(plot, x_actor_role, x_actor_member_code)
+    verify_plot_ownership_or_admin(plot, actor)
 
-    log_id = f"log-{int(time.time() * 1000)}"
     record = payload.model_dump()
-    record["id"] = log_id
-    record["by"] = x_actor_name
+    record["id"] = _new_id("LOG")
+    record["by"] = actor.name.split(" (")[0]
     record["likes"] = 0
-    LOGS_DB[log_id] = record
-    return record
+    record["liked_by"] = []
+    return storage.insert_activity_log(record)
+
+
+@app.patch(
+    "/api/v1/logs/{log_id}",
+    response_model=ActivityLogResponse,
+    tags=["Activity Logs & Privacy"],
+)
+def update_activity_log(
+    log_id: str,
+    payload: ActivityLogUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    log_item = storage.get_activity_log(log_id)
+    if not log_item:
+        raise HTTPException(status_code=404, detail="ไม่พบรายการบันทึกการทำนา")
+
+    plot = storage.get_plot(log_item["plot_id"]) or {}
+    verify_plot_ownership_or_admin(plot, actor)
+
+    updates = payload.model_dump(exclude_unset=True)
+    updated = storage.update_activity_log(log_id, updates)
+    assert updated is not None
+    return updated
 
 
 @app.patch(
@@ -304,17 +397,17 @@ def create_activity_log(
 def toggle_single_log_visibility(
     log_id: str,
     payload: ActivityLogVisibilityUpdate,
-    x_actor_role: str = Header(default="FARMER"),
-    x_actor_member_code: str = Header(default="TL-PRE-01"),
+    actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
-    log_item = LOGS_DB.get(log_id)
+    log_item = storage.get_activity_log(log_id)
     if not log_item:
         raise HTTPException(status_code=404, detail="ไม่พบรายการบันทึกการทำนา")
 
-    plot = PLOTS_DB.get(log_item["plot_id"], {})
-    verify_plot_ownership_or_admin(plot, x_actor_role, x_actor_member_code)
-    log_item["is_public"] = payload.is_public
-    return log_item
+    plot = storage.get_plot(log_item["plot_id"]) or {}
+    verify_plot_ownership_or_admin(plot, actor)
+    updated = storage.update_activity_log(log_id, {"is_public": payload.is_public})
+    assert updated is not None
+    return updated
 
 
 @app.delete(
@@ -324,22 +417,20 @@ def toggle_single_log_visibility(
 )
 def delete_activity_log(
     log_id: str,
-    x_actor_role: str = Header(default="FARMER"),
-    x_actor_member_code: str = Header(default="TL-PRE-01"),
+    actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
     """
-    ลบบันทึกกิจกรรมการทำนา โดยมี Ownership Guard (verify_plot_ownership_or_admin)
-    ป้องกันไม่ให้เกษตรกรหรือสมาชิกท่านอื่นลบบันทึกการทำนาของเจ้าของแปลง
+    ลบบันทึกกิจกรรมการทำนา โดยมี Ownership Guard ป้องกันไม่ให้สมาชิกท่านอื่นลบบันทึกของเจ้าของแปลง
     """
-    log_item = LOGS_DB.get(log_id)
+    log_item = storage.get_activity_log(log_id)
     if not log_item:
         raise HTTPException(status_code=404, detail="ไม่พบรายการบันทึกการทำนาที่ต้องการลบ")
 
-    plot = PLOTS_DB.get(log_item["plot_id"], {})
-    verify_plot_ownership_or_admin(plot, x_actor_role, x_actor_member_code)
+    plot = storage.get_plot(log_item["plot_id"]) or {}
+    verify_plot_ownership_or_admin(plot, actor)
 
     deleted_plot_id = log_item["plot_id"]
-    del LOGS_DB[log_id]
+    storage.delete_activity_log(log_id)
     return {
         "deleted": True,
         "log_id": log_id,
@@ -348,15 +439,17 @@ def delete_activity_log(
     }
 
 
-def normalize_role_tier(role: str) -> str:
-    key = (role or "").strip().lower()
-    if key == "admin":
-        return "admin"
-    if key in ("president", "vice_president"):
-        return "president"
-    if key in ("org_member", "member"):
-        return "org_member"
-    return "farmer"
+# =============================================================================
+# Issue Reports (R2: 5-Stage Workflow, Mandatory Member Review, Auto/Manual Escalation)
+# =============================================================================
+
+@app.get(
+    "/api/v1/issues",
+    response_model=List[IssueReportResponse],
+    tags=["Dual Issue & System Feedback Routing"],
+)
+def list_issues(target_audience: Optional[str] = Query(default=None)) -> List[dict]:
+    return storage.list_issue_reports(target_audience=target_audience)
 
 
 @app.post(
@@ -367,18 +460,23 @@ def normalize_role_tier(role: str) -> str:
 )
 def create_issue_or_system_feedback(
     payload: IssueReportCreate,
-    x_actor_role: str = Header(default="FARMER"),
-    x_actor_name: str = Header(default="เกษตรกรกลุ่มบ้านทุ่งล้อม ม.9"),
+    actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
     """
-    รองรับการแยกแจ้งปัญหา 2 ช่องทางพร้อมแนบแปลงนาต้นทาง (plot_id, plot_name, plot_coords, photo_url):
-    1. GROUP_ORG: แจ้งปัญหาการเพาะปลูกถึงกลุ่ม/องค์กร (บังคับแนบรูปสำหรับเกษตรกรหรือเคสขอรับต้นกล้า)
-    2. SYSTEM_ADMIN: แจ้งปัญหาระบบ หรือข้อเสนอแนะถึงแอดมิน
+    รองรับการแยกแจ้งปัญหา 2 ช่องทางพร้อมแนบแปลงนาต้นทางและโหมดส่งต่อ Auto/Manual:
+    - GROUP_ORG: แจ้งปัญหาการเพาะปลูกถึงกลุ่ม/องค์กร (บังคับแนบรูปสำหรับเกษตรกรหรือเคสขอรับต้นกล้า)
+    - SYSTEM_ADMIN: แจ้งปัญหาระบบ หรือข้อเสนอแนะถึงแอดมิน
     """
-    role_tier = normalize_role_tier(x_actor_role)
+    if actor.role_tier == "public":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="กรุณาเข้าสู่ระบบก่อนส่งรายงานแจ้งปัญหา",
+        )
+
     if (
         payload.target_audience == "GROUP_ORG"
-        and (role_tier == "farmer" or "ต้นกล้า" in payload.issue_type)
+        and not payload.issue_type.startswith("รายงาน")
+        and (actor.role_tier == "farmer" or "ต้นกล้า" in payload.issue_type)
         and not (payload.photo_url or "").strip()
     ):
         raise HTTPException(
@@ -386,27 +484,166 @@ def create_issue_or_system_feedback(
             detail="เกษตรกรที่แจ้งปัญหาโรคพืชหรือขอรับต้นกล้าต้องแนบรูปภาพหลักฐาน",
         )
 
-    issue_id = f"iss-{int(time.time() * 1000)}"
+    issue_id = _new_id("ISS")
     target_label = (
-        "แจ้งปัญหาระบบ / ข้อเสนอแนะถึงแอดมิน"
+        "แจ้งแอดมินผู้ดูแลระบบสารสนเทศ / ข้อเสนอแนะการพัฒนาระบบ"
         if payload.target_audience == "SYSTEM_ADMIN"
-        else "แจ้งปัญหาแปลงนาถึงกลุ่มเมล็ดพันธุ์ข้าว"
+        else "แจ้งกลุ่มผู้ผลิตเมล็ดพันธุ์ / คณะกรรมการตรวจแปลง"
     )
     record = payload.model_dump()
     record.update(
         {
             "id": issue_id,
-            "owner_name": x_actor_name,
+            "owner_name": actor.name.split(" (")[0],
+            "owner_member_id": actor.member_code,
             "date": date.today().isoformat(),
             "target_label": target_label,
             "status": "รอดำเนินการ",
+            "workflow_stage": "SUBMITTED",
+            "member_reviewed": False,
+            "member_reviewed_by": None,
+            "member_reviewed_at": None,
+            "member_review_note": "",
             "escalated_to_president": False,
             "escalated_by": None,
+            "escalated_at": None,
+            "manual_forward_confirmed": False,
+            "updated_by": actor.name.split(" (")[0],
+            "updated_at": _now_iso(),
             "likes": 0,
+            "liked_by": [],
         }
     )
-    ISSUES_DB[issue_id] = record
-    return record
+    return storage.insert_issue_report(record)
+
+
+@app.patch(
+    "/api/v1/issues/{issue_id}/member-review",
+    response_model=IssueReportResponse,
+    tags=["Dual Issue & System Feedback Routing"],
+)
+def member_review_issue(
+    issue_id: str,
+    payload: IssueMemberReviewUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    """
+    ขั้นตอนที่ 2: การตรวจสอบเบื้องต้นโดยสมาชิกกลุ่ม (MEMBER เท่านั้น)
+    - โหมด AUTO: ส่งต่อถึงประธานและรองประธานอัตโนมัติ (ESCALATED_TO_EXECUTIVES)
+    - โหมด MANUAL: พักไว้ที่ขั้น MEMBER_REVIEWED เพื่อรอการกดยืนยันส่งต่อ
+    """
+    if actor.role_tier != "org_member":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="ขั้นตอนการตรวจสอบเบื้องต้นสงวนสิทธิ์เฉพาะสมาชิกกลุ่ม (MEMBER) เท่านั้น",
+        )
+    issue = storage.get_issue_report(issue_id)
+    if not issue:
+        raise HTTPException(status_code=404, detail="ไม่พบรายการแจ้งปัญหาที่ระบุ")
+
+    effective_mode = payload.escalation_mode or issue.get("escalation_mode") or "MANUAL"
+    now = _now_iso()
+    actor_display = actor.name.split(" (")[0]
+    updates: Dict[str, object] = {
+        "escalation_mode": effective_mode,
+        "member_reviewed": True,
+        "member_reviewed_by": actor_display,
+        "member_reviewed_at": now,
+        "member_review_note": (payload.note or "").strip(),
+        "status": "กำลังตรวจสอบ",
+        "updated_by": actor_display,
+        "updated_at": now,
+    }
+    if effective_mode == "AUTO":
+        updates.update(
+            {
+                "escalated_to_president": True,
+                "escalated_by": actor_display,
+                "escalated_at": now,
+                "manual_forward_confirmed": True,
+                "workflow_stage": "ESCALATED_TO_EXECUTIVES",
+            }
+        )
+    else:
+        updates.update(
+            {
+                "escalated_to_president": False,
+                "escalated_by": None,
+                "escalated_at": None,
+                "manual_forward_confirmed": False,
+                "workflow_stage": "MEMBER_REVIEWED",
+            }
+        )
+
+    updated = storage.update_issue_report(issue_id, updates)
+    assert updated is not None
+    return updated
+
+
+@app.patch(
+    "/api/v1/issues/{issue_id}/escalate",
+    response_model=IssueReportResponse,
+    tags=["Dual Issue & System Feedback Routing"],
+)
+def escalate_issue_to_president(
+    issue_id: str,
+    payload: Optional[IssueEscalateUpdate] = Body(default=None),
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    """
+    ขั้นตอนที่ 3: ส่งต่อเรื่องร้องเรียนถึงประธานและรองประธาน
+    ต้องผ่านการตรวจสอบจากสมาชิกกลุ่มก่อน (member_reviewed=True) มิฉะนั้นตอบกลับ 409 Conflict
+    """
+    if actor.role_tier not in {"org_member", "president", "vice_president", "admin"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="เฉพาะสมาชิกกลุ่ม ประธาน รองประธาน หรือแอดมินเท่านั้นที่ยืนยันส่งต่อเรื่องได้",
+        )
+    issue = storage.get_issue_report(issue_id)
+    if not issue:
+        raise HTTPException(status_code=404, detail="ไม่พบรายการแจ้งปัญหาที่ระบุ")
+
+    if not issue.get("member_reviewed"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="เรื่องร้องเรียนต้องผ่านการตรวจสอบจากสมาชิกกลุ่มก่อนส่งต่อถึงประธานและรองประธาน",
+        )
+
+    forward = True if payload is None else payload.forward_to_executives
+    now = _now_iso()
+    actor_display = actor.name.split(" (")[0]
+    updates: Dict[str, object] = {
+        "updated_by": actor_display,
+        "updated_at": now,
+    }
+    if payload is not None and payload.escalation_mode is not None:
+        updates["escalation_mode"] = payload.escalation_mode
+
+    if forward:
+        updates.update(
+            {
+                "escalated_to_president": True,
+                "manual_forward_confirmed": True,
+                "escalated_by": actor_display,
+                "escalated_at": now,
+                "workflow_stage": "ESCALATED_TO_EXECUTIVES",
+                "status": "กำลังตรวจสอบ" if issue.get("status") == "รอดำเนินการ" else issue.get("status"),
+            }
+        )
+    else:
+        updates.update(
+            {
+                "escalated_to_president": False,
+                "manual_forward_confirmed": False,
+                "escalated_by": None,
+                "escalated_at": None,
+                "workflow_stage": "MEMBER_REVIEWED",
+            }
+        )
+
+    updated = storage.update_issue_report(issue_id, updates)
+    assert updated is not None
+    return updated
 
 
 @app.patch(
@@ -417,53 +654,88 @@ def create_issue_or_system_feedback(
 def update_issue_status(
     issue_id: str,
     payload: IssueStatusUpdate,
-    x_actor_role: str = Header(default="FARMER"),
+    actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
-    role_tier = normalize_role_tier(x_actor_role)
-    if role_tier == "farmer":
+    """
+    ขั้นตอนที่ 4-5: ประธาน รองประธาน และแอดมิน อัปเดตความคืบหน้าการแก้ไขและปิดงาน
+    ต้องผ่านการตรวจสอบจากสมาชิกกลุ่มและการส่งต่อถึงผู้บริหารแล้ว (มิฉะนั้น 409 Conflict)
+    """
+    if actor.role_tier not in {"president", "vice_president", "admin"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="เฉพาะสมาชิกองค์กร ประธาน หรือแอดมินเท่านั้นที่ปรับสถานะรายการปัญหาได้",
+            detail="เฉพาะประธาน รองประธาน และแอดมินเท่านั้นที่อัปเดตสถานะความคืบหน้าในขั้นผู้บริหารได้",
         )
-    issue = ISSUES_DB.get(issue_id)
+    issue = storage.get_issue_report(issue_id)
     if not issue:
         raise HTTPException(status_code=404, detail="ไม่พบรายการแจ้งปัญหาที่ระบุ")
-    if (
-        issue.get("escalated_to_president")
-        and payload.status == "แก้ไขแล้ว"
-        and role_tier not in ("president", "admin")
-    ):
+
+    if not issue.get("member_reviewed"):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="เคสที่ส่งต่อให้ประธานแล้ว เฉพาะประธานหรือแอดมินเท่านั้นที่อนุมัติปิดเคสได้",
+            status_code=status.HTTP_409_CONFLICT,
+            detail="เรื่องร้องเรียนต้องผ่านการตรวจสอบจากสมาชิกกลุ่มก่อนอัปเดตสถานะความคืบหน้า",
         )
-    issue["status"] = payload.status
-    return issue
+    if not issue.get("escalated_to_president"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="เรื่องร้องเรียนยังไม่ได้รับการยืนยันส่งต่อถึงประธานและรองประธาน",
+        )
+
+    next_stage = payload.workflow_stage
+    if not next_stage:
+        if payload.status == "แก้ไขแล้ว":
+            next_stage = "RESOLVED"
+        elif payload.status == "กำลังตรวจสอบ":
+            next_stage = "IN_PROGRESS"
+        else:
+            next_stage = "ESCALATED_TO_EXECUTIVES"
+
+    actor_display = actor.name.split(" (")[0]
+    updates: Dict[str, object] = {
+        "status": payload.status,
+        "workflow_stage": next_stage,
+        "updated_by": actor_display,
+        "updated_at": _now_iso(),
+    }
+    if payload.solution is not None:
+        updates["solution"] = payload.solution
+
+    updated = storage.update_issue_report(issue_id, updates)
+    assert updated is not None
+    return updated
 
 
-@app.patch(
-    "/api/v1/issues/{issue_id}/escalate",
+@app.post(
+    "/api/v1/issues/{issue_id}/replies",
     response_model=IssueReportResponse,
-    tags=["Dual Issue & System Feedback Routing"],
+    tags=["Issues & 5-Stage Approval Workflow"],
 )
-def escalate_issue_to_president(
+def add_issue_reply(
     issue_id: str,
-    x_actor_role: str = Header(default="MEMBER"),
-    x_actor_name: str = Header(default="สมาชิกองค์กร"),
+    payload: IssueReplyCreate,
+    actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
-    role_tier = normalize_role_tier(x_actor_role)
-    if role_tier == "farmer":
+    if actor.role_tier == "public":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="เฉพาะสมาชิกองค์กรขึ้นไปเท่านั้นที่ส่งต่อเคสให้ประธานได้",
+            detail="กรุณาเข้าสู่ระบบก่อนแสดงความคิดเห็นตอบกลับ",
         )
-    issue = ISSUES_DB.get(issue_id)
+    issue = storage.get_issue_report(issue_id)
     if not issue:
-        raise HTTPException(status_code=404, detail="ไม่พบรายการแจ้งปัญหาที่ระบุ")
-    issue["escalated_to_president"] = True
-    issue["escalated_by"] = x_actor_name
-    issue["status"] = "กำลังตรวจสอบ"
-    return issue
+        raise HTTPException(status_code=404, detail="ไม่พบเรื่องร้องเรียนที่ระบุ")
+
+    replies = list(issue.get("replies") or [])
+    replies.append(
+        {
+            "id": _new_id("RPL"),
+            "authorName": (payload.author_name or actor.name.split(" (")[0]).strip(),
+            "authorRoleLabel": (payload.author_role_label or actor.role_label).strip(),
+            "message": payload.message.strip(),
+            "createdAt": _now_iso(),
+        }
+    )
+    updated = storage.update_issue_report(issue_id, {"replies": replies})
+    assert updated is not None
+    return updated
 
 
 @app.get(
@@ -472,26 +744,26 @@ def escalate_issue_to_president(
     tags=["Executive Dashboard"],
 )
 def get_executive_dashboard(
-    x_actor_role: str = Header(default="FARMER"),
+    actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
-    role_tier = normalize_role_tier(x_actor_role)
-    if role_tier not in ("president", "admin"):
+    if actor.role_tier not in {"president", "vice_president", "admin"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Executive Dashboard สงวนสิทธิ์เฉพาะประธาน/รองประธาน (president) และแอดมิน (admin)",
+            detail="Executive Dashboard สงวนสิทธิ์เฉพาะประธาน รองประธาน และแอดมินเท่านั้น",
         )
+    plots = storage.list_plots()
+    issues = storage.list_issue_reports()
     total_wah = sum(
         (int(p.get("rai", 0)) * 400) + (int(p.get("ngan", 0)) * 100) + int(p.get("wah", 0))
-        for p in PLOTS_DB.values()
+        for p in plots
     )
     total_rai = total_wah // 400
     rem = total_wah % 400
     total_ngan = rem // 100
     wah = rem % 100
-    issues = list(ISSUES_DB.values())
     return {
         "total_members": 28,
-        "total_plots": len(PLOTS_DB),
+        "total_plots": len(plots),
         "total_rai": total_rai,
         "total_ngan": total_ngan,
         "total_wah": wah,
@@ -506,83 +778,9 @@ def get_executive_dashboard(
     }
 
 
-@app.get(
-    "/api/v1/issues",
-    response_model=List[IssueReportResponse],
-    tags=["Dual Issue & System Feedback Routing"],
-)
-def list_issues(target_audience: Optional[str] = Query(default=None)) -> List[dict]:
-    items = list(ISSUES_DB.values())
-    if target_audience and target_audience != "ALL":
-        items = [i for i in items if i["target_audience"] == target_audience]
-    return items
-
-
-PIN_CATEGORY_LABELS = {
-    "MILL": "โรงสีข้าวแต่ละแห่ง",
-    "TRACTOR": "รถไถรับจ้าง",
-    "SUCTION": "รถดูดข้าวเปลือก",
-    "OTHER": "บริการชุมชนอื่นๆ",
-}
-
-PINS_DB: Dict[str, dict] = {
-    "pin-mill-01": {
-        "id": "pin-mill-01",
-        "category": "MILL",
-        "category_label": "โรงสีข้าวแต่ละแห่ง",
-        "name": "โรงสีข้าวสหกรณ์บ้านทุ่งล้อม ม.9",
-        "owner_name": "คณะกรรมการกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9",
-        "phone": "081-234-5601",
-        "price_rate": "รับซื้อ 12,000 บาท / ตัน (กข43)",
-        "description": "รับซื้อข้าวเปลือกและเมล็ดพันธุ์จากสมาชิกกลุ่ม ม.9 ให้ราคาพิเศษเมื่อแสดงใบรับรองประวัติการเพาะปลูกข้าว",
-        "lat": 19.3182,
-        "lng": 99.9845,
-        "photo_url": "",
-        "approval_status": "APPROVED",
-        "created_by": "นายอานุก (ประธานกลุ่ม)",
-        "approved_by": "นายอานุก (ประธานกลุ่ม)",
-        "created_at": "2026-10-15",
-    },
-    "pin-tractor-01": {
-        "id": "pin-tractor-01",
-        "category": "TRACTOR",
-        "category_label": "รถไถรับจ้าง",
-        "name": "รถไถคูโบต้า 50 แรงม้า (พี่หนาน ม.9)",
-        "owner_name": "นายสมชาย ใจดี",
-        "phone": "089-554-1122",
-        "price_rate": "500 บาท / ชั่วโมง",
-        "description": "บริการไถดะ ไถแปร ตีเทือก และปรับระดับหน้าดินในพื้นที่ใกล้เคียงบ้านทุ่งล้อม ม.9",
-        "lat": 19.3171,
-        "lng": 99.9858,
-        "photo_url": "",
-        "approval_status": "APPROVED",
-        "created_by": "นายวัชรา เดชอุปการ",
-        "approved_by": "นายวัชรา เดชอุปการ",
-        "created_at": "2026-10-18",
-    },
-    "pin-suction-01": {
-        "id": "pin-suction-01",
-        "category": "SUCTION",
-        "category_label": "รถดูดข้าวเปลือก",
-        "name": "รถดูดข้าวและเป่าทำความสะอาด (ลุงคำ ม.9)",
-        "owner_name": "นายคำมูล รักษ์นา",
-        "phone": "086-771-3344",
-        "price_rate": "600 บาท / ชั่วโมง",
-        "description": "บริการดูดข้าวเปลือกขึ้นรถบรรทุกหรือขึ้นยุ้งฉางในพื้นที่ใกล้เคียง รวดเร็ว สะอาด ลดเมล็ดข้าวแตกหัก",
-        "lat": 19.3163,
-        "lng": 99.9871,
-        "photo_url": "",
-        "approval_status": "APPROVED",
-        "created_by": "นายสมศักดิ์ รักนา",
-        "approved_by": "นายสมศักดิ์ รักนา",
-        "created_at": "2026-10-20",
-    },
-}
-
-
-def can_actor_approve_pins(actor_role: str) -> bool:
-    return normalize_role_tier(actor_role) in {"admin", "president", "org_member"}
-
+# =============================================================================
+# Village Service Pins (R1: Pending-by-Default + Single-Verifier Approval)
+# =============================================================================
 
 @app.get(
     "/api/v1/pins",
@@ -593,12 +791,7 @@ def list_service_pins(
     category: Optional[str] = Query(default=None),
     approval_status: Optional[str] = Query(default=None),
 ) -> List[dict]:
-    items = list(PINS_DB.values())
-    if category and category != "ALL":
-        items = [p for p in items if p["category"] == category]
-    if approval_status and approval_status != "ALL":
-        items = [p for p in items if p["approval_status"] == approval_status]
-    return items
+    return storage.list_service_pins(category=category, approval_status=approval_status)
 
 
 @app.post(
@@ -609,24 +802,87 @@ def list_service_pins(
 )
 def create_service_pin(
     payload: ServicePinCreate,
-    x_actor_role: str = Header(default="FARMER"),
-    x_actor_name: str = Header(default="สมาชิกกลุ่มบ้านทุ่งล้อม ม.9"),
+    actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
-    pin_id = f"pin-{int(time.time() * 1000)}"
-    auto_approved = can_actor_approve_pins(x_actor_role)
+    """
+    ปักหมุดบริการหมู่บ้าน: หมุดที่ปักใหม่ทุกบทบาทจะเริ่มต้นด้วยสถานะ PENDING ("รอตรวจสอบ") เสมอ
+    เพื่อให้แสดงบนแผนที่และรอผู้เกี่ยวข้อง (สมาชิก ประธาน หรือรองประธาน) กดตรวจรับรอง
+    """
+    if actor.role_tier == "public":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="กรุณาเข้าสู่ระบบก่อนปักหมุดบริการหมู่บ้าน",
+        )
+
     record = payload.model_dump()
     record.update(
         {
-            "id": pin_id,
+            "id": _new_id("pin"),
             "category_label": PIN_CATEGORY_LABELS.get(payload.category, "บริการชุมชนอื่นๆ"),
-            "approval_status": "APPROVED" if auto_approved else "PENDING",
-            "created_by": x_actor_name,
-            "approved_by": x_actor_name if auto_approved else None,
+            "approval_status": "PENDING",
+            "created_by": actor.name.split(" (")[0],
+            "created_by_member_id": actor.member_code,
+            "approved_by": None,
+            "approved_at": None,
             "created_at": date.today().isoformat(),
         }
     )
-    PINS_DB[pin_id] = record
-    return record
+    return storage.insert_service_pin(record)
+
+
+@app.patch(
+    "/api/v1/pins/{pin_id}",
+    response_model=ServicePinResponse,
+    tags=["Village Service Pins & Approval Queue"],
+)
+def update_service_pin_details(
+    pin_id: str,
+    payload: ServicePinUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    pin = storage.get_service_pin(pin_id)
+    if not pin:
+        raise HTTPException(status_code=404, detail="ไม่พบหมุดบริการที่ระบุ")
+
+    actor_short = actor.name.split(" (")[0].strip()
+    is_creator = (
+        (bool(actor.member_code) and pin.get("created_by_member_id") == actor.member_code)
+        or (bool(actor_short) and pin.get("created_by") == actor_short)
+    )
+    if not (
+        actor.role_tier in {"president", "vice_president", "admin"}
+        or (actor.role_tier != "public" and is_creator)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="ปฏิเสธการเข้าถึง: เฉพาะผู้สร้างหมุด ประธาน รองประธาน หรือแอดมินเท่านั้นที่แก้ไขหรือย้ายหมุดได้",
+        )
+
+    updates: Dict[str, object] = {}
+    for field_name in (
+        "category",
+        "category_label",
+        "name",
+        "owner_name",
+        "phone",
+        "price_rate",
+        "description",
+        "lat",
+        "lng",
+        "photo_url",
+    ):
+        val = getattr(payload, field_name)
+        if val is not None:
+            updates[field_name] = val
+
+    # ทุกครั้งที่แก้ไขข้อมูลหรือย้ายหมุด ต้องกลับมารอตรวจสอบและอนุญาตใหม่
+    updates["approval_status"] = "PENDING"
+    updates["approved_by"] = None
+    updates["approved_at"] = None
+
+    updated = storage.update_service_pin(pin_id, updates)
+    assert updated is not None
+    return updated
 
 
 @app.patch(
@@ -637,20 +893,33 @@ def create_service_pin(
 def approve_or_reject_service_pin(
     pin_id: str,
     payload: ServicePinApprovalUpdate,
-    x_actor_role: str = Header(default="FARMER"),
-    x_actor_name: str = Header(default="แอดมินระบบ"),
+    actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
-    if not can_actor_approve_pins(x_actor_role):
+    if not can_actor_approve_pins(actor):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="เฉพาะแอดมิน ประธาน รองประธาน และสมาชิกกลุ่มหลักเท่านั้นที่สามารถอนุมัติหมุดบริการหมู่บ้านได้",
+            detail="เฉพาะสมาชิกกลุ่ม ประธาน รองประธาน และแอดมินเท่านั้นที่ตรวจรับรองหมุดบริการหมู่บ้านได้",
         )
-    pin = PINS_DB.get(pin_id)
+    pin = storage.get_service_pin(pin_id)
     if not pin:
         raise HTTPException(status_code=404, detail="ไม่พบหมุดบริการที่ระบุ")
-    pin["approval_status"] = payload.approval_status
-    pin["approved_by"] = x_actor_name
-    return pin
+
+    actor_display = actor.name.split(" (")[0]
+    if payload.approval_status == "PENDING":
+        updates = {
+            "approval_status": "PENDING",
+            "approved_by": None,
+            "approved_at": None,
+        }
+    else:
+        updates = {
+            "approval_status": payload.approval_status,
+            "approved_by": actor_display,
+            "approved_at": date.today().isoformat(),
+        }
+    updated = storage.update_service_pin(pin_id, updates)
+    assert updated is not None
+    return updated
 
 
 @app.delete(
@@ -659,15 +928,318 @@ def approve_or_reject_service_pin(
 )
 def delete_service_pin(
     pin_id: str,
-    x_actor_role: str = Header(default="FARMER"),
+    actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
-    if not can_actor_approve_pins(x_actor_role):
+    pin = storage.get_service_pin(pin_id)
+    if not pin:
+        raise HTTPException(status_code=404, detail="ไม่พบหมุดบริการที่ต้องการลบ")
+
+    is_creator = bool(actor.member_code) and pin.get("created_by_member_id") == actor.member_code
+    if not (can_actor_approve_pins(actor) or (actor.role_tier != "public" and is_creator)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="เฉพาะแอดมิน ประธาน รองประธาน และสมาชิกกลุ่มหลักเท่านั้นที่สามารถลบหมุดบริการได้",
+            detail="ปฏิเสธการเข้าถึง: เฉพาะผู้สร้างหมุด สมาชิกกลุ่ม ประธาน รองประธาน หรือแอดมินเท่านั้นที่ลบหมุดบริการได้",
         )
-    if pin_id not in PINS_DB:
-        raise HTTPException(status_code=404, detail="ไม่พบหมุดบริการที่ต้องการลบ")
-    del PINS_DB[pin_id]
+    storage.delete_service_pin(pin_id)
     return {"deleted": True, "pin_id": pin_id}
 
+
+# =============================================================================
+# Rice Varieties & Dual Approval Workflow (R3)
+# =============================================================================
+
+@app.get(
+    "/api/v1/rice-varieties",
+    response_model=List[RiceVarietyResponse],
+    tags=["Rice Varieties & Dual Approval"],
+)
+def list_rice_varieties() -> List[dict]:
+    return storage.list_rice_varieties()
+
+
+@app.get(
+    "/api/v1/rice-variety-requests",
+    response_model=List[RiceVarietyRequestResponse],
+    tags=["Rice Varieties & Dual Approval"],
+)
+def list_rice_variety_requests() -> List[dict]:
+    return storage.list_rice_variety_requests()
+
+
+@app.post(
+    "/api/v1/rice-variety-requests",
+    response_model=RiceVarietyRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Rice Varieties & Dual Approval"],
+)
+def create_rice_variety_request(
+    payload: RiceVarietyRequestCreate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="กรุณาเข้าสู่ระบบก่อนส่งคำขอเพิ่มประเภทข้าวใหม่",
+        )
+
+    code = payload.code.strip().upper()
+    name_th = payload.name_th.strip()
+    if storage.get_rice_variety_by_code_or_name(code, name_th):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"รหัสหรือชื่อสายพันธุ์ข้าว ({code} / {name_th}) มีอยู่ในระบบแล้ว",
+        )
+    if storage.has_active_rice_variety_request(code, name_th):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"มีคำขอเพิ่มสายพันธุ์ข้าว ({code} / {name_th}) อยู่ระหว่างดำเนินการแล้ว",
+        )
+
+    record = {
+        "id": _new_id("RVR"),
+        "code": code,
+        "name_th": name_th,
+        "description": (payload.description or "").strip(),
+        "harvest_days": payload.harvest_days,
+        "requested_by": actor.name.split(" (")[0],
+        "requested_by_member_id": actor.member_code,
+        "requested_by_role": actor.role_raw,
+        "requested_at": date.today().isoformat(),
+        "president_approved": False,
+        "president_approved_by": None,
+        "president_approved_at": None,
+        "vice_president_approved": False,
+        "vice_president_approved_by": None,
+        "vice_president_approved_at": None,
+        "admin_published": False,
+        "published_by": None,
+        "published_at": None,
+        "status": "PENDING_APPROVAL",
+        "rejection_reason": None,
+    }
+    return storage.insert_rice_variety_request(record)
+
+
+@app.patch(
+    "/api/v1/rice-variety-requests/{req_id}/approve",
+    response_model=RiceVarietyRequestResponse,
+    tags=["Rice Varieties & Dual Approval"],
+)
+def approve_rice_variety_request(
+    req_id: str,
+    payload: RiceVarietyApprovalUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    """
+    การอนุมัติคู่โดยประธานกลุ่ม (PRESIDENT) และรองประธานกลุ่ม (VICE_PRESIDENT)
+    แต่ละตำแหน่งอนุมัติได้เฉพาะส่วนของตนเองเท่านั้น และห้ามแอดมินหรือสมาชิกอนุมัติแทน
+    """
+    if actor.role_tier not in {"president", "vice_president"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="การอนุมัติคำขอเพิ่มประเภทข้าวใหม่สงวนสิทธิ์เฉพาะประธานกลุ่มและรองประธานกลุ่มเท่านั้น",
+        )
+
+    req = storage.get_rice_variety_request(req_id)
+    if not req:
+        raise HTTPException(status_code=404, detail="ไม่พบคำขอเพิ่มประเภทข้าวที่ระบุ")
+
+    if req.get("status") in ("PUBLISHED", "REJECTED"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="คำขอนี้ดำเนินการเสร็จสิ้นหรือถูกปฏิเสธไปแล้ว ไม่สามารถเปลี่ยนแปลงการอนุมัติได้",
+        )
+
+    now = _now_iso()
+    actor_display = actor.name.split(" (")[0]
+    updates: Dict[str, object] = {}
+
+    if payload.decision == "REJECT":
+        if actor.role_tier == "president":
+            updates.update(
+                {
+                    "president_approved": False,
+                    "president_approved_by": actor_display,
+                    "president_approved_at": now,
+                }
+            )
+        else:
+            updates.update(
+                {
+                    "vice_president_approved": False,
+                    "vice_president_approved_by": actor_display,
+                    "vice_president_approved_at": now,
+                }
+            )
+        updates["status"] = "REJECTED"
+        updates["rejection_reason"] = (payload.reason or "").strip() or "ไม่ผ่านการอนุมัติจากผู้บริหารกลุ่ม"
+    else:
+        next_pres = bool(req.get("president_approved"))
+        next_vp = bool(req.get("vice_president_approved"))
+        if actor.role_tier == "president":
+            next_pres = True
+            updates.update(
+                {
+                    "president_approved": True,
+                    "president_approved_by": actor_display,
+                    "president_approved_at": now,
+                }
+            )
+        else:
+            next_vp = True
+            updates.update(
+                {
+                    "vice_president_approved": True,
+                    "vice_president_approved_by": actor_display,
+                    "vice_president_approved_at": now,
+                }
+            )
+        updates["status"] = "READY_FOR_ADMIN" if (next_pres and next_vp) else "PENDING_APPROVAL"
+
+    updated = storage.update_rice_variety_request(req_id, updates)
+    assert updated is not None
+    return updated
+
+
+@app.post(
+    "/api/v1/rice-variety-requests/{req_id}/publish",
+    response_model=RiceVarietyRequestResponse,
+    tags=["Rice Varieties & Dual Approval"],
+)
+def publish_rice_variety(
+    req_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    """
+    แอดมินเพิ่มประเภทข้าวใหม่เข้าสู่ระบบได้เมื่อได้รับการอนุมัติครบทั้งประธานและรองประธานแล้วเท่านั้น
+    """
+    if actor.role_tier != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="เฉพาะแอดมินผู้ดูแลระบบเท่านั้นที่สามารถเพิ่มประเภทข้าวที่ผ่านการอนุมัติเข้าสู่ระบบได้",
+        )
+
+    req = storage.get_rice_variety_request(req_id)
+    if not req:
+        raise HTTPException(status_code=404, detail="ไม่พบคำขอเพิ่มประเภทข้าวที่ระบุ")
+
+    if req.get("status") == "PUBLISHED" or req.get("admin_published"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="คำขอประเภทข้าวนี้ถูกเพิ่มเข้าสู่ระบบเรียบร้อยแล้ว",
+        )
+    if req.get("status") == "REJECTED":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="ไม่สามารถเพิ่มประเภทข้าวที่ถูกปฏิเสธเข้าสู่ระบบได้",
+        )
+    if not (req.get("president_approved") and req.get("vice_president_approved")):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="ต้องได้รับการอนุมัติจากทั้งประธานและรองประธานก่อนจึงจะเพิ่มเข้าระบบได้",
+        )
+
+    if storage.get_rice_variety_by_code_or_name(req["code"], req["name_th"]):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"รหัสหรือชื่อสายพันธุ์ข้าว ({req['code']} / {req['name_th']}) มีอยู่ในระบบแล้ว",
+        )
+
+    actor_display = actor.name.split(" (")[0]
+    now = _now_iso()
+    storage.insert_rice_variety(
+        {
+            "code": req["code"],
+            "name_th": req["name_th"],
+            "description": req.get("description", ""),
+            "harvest_days": req.get("harvest_days"),
+            "is_default": False,
+            "created_by": actor_display,
+            "created_at": date.today().isoformat(),
+        }
+    )
+    updated = storage.update_rice_variety_request(
+        req_id,
+        {
+            "admin_published": True,
+            "published_by": actor_display,
+            "published_at": now,
+            "status": "PUBLISHED",
+        },
+    )
+    assert updated is not None
+    return updated
+
+
+def _extract_lat_lng_from_maps_text(text: str) -> Optional[Tuple[float, float]]:
+    if not text:
+        return None
+    decoded = urllib.parse.unquote(text)
+    patterns = [
+        r"@(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)",
+        r"!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)",
+        r"[?&](?:q|ll|query|destination|center)=(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)",
+        r"(-?\d{1,2}\.\d{4,})\s*,\s*(-?\d{1,3}\.\d{4,})",
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, decoded)
+        if match:
+            lat = float(match.group(1))
+            lng = float(match.group(2))
+            if -90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0:
+                return round(lat, 6), round(lng, 6)
+    return None
+
+
+@app.post(
+    "/api/v1/utils/resolve-google-maps",
+    response_model=GoogleMapsResolveResponse,
+    tags=["Utilities"],
+)
+def resolve_google_maps_url(payload: GoogleMapsResolveRequest) -> dict:
+    raw = payload.url.strip()
+    direct = _extract_lat_lng_from_maps_text(raw)
+    if direct:
+        lat, lng = direct
+        return {
+            "ok": True,
+            "lat": lat,
+            "lng": lng,
+            "resolved_url": raw,
+            "google_maps_url": f"https://www.google.com/maps/search/?api=1&query={lat},{lng}",
+            "message": "ดึงพิกัดจากลิงก์ Google Maps สำเร็จ",
+        }
+
+    if raw.startswith("http://") or raw.startswith("https://"):
+        try:
+            req = urllib.request.Request(
+                raw,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; ThungLomGIS/1.0)"},
+            )
+            with urllib.request.urlopen(req, timeout=4.5) as resp:
+                final_url = resp.geturl()
+                coords = _extract_lat_lng_from_maps_text(final_url)
+                if not coords:
+                    body_snippet = resp.read(32768).decode("utf-8", errors="ignore")
+                    coords = _extract_lat_lng_from_maps_text(body_snippet)
+                if coords:
+                    lat, lng = coords
+                    return {
+                        "ok": True,
+                        "lat": lat,
+                        "lng": lng,
+                        "resolved_url": final_url,
+                        "google_maps_url": f"https://www.google.com/maps/search/?api=1&query={lat},{lng}",
+                        "message": "ดึงพิกัดจากลิงก์สั้น Google Maps สำเร็จ",
+                    }
+        except Exception:
+            pass
+
+    return {
+        "ok": False,
+        "lat": None,
+        "lng": None,
+        "resolved_url": raw,
+        "google_maps_url": "",
+        "message": "ไม่พบพิกัดละติจูด/ลองจิจูดในลิงก์นี้ กรุณาวางลิงก์ Google Maps แบบเต็มหรือพิมพ์พิกัด เช่น 18.2288, 100.2433",
+    }

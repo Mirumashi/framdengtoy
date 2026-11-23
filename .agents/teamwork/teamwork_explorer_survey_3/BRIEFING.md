@@ -1,53 +1,42 @@
-# BRIEFING — 2026-10-29T14:20:00Z
+# BRIEFING — 2026-11-21T07:10:00Z
 
 ## Mission
-Investigate Data Models, Mock Data, and Media Handling for plot objects, color synchronization, sample farm/avatar assets, and discussion/plot media uploads.
+Survey test infrastructure, root project layout, Thai academic/UI constraints (R6/GEMINI.md/AGENTS.md), and git state for Phase 0.
 
 ## 🔒 My Identity
-- Archetype: explorer
-- Roles: read-only investigation, data modeling, mock data architecture, media handling design
-- Working directory: d:\งานred\ออกเเบบงาน\.agents\teamwork\teamwork_explorer_survey_3
-- Original parent: ad510aec-24e3-45fb-8a29-5fc51759559e
-- Milestone: survey & exploration
+- Archetype: Teamwork Explorer
+- Roles: Explorer 3 (Test Suite, Constraints & Project Architecture Survey)
+- Working directory: d:\งานred\ออกเเบบงาน
+- State folder: d:\งานred\ออกเเบบงาน\.agents\teamwork\teamwork_explorer_survey_3
+- Original parent: e9ca56aa-fa3c-4f5b-988c-05d3ee82d94e
+- Milestone: Phase 0 Survey
 
 ## 🔒 Key Constraints
-- Read-only investigation — do NOT implement
-- Do NOT edit codebase files or implement changes
-- Write findings, data schemas, and recommendations to handoff.md in working directory
-- Communicate completion to orchestrator via send_message
+- Read-only investigation — do NOT implement or modify any project source/test/docx files
+- Follow R6, GEMINI.md, and AGENTS.md constraints
+- Do NOT run `next build` while `next dev` is running on port 3000
 
 ## Current Parent
-- Conversation ID: ad510aec-24e3-45fb-8a29-5fc51759559e
-- Updated: 2026-10-29T14:20:00Z
+- Conversation ID: e9ca56aa-fa3c-4f5b-988c-05d3ee82d94e
+- Updated: 2026-11-21T07:10:00Z
 
 ## Investigation State
 - **Explored paths**:
-  - `init_database.sql` (schema definitions for members, plots, logs, issues, pins, market)
-  - `js/data.js` (client state, mock data arrays, SVG helpers, LocalStorage persistence)
-  - `js/auth.js` (user session, roles, header UI)
-  - `js/gis.js` & `index.html` (map initialization, single-plot polygon rendering, pin directory, measurement form)
-  - `js/checklist.js` & `checklists.html` (activity logs, crop issues, legacy knowledge posts)
-  - `js/community.js` & `community.html` (personnel roster table, member history modal)
-  - `js/engine.js` & `smart-engine.html` (sale verification certificate)
-  - `js/weather.js` & `weather.html` (market prices & rain/drought status)
-  - `css/styles.css` (custom classes, Leaflet markers, design system)
+  - Root (`d:\งานred\ออกเเบบงาน`): `.agents/`, `frontend/` (empty), `tests/`, `เวอร์ชันเก่า_HTML/`, `เวอร์ชันใหม่_NextJS_FastAPI/`, `AGENTS.md`, `GEMINI.md`, `README.md`, `TEST_READY.md`, `.gitignore`
+  - `tests/`: `test-runner.js`, `harness.js`, `tier1-features.js`, `tier2-boundaries.js`, `tier3-pairwise.js`, `tier4-scenarios.js`
+  - `เวอร์ชันใหม่_NextJS_FastAPI/`: `backend/main.py`, `backend/schemas.py`, `backend/requirements.txt`, `init_database.sql`, `ts/types.ts`, `เปิดเว็บแบบใหม่.bat`, `frontend/package.json`, `frontend/next.config.mjs`, `frontend/src/**`
 - **Key findings**:
-  1. Plot schema lacks `color`, `fillOpacity`, `memberId` (in `saveMeasuredPlot`), and `photo`.
-  2. Polygon overlay rendering in `js/gis.js` hardcodes `#10b981` / `#059669`.
-  3. Map only supports single active plot view; no community multi-plot layer or view toggle ("แปลงนาทั้งหมดในชุมชน" vs "แปลงนาของฉัน") exists yet.
-  4. Only 4 mock plots exist for 28 members; needs expanded multi-plot mock dataset.
-  5. `community.html` currently contains only a member roster table; needs addition of Facebook-style interactive discussion board feed.
-  6. Media handling currently relies on `createPinPhotoSvg` or uncompressed `FileReader` base64. LocalStorage 5MB quota requires client-side image compression (Canvas `toDataURL` max 800px) and a curated sample asset selector.
-- **Unexplored areas**: None. Comprehensive codebase review complete.
+  - `node tests/test-runner.js` passes 152/152 tests in 0.82s, but `tests/harness.js:11` targets ONLY `เวอร์ชันเก่า_HTML` (pure Node VM + DOM/Leaflet mocks). Zero automated tests exist inside `เวอร์ชันใหม่_NextJS_FastAPI`.
+  - `npm --prefix "...\frontend" run typecheck` (`tsc --noEmit`) exits 0 cleanly.
+  - Ports 3000 and 8000 are currently not running.
+  - Residual R6 violations found: `InteractiveSatelliteMap.tsx:621` (`ทุกแปลง ({plots.length})`), unused `SaleCertificatePanel.tsx`, plus residual certificate text in `layout.tsx:8`, `weather/page.tsx:20`, `community/page.tsx:170`, `CommunityRosterPanel.tsx:30,139,742`, `WeatherMarketPanel.tsx:63,119,181,206,1047,1086,1089`, `thunglom.ts:464`, `backend/main.py:537`, and colloquial comments in `init_database.sql:6-10`.
+- **Unexplored areas**: None within Explorer 3 scope (Python CLI in sandbox had Access Denied, noted as caveat).
 
 ## Key Decisions Made
-- Formulated complete JSON schemas and PostgreSQL DDL for plots, colors, community feed, and comments.
-- Formulated 20-color deterministic owner palette mapping.
-- Formulated hybrid media handling (Unsplash curated CDN + offline SVG generator + canvas compression).
-- Designed non-breaking data migration strategy for existing LocalStorage keys.
+- Completed read-only audit of all test, config, constraint, and git artifacts; ready to deliver `handoff.md`.
 
 ## Artifact Index
-- `DISPATCH.md` — incoming dispatch instructions
-- `progress.md` — liveness and progress log
-- `BRIEFING.md` — situational awareness index
-- `handoff.md` — complete 5-component deliverable report
+- `d:\งานred\ออกเเบบงาน\.agents\teamwork\teamwork_explorer_survey_3\DISPATCH.md` — Dispatch log
+- `d:\งานred\ออกเเบบงาน\.agents\teamwork\teamwork_explorer_survey_3\BRIEFING.md` — Working memory
+- `d:\งานred\ออกเเบบงาน\.agents\teamwork\teamwork_explorer_survey_3\progress.md` — Heartbeat
+- `d:\งานred\ออกเเบบงาน\.agents\teamwork\teamwork_explorer_survey_3\handoff.md` — Phase 0 Explorer 3 Handoff Report

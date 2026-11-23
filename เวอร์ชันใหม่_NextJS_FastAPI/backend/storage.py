@@ -1,0 +1,1631 @@
+"""
+ระบบสารสนเทศกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9
+SQLite Persistence Layer (stdlib sqlite3 + WAL mode + Idempotent Aligned Seeding)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional
+
+DB_PATH = Path(__file__).resolve().parent / "thunglom.db"
+
+
+def resolve_db_path(db_path: Optional[Path] = None) -> Path:
+    if db_path is not None:
+        return Path(db_path)
+    env_path = os.environ.get("THUNGLOM_DB_PATH", "").strip()
+    if env_path:
+        return Path(env_path)
+    return DB_PATH
+
+
+@contextmanager
+def get_conn(db_path: Optional[Path] = None) -> Iterator[sqlite3.Connection]:
+    target = resolve_db_path(db_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(target), check_same_thread=False, timeout=15.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA journal_mode = WAL;")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def normalize_visibility_mode_str(raw: Optional[str]) -> str:
+    key = (raw or "").strip().upper()
+    if key in ("PRIVATE", "PRIVATE_ALL"):
+        return "PRIVATE"
+    if key in ("GROUP_ONLY", "SELECTIVE"):
+        return "GROUP_ONLY"
+    return "PUBLIC"
+
+
+# =============================================================================
+# ข้อมูลเริ่มต้นที่สอดคล้องกันทั้งฝั่ง Backend และ Frontend (Aligned Seeds)
+# =============================================================================
+
+SEED_PLOTS: List[Dict[str, Any]] = [
+    {
+        "id": "PLOT-101-A",
+        "member_id": "M-101",
+        "user_id": "U-01",
+        "owner_name": "นายอานุก",
+        "owner_role": "ประธานกลุ่มเมล็ดพันธุ์ข้าว",
+        "name": "แปลงนาทุ่งล้อมเหนือ (ริมคลองชลประทาน)",
+        "rice_variety": "KDML105",
+        "color": "#1b5e20",
+        "stroke_color": "#0d3b12",
+        "fill_opacity": 0.28,
+        "start_date": "2026-06-15",
+        "rai": 12,
+        "ngan": 3,
+        "wah": 0,
+        "decimal_rai": 12.75,
+        "area_sqm": 20400.0,
+        "points": [
+            [18.2266, 100.2385],
+            [18.2278, 100.2400],
+            [18.2263, 100.2412],
+            [18.2252, 100.2396],
+        ],
+        "lock_frame_on_manual_size": True,
+        "manual_size_note": "อ้างอิงตามเอกสารโฉนดเลขที่ 48219 ต.ห้วยข้าวก่ำ (เว้นแนวคันดินริมคลอง 1.5 เมตร)",
+        "history_visibility": "GROUP_ONLY",
+        "profile_photo": "",
+    },
+    {
+        "id": "PLOT-101-B",
+        "member_id": "M-101",
+        "user_id": "U-01",
+        "owner_name": "นายอานุก",
+        "owner_role": "ประธานกลุ่มเมล็ดพันธุ์ข้าว",
+        "name": "แปลงนาทุ่งล้อมใต้ (โซนดอนกลางทุ่ง)",
+        "rice_variety": "RD6",
+        "color": "#2e7d32",
+        "stroke_color": "#1b5e20",
+        "fill_opacity": 0.24,
+        "start_date": "2026-06-22",
+        "rai": 8,
+        "ngan": 2,
+        "wah": 0,
+        "decimal_rai": 8.5,
+        "area_sqm": 13600.0,
+        "points": [
+            [18.2232, 100.2403],
+            [18.2243, 100.2419],
+            [18.2228, 100.2428],
+            [18.2219, 100.2412],
+        ],
+        "lock_frame_on_manual_size": True,
+        "manual_size_note": "ระบุเนื้อที่ตามแปลงขยายพันธุ์เมล็ดพันธุ์ข้าวชั้นพันธุ์จำหน่าย",
+        "history_visibility": "PRIVATE",
+        "profile_photo": "",
+    },
+    {
+        "id": "PLOT-102-A",
+        "member_id": "M-102",
+        "user_id": "U-02",
+        "owner_name": "นางสาวดวงใจ ทุ่งล้อม",
+        "owner_role": "เกษตรกรผู้ผลิตข้าว",
+        "name": "แปลงนาหนองบัวหลวง (แปลงสาธิตลดต้นทุน)",
+        "rice_variety": "RD43",
+        "color": "#827717",
+        "stroke_color": "#524c00",
+        "fill_opacity": 0.25,
+        "start_date": "2026-07-01",
+        "rai": 6,
+        "ngan": 0,
+        "wah": 0,
+        "decimal_rai": 6.0,
+        "area_sqm": 9600.0,
+        "points": [
+            [18.2289, 100.2423],
+            [18.2300, 100.2440],
+            [18.2285, 100.2448],
+            [18.2275, 100.2432],
+        ],
+        "lock_frame_on_manual_size": False,
+        "manual_size_note": "คำนวณพื้นที่ตามพิกัดหมุดดาวเทียมจริง",
+        "history_visibility": "PUBLIC",
+        "profile_photo": "",
+    },
+    {
+        "id": "PLOT-103-A",
+        "member_id": "M-103",
+        "user_id": "U-03",
+        "owner_name": "นายวัชรา เดชอุปการ",
+        "owner_role": "รองประธานกลุ่มเมล็ดพันธุ์ข้าว",
+        "name": "แปลงนาห้วยข้าวก่ำตะวันตก (แปลงขยายพันธุ์ กข6)",
+        "rice_variety": "RD6",
+        "color": "#0277bd",
+        "stroke_color": "#01579b",
+        "fill_opacity": 0.25,
+        "start_date": "2026-06-18",
+        "rai": 10,
+        "ngan": 2,
+        "wah": 0,
+        "decimal_rai": 10.5,
+        "area_sqm": 16800.0,
+        "points": [
+            [18.2270, 100.2363],
+            [18.2285, 100.2379],
+            [18.2266, 100.2392],
+            [18.2253, 100.2376],
+        ],
+        "lock_frame_on_manual_size": True,
+        "manual_size_note": "อ้างอิงเอกสารสิทธิ์ น.ส.3 ก. โซนคลองส่งน้ำฝั่งตะวันตก",
+        "history_visibility": "GROUP_ONLY",
+        "profile_photo": "",
+    },
+    {
+        "id": "PLOT-104-A",
+        "member_id": "M-104",
+        "user_id": "U-04",
+        "owner_name": "นายสมศักดิ์ รักนา",
+        "owner_role": "สมาชิกองค์กร",
+        "name": "แปลงนาทุ่งล้อมตะวันออก (แปลงอินทรีย์ PGS)",
+        "rice_variety": "RICEBERRY",
+        "color": "#ad1457",
+        "stroke_color": "#880e4f",
+        "fill_opacity": 0.24,
+        "start_date": "2026-06-25",
+        "rai": 7,
+        "ngan": 2,
+        "wah": 0,
+        "decimal_rai": 7.5,
+        "area_sqm": 12000.0,
+        "points": [
+            [18.2255, 100.2450],
+            [18.2270, 100.2467],
+            [18.2252, 100.2478],
+            [18.2239, 100.2462],
+        ],
+        "lock_frame_on_manual_size": False,
+        "manual_size_note": "พื้นที่เพาะปลูกข้าวไรซ์เบอร์รี่อินทรีย์มาตรฐานกลุ่ม",
+        "history_visibility": "PUBLIC",
+        "profile_photo": "",
+    },
+    {
+        "id": "PLOT-105-A",
+        "member_id": "M-105",
+        "user_id": "U-05",
+        "owner_name": "นายประเสริฐ พะเยา",
+        "owner_role": "สมาชิกผู้ผลิตเมล็ดพันธุ์",
+        "name": "แปลงนาดอนชัย (แปลงผลิตเมล็ดพันธุ์หลัก)",
+        "rice_variety": "KDML105",
+        "color": "#e65100",
+        "stroke_color": "#bf360c",
+        "fill_opacity": 0.24,
+        "start_date": "2026-06-14",
+        "rai": 9,
+        "ngan": 2,
+        "wah": 0,
+        "decimal_rai": 9.5,
+        "area_sqm": 15200.0,
+        "points": [
+            [18.2216, 100.2437],
+            [18.2232, 100.2455],
+            [18.2212, 100.2466],
+            [18.2200, 100.2449],
+        ],
+        "lock_frame_on_manual_size": True,
+        "manual_size_note": "แปลงผลิตเมล็ดพันธุ์ข้าวขาวดอกมะลิ 105 ชั้นพันธุ์ขยาย",
+        "history_visibility": "PRIVATE",
+        "profile_photo": "",
+    },
+]
+
+SEED_ACTIVITY_LOGS: List[Dict[str, Any]] = [
+    {
+        "id": "LOG-2026-01",
+        "plot_id": "PLOT-101-A",
+        "date": "2026-07-10",
+        "stage": "ระยะเตรียมดินและเพาะกล้า",
+        "title": "ตรวจวิเคราะห์ค่าความเป็นกรด-ด่างของดินและไถกลบตอซัง",
+        "note": "ค่า pH ดินอยู่ที่ 6.2 เหมาะสมต่อการปักดำพันธุ์ขาวดอกมะลิ 105 ไม่ใช้การเผาตอซังตามเกณฑ์ GAP",
+        "done": True,
+        "is_public": True,
+        "photo_url": "",
+        "by": "นายอานุก",
+        "likes": 5,
+        "liked_by": ["M-102", "M-104"],
+    },
+    {
+        "id": "LOG-2026-02",
+        "plot_id": "PLOT-101-A",
+        "date": "2026-08-18",
+        "stage": "ระยะแตกกอ",
+        "title": "บันทึกต้นทุนปุ๋ยอินทรีย์เคมีและสูตรน้ำหมักชีวภาพเฉพาะประจำแปลง",
+        "note": "ต้นทุนปุ๋ยล็อตพิเศษ 4,850 บาท และสัดส่วนจุลินทรีย์สังเคราะห์แสง (ข้อมูลต้นทุนภายในเฉพาะเจ้าของแปลง)",
+        "done": True,
+        "is_public": False,
+        "photo_url": "",
+        "by": "นายอานุก",
+        "likes": 1,
+        "liked_by": ["M-101"],
+    },
+    {
+        "id": "LOG-2026-03",
+        "plot_id": "PLOT-101-A",
+        "date": "2026-09-25",
+        "stage": "ระยะตั้งท้องและออกรวง",
+        "title": "ตัดถอนพันธุ์ปนครั้งที่ 1 (Roguing) ก่อนระยะข้าวออกรวง",
+        "note": "ตรวจพบข้าวแดงและพันธุ์ปนไม่เกินร้อยละ 0.05 ผ่านเกณฑ์มาตรฐานเมล็ดพันธุ์ข้าวชั้นพันธุ์ขยาย",
+        "done": True,
+        "is_public": True,
+        "photo_url": "",
+        "by": "นายอานุก",
+        "likes": 8,
+        "liked_by": ["M-102", "M-103", "M-105"],
+    },
+    {
+        "id": "LOG-2026-05",
+        "plot_id": "PLOT-101-A",
+        "date": "2026-10-30",
+        "stage": "ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์",
+        "title": "ระบายน้ำออกจากแปลงและตรวจสอบความชื้นเมล็ดพันธุ์ก่อนเก็บเกี่ยว",
+        "note": "กำหนดการต้องดำเนินการก่อนเก็บเกี่ยว 10 วัน เพื่อให้รวงสุกสม่ำเสมอและรถเก็บเกี่ยวเข้าทำงานได้สะดวก",
+        "done": False,
+        "is_public": True,
+        "photo_url": "",
+        "by": "นายอานุก",
+        "likes": 2,
+        "liked_by": ["M-101"],
+    },
+    {
+        "id": "LOG-2026-04",
+        "plot_id": "PLOT-101-B",
+        "date": "2026-08-05",
+        "stage": "ระยะปักดำ",
+        "title": "ปักดำต้นกล้าพันธุ์ กข6 อายุกล้า 25 วัน ระยะห่าง 25x25 ซม.",
+        "note": "ควบคุมระดับน้ำในแปลง 5 เซนติเมตร เพื่อลดการเจริญเติบโตของวัชพืชใบแคบ",
+        "done": True,
+        "is_public": True,
+        "photo_url": "",
+        "by": "นายอานุก",
+        "likes": 4,
+        "liked_by": ["M-102"],
+    },
+    {
+        "id": "LOG-2026-06",
+        "plot_id": "PLOT-101-B",
+        "date": "2026-09-10",
+        "stage": "ระยะแตกกอ",
+        "title": "ตรวจสอบระดับน้ำและใส่ปุ๋ยแต่งหน้าครั้งที่ 1",
+        "note": "บันทึกข้อมูลภายในแปลงนาทุ่งล้อมใต้เพื่อควบคุมคุณภาพเมล็ดพันธุ์",
+        "done": False,
+        "is_public": True,
+        "photo_url": "",
+        "by": "นายอานุก",
+        "likes": 1,
+        "liked_by": [],
+    },
+    {
+        "id": "LOG-2026-07",
+        "plot_id": "PLOT-102-A",
+        "date": "2026-08-12",
+        "stage": "ระยะแตกกอ",
+        "title": "จัดการน้ำแบบเปียกสลับแห้งเพื่อลดต้นทุนการสูบน้ำ",
+        "note": "ระดับน้ำลดลงตามเกณฑ์ ช่วยกระตุ้นการแตกกอและลดความเสี่ยงโรคกาบใบแห้ง",
+        "done": True,
+        "is_public": True,
+        "photo_url": "",
+        "by": "นางสาวดวงใจ ทุ่งล้อม",
+        "likes": 6,
+        "liked_by": ["M-101", "M-104"],
+    },
+    {
+        "id": "LOG-2026-08",
+        "plot_id": "PLOT-102-A",
+        "date": "2026-09-28",
+        "stage": "ระยะตั้งท้องและออกรวง",
+        "title": "สำรวจแปลงป้องกันเพลี้ยกระโดดสีน้ำตาลและหนอนกอ",
+        "note": "กำหนดตรวจซ้ำในสัปดาห์ถัดไปและบันทึกภาพถ่ายแปลงสาธิต",
+        "done": False,
+        "is_public": True,
+        "photo_url": "",
+        "by": "นางสาวดวงใจ ทุ่งล้อม",
+        "likes": 2,
+        "liked_by": [],
+    },
+    {
+        "id": "LOG-2026-09",
+        "plot_id": "PLOT-103-A",
+        "date": "2026-09-02",
+        "stage": "ระยะตั้งท้องและออกรวง",
+        "title": "ตรวจคัดพันธุ์ปนแปลงขยายพันธุ์ กข6 รอบที่ 2",
+        "note": "เก็บตัวอย่างรวงข้าวตรวจสอบความสม่ำเสมอร่วมกับคณะกรรมการตรวจแปลง",
+        "done": True,
+        "is_public": True,
+        "photo_url": "",
+        "by": "นายวัชรา เดชอุปการ",
+        "likes": 7,
+        "liked_by": ["M-101", "M-104"],
+    },
+    {
+        "id": "LOG-2026-10",
+        "plot_id": "PLOT-103-A",
+        "date": "2026-10-14",
+        "stage": "ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์",
+        "title": "เตรียมความพร้อมลานตากและกระสอบบรรจุเมล็ดพันธุ์",
+        "note": "ทำความสะอาดเครื่องสีฝัดและรถเก็บเกี่ยวเพื่อป้องกันเมล็ดพันธุ์ปนเปื้อน",
+        "done": False,
+        "is_public": True,
+        "photo_url": "",
+        "by": "นายวัชรา เดชอุปการ",
+        "likes": 3,
+        "liked_by": [],
+    },
+    {
+        "id": "LOG-2026-11",
+        "plot_id": "PLOT-104-A",
+        "date": "2026-09-18",
+        "stage": "ระยะตั้งท้องและออกรวง",
+        "title": "ฉีดพ่นสารชีวภัณฑ์บิวเวอเรียและน้ำส้มควันไม้อินทรีย์",
+        "note": "ปฏิบัติตามมาตรฐานเกษตรอินทรีย์แบบมีส่วนร่วม (PGS) ของกลุ่ม",
+        "done": True,
+        "is_public": True,
+        "photo_url": "",
+        "by": "นายสมศักดิ์ รักนา",
+        "likes": 5,
+        "liked_by": ["M-102"],
+    },
+    {
+        "id": "LOG-2026-12",
+        "plot_id": "PLOT-104-A",
+        "date": "2026-10-22",
+        "stage": "ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์",
+        "title": "สุ่มตรวจความชื้นและคุณภาพเมล็ดข้าวไรซ์เบอร์รี่ก่อนเก็บเกี่ยว",
+        "note": "เป้าหมายความชื้นหลังตากลดความชื้นไม่เกินร้อยละ 14",
+        "done": False,
+        "is_public": True,
+        "photo_url": "",
+        "by": "นายสมศักดิ์ รักนา",
+        "likes": 1,
+        "liked_by": [],
+    },
+    {
+        "id": "LOG-2026-13",
+        "plot_id": "PLOT-105-A",
+        "date": "2026-07-20",
+        "stage": "ระยะเตรียมดินและเพาะกล้า",
+        "title": "บันทึกการแช่เมล็ดพันธุ์หลักและการควบคุมแปลงกล้า",
+        "note": "แปลงนาดอนชัยตั้งค่าการเข้าถึงแบบส่วนตัวเฉพาะเจ้าของแปลงและแอดมิน",
+        "done": True,
+        "is_public": True,
+        "photo_url": "",
+        "by": "นายประเสริฐ พะเยา",
+        "likes": 2,
+        "liked_by": ["M-105"],
+    },
+    {
+        "id": "LOG-2026-14",
+        "plot_id": "PLOT-105-A",
+        "date": "2026-09-20",
+        "stage": "ระยะตั้งท้องและออกรวง",
+        "title": "บันทึกการตรวจวัดคุณภาพเมล็ดพันธุ์หลักประจำแปลงนาดอนชัย",
+        "note": "รอประเมินผลผลิตต่อไร่หลังระยะสุกแก่",
+        "done": False,
+        "is_public": True,
+        "photo_url": "",
+        "by": "นายประเสริฐ พะเยา",
+        "likes": 0,
+        "liked_by": [],
+    },
+]
+
+SEED_ISSUE_REPORTS: List[Dict[str, Any]] = [
+    {
+        "id": "ISS-2026-00",
+        "plot_id": "PLOT-102-A",
+        "plot_name": "แปลงนาหนองบัวหลวง (แปลงสาธิตลดต้นทุน)",
+        "plot_rai_info": "6 ไร่ 0 งาน 0 ตร.ว.",
+        "plot_coords": "18.22885, 100.24226",
+        "photo_url": "",
+        "target_audience": "GROUP_ORG",
+        "target_label": "แจ้งกลุ่มผู้ผลิตเมล็ดพันธุ์ / คณะกรรมการตรวจแปลง",
+        "issue_type": "ขอรับต้นกล้า / เมล็ดพันธุ์สนับสนุน",
+        "severity": "ปานกลาง (ต้องรีบดูแล / ปรับปรุงข้อมูล)",
+        "detail": "ขอรับต้นกล้าข้าว กข43 จำนวน 20 ถาด เพื่อซ่อมแซมพื้นที่นาบริเวณหัวแปลงที่ได้รับผลกระทบจากหอยเชอรี่",
+        "solution": "รอสมาชิกกลุ่มตรวจสอบเบื้องต้นก่อนส่งต่อให้ประธานและรองประธานพิจารณาอนุมัติ",
+        "owner_name": "นางสาวดวงใจ ทุ่งล้อม",
+        "owner_member_id": "M-102",
+        "date": "2026-10-28",
+        "status": "รอดำเนินการ",
+        "workflow_stage": "SUBMITTED",
+        "escalation_mode": "MANUAL",
+        "member_reviewed": False,
+        "member_reviewed_by": None,
+        "member_reviewed_at": None,
+        "member_review_note": "",
+        "escalated_to_president": False,
+        "escalated_by": None,
+        "escalated_at": None,
+        "manual_forward_confirmed": False,
+        "updated_by": None,
+        "updated_at": None,
+        "likes": 2,
+        "liked_by": ["M-101"],
+    },
+    {
+        "id": "ISS-2026-01",
+        "plot_id": "PLOT-101-A",
+        "plot_name": "แปลงนาทุ่งล้อมเหนือ (ริมคลองชลประทาน)",
+        "plot_rai_info": "12 ไร่ 3 งาน 0 ตร.ว.",
+        "plot_coords": "18.22656, 100.23846",
+        "photo_url": "",
+        "target_audience": "GROUP_ORG",
+        "target_label": "แจ้งกลุ่มผู้ผลิตเมล็ดพันธุ์ / คณะกรรมการตรวจแปลง",
+        "issue_type": "โรคและแมลงศัตรูข้าว (เพลี้ยกระโดดสีน้ำตาล)",
+        "severity": "ปานกลาง (เฝ้าระวังระดับกลุ่ม)",
+        "detail": "พบการระบาดของเพลี้ยกระโดดสีน้ำตาลบริเวณขอบแปลงทิศตะวันออกติดคลองส่งน้ำ ประมาณ 5-8 ตัวต่อกอ",
+        "solution": "เปิดทางระบายน้ำให้ดินเปียกสลับแห้ง และประสานคณะกรรมการกลุ่มใช้เชื้อราบิวเวอเรียฉีดพ่นพร้อมกัน",
+        "owner_name": "นายอานุก",
+        "owner_member_id": "M-101",
+        "date": "2026-09-12",
+        "status": "กำลังตรวจสอบ",
+        "workflow_stage": "ESCALATED_TO_EXECUTIVES",
+        "escalation_mode": "AUTO",
+        "member_reviewed": True,
+        "member_reviewed_by": "นายสมศักดิ์ รักนา",
+        "member_reviewed_at": "2026-09-12",
+        "member_review_note": "ตรวจสอบพื้นที่พบเพลี้ยกระโดดสีน้ำตาลจริง ส่งต่ออัตโนมัติถึงประธานและรองประธาน",
+        "escalated_to_president": True,
+        "escalated_by": "นายสมศักดิ์ รักนา",
+        "escalated_at": "2026-09-12",
+        "manual_forward_confirmed": True,
+        "updated_by": "นายสมศักดิ์ รักนา",
+        "updated_at": "2026-09-12",
+        "likes": 6,
+        "liked_by": ["M-102", "M-103"],
+    },
+    {
+        "id": "ISS-2026-02",
+        "plot_id": "PLOT-101-B",
+        "plot_name": "แปลงนาทุ่งล้อมใต้ (โซนดอนกลางทุ่ง)",
+        "plot_rai_info": "8 ไร่ 2 งาน 0 ตร.ว.",
+        "plot_coords": "18.22316, 100.24026",
+        "photo_url": "",
+        "target_audience": "SYSTEM_ADMIN",
+        "target_label": "แจ้งแอดมินผู้ดูแลระบบสารสนเทศ / ข้อเสนอแนะการพัฒนาระบบ",
+        "issue_type": "ข้อเสนอแนะระบบแผนที่และข้อมูลขนาดแปลงนา",
+        "severity": "ข้อเสนอแนะเพื่อพัฒนา",
+        "detail": "ต้องการให้ระบบล็อกกรอบหมุดแปลงนาไว้คงเดิมเมื่อเกษตรกรพิมพ์แก้ไขตัวเลขไร่-งานตามเอกสารโฉนดที่ดินจริง",
+        "solution": "แอดมินปรับปรุงระบบแยกการคำนวณตัวเลขไร่-งาน-ตารางวา ออกจากพิกัดกรอบหมุดแผนที่เรียบร้อยแล้ว",
+        "owner_name": "นายอานุก",
+        "owner_member_id": "M-101",
+        "date": "2026-09-19",
+        "status": "แก้ไขแล้ว",
+        "workflow_stage": "RESOLVED",
+        "escalation_mode": "MANUAL",
+        "member_reviewed": True,
+        "member_reviewed_by": "นายสมศักดิ์ รักนา",
+        "member_reviewed_at": "2026-09-19",
+        "member_review_note": "ผ่านการตรวจสอบข้อเสนอแนะจากสมาชิกกลุ่มแล้ว",
+        "escalated_to_president": True,
+        "escalated_by": "นายสมศักดิ์ รักนา",
+        "escalated_at": "2026-09-19",
+        "manual_forward_confirmed": True,
+        "updated_by": "แอดมินส่วนกลาง",
+        "updated_at": "2026-09-20",
+        "likes": 9,
+        "liked_by": ["M-101", "M-102"],
+    },
+]
+
+SEED_SERVICE_PINS: List[Dict[str, Any]] = [
+    {
+        "id": "pin-mill-01",
+        "category": "MILL",
+        "category_label": "โรงสีข้าวแต่ละแห่ง",
+        "name": "โรงสีข้าวสหกรณ์บ้านทุ่งล้อม ม.9",
+        "owner_name": "คณะกรรมการกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9",
+        "phone": "081-234-5601",
+        "price_rate": "รับซื้อ 12,000 บาท / ตัน (กข43)",
+        "description": "รับซื้อข้าวเปลือกและเมล็ดพันธุ์จากสมาชิกกลุ่ม ม.9 ราคายุติธรรม ชั่งตวงมาตรฐาน พร้อมลานตากและบริการคัดแยกพันธุ์",
+        "lat": 18.2296,
+        "lng": 100.2416,
+        "photo_url": "",
+        "approval_status": "APPROVED",
+        "created_by": "นายสมศักดิ์ รักนา",
+        "created_by_member_id": "M-104",
+        "approved_by": "นายอานุก",
+        "approved_at": "2026-10-15",
+        "created_at": "2026-10-15",
+    },
+    {
+        "id": "pin-tractor-01",
+        "category": "TRACTOR",
+        "category_label": "รถไถรับจ้าง",
+        "name": "รถไถคูโบต้า 50 แรงม้า (พี่หนาน ม.9)",
+        "owner_name": "นายสมชาย ใจดี",
+        "phone": "089-554-1122",
+        "price_rate": "500 บาท / ชั่วโมง",
+        "description": "บริการไถดะ ไถแปร ตีเทือก และปรับระดับหน้าดินในพื้นที่ใกล้เคียงบ้านทุ่งล้อม ม.9",
+        "lat": 18.2285,
+        "lng": 100.2429,
+        "photo_url": "",
+        "approval_status": "APPROVED",
+        "created_by": "แอดมินส่วนกลาง",
+        "created_by_member_id": "M-000",
+        "approved_by": "แอดมินส่วนกลาง",
+        "approved_at": "2026-10-18",
+        "created_at": "2026-10-18",
+    },
+    {
+        "id": "pin-suction-01",
+        "category": "SUCTION",
+        "category_label": "รถดูดข้าวเปลือก",
+        "name": "รถดูดข้าวและเป่าทำความสะอาด (ลุงคำ ม.9)",
+        "owner_name": "นายคำมูล รักษ์นา",
+        "phone": "086-771-3344",
+        "price_rate": "600 บาท / ชั่วโมง",
+        "description": "บริการดูดข้าวเปลือกขึ้นรถบรรทุกหรือขึ้นยุ้งฉางในพื้นที่ใกล้เคียง รวดเร็ว สะอาด ลดเมล็ดข้าวแตกหัก",
+        "lat": 18.2277,
+        "lng": 100.2442,
+        "photo_url": "",
+        "approval_status": "APPROVED",
+        "created_by": "นายสมศักดิ์ รักนา",
+        "created_by_member_id": "M-104",
+        "approved_by": "นายวัชรา เดชอุปการ",
+        "approved_at": "2026-10-20",
+        "created_at": "2026-10-20",
+    },
+    {
+        "id": "pin-other-01",
+        "category": "OTHER",
+        "category_label": "บริการชุมชนอื่นๆ",
+        "name": "ศูนย์คัดแยกและอบลดความชื้นเมล็ดพันธุ์ชุมชน ม.9",
+        "owner_name": "นางสาวดวงใจ ทุ่งล้อม",
+        "phone": "084-321-8899",
+        "price_rate": "350 บาท / ตัน",
+        "description": "จุดบริการเครื่องคัดแยกเมล็ดพันธุ์และเครื่องวัดความชื้นมาตรฐานชุมชนบ้านทุ่งล้อม ม.9",
+        "lat": 18.2261,
+        "lng": 100.2433,
+        "photo_url": "",
+        "approval_status": "PENDING",
+        "created_by": "นางสาวดวงใจ ทุ่งล้อม",
+        "created_by_member_id": "M-102",
+        "approved_by": None,
+        "approved_at": None,
+        "created_at": "2026-10-24",
+    },
+]
+
+SEED_RICE_VARIETIES: List[Dict[str, Any]] = [
+    {
+        "code": "RD43",
+        "name_th": "ข้าว กข43",
+        "description": "ข้าวเจ้าไม่ไวต่อช่วงแสง ดัชนีน้ำตาลปานกลางค่อนข้างต่ำ อายุเก็บเกี่ยวสั้น",
+        "harvest_days": 100,
+        "is_default": True,
+        "created_by": "ระบบมาตรฐานกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9",
+        "created_at": "2026-01-01",
+    },
+    {
+        "code": "KDML105",
+        "name_th": "ข้าวขาวดอกมะลิ 105",
+        "description": "ข้าวหอมมะลิคุณภาพสูง เมล็ดเรียวยาว หอมนุ่ม เป็นพันธุ์หลักของกลุ่ม",
+        "harvest_days": 120,
+        "is_default": True,
+        "created_by": "ระบบมาตรฐานกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9",
+        "created_at": "2026-01-01",
+    },
+    {
+        "code": "RD6",
+        "name_th": "ข้าวเหนียว กข6",
+        "description": "ข้าวเหนียวไวต่อช่วงแสง กลิ่นหอม นุ่ม เหมาะสำหรับพื้นที่เพาะปลูกภาคเหนือ",
+        "harvest_days": 130,
+        "is_default": True,
+        "created_by": "ระบบมาตรฐานกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9",
+        "created_at": "2026-01-01",
+    },
+    {
+        "code": "RD79",
+        "name_th": "ข้าว กข79",
+        "description": "ข้าวเจ้าพื้นนุ่มไม่ไวต่อช่วงแสง ผลผลิตสูง ต้านทานโรคไหม้และเพลี้ยกระโดดสีน้ำตาล",
+        "harvest_days": 115,
+        "is_default": True,
+        "created_by": "ระบบมาตรฐานกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9",
+        "created_at": "2026-01-01",
+    },
+    {
+        "code": "RICEBERRY",
+        "name_th": "ข้าวไรซ์เบอร์รี่",
+        "description": "ข้าวเจ้าสีม่วงเข้มอุดมสารต้านอนุมูลอิสระ เหมาะสำหรับการผลิตเกษตรอินทรีย์ PGS",
+        "harvest_days": 125,
+        "is_default": True,
+        "created_by": "ระบบมาตรฐานกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9",
+        "created_at": "2026-01-01",
+    },
+]
+
+SEED_RICE_VARIETY_REQUESTS: List[Dict[str, Any]] = [
+    {
+        "id": "RVR-2026-01",
+        "code": "RD85",
+        "name_th": "ข้าว กข85 (พื้นแข็งผลผลิตสูง)",
+        "description": "พันธุ์ข้าวเจ้าไม่ไวต่อช่วงแสง ต้านทานเพลี้ยกระโดดสีน้ำตาลและโรคไหม้ เหมาะสำหรับปลูกขยายพันธุ์รอบนาปรัง",
+        "harvest_days": 120,
+        "requested_by": "นายสมศักดิ์ รักนา",
+        "requested_by_member_id": "M-104",
+        "requested_by_role": "MEMBER",
+        "requested_at": "2026-10-25",
+        "president_approved": True,
+        "president_approved_by": "นายอานุก",
+        "president_approved_at": "2026-10-26",
+        "vice_president_approved": False,
+        "vice_president_approved_by": None,
+        "vice_president_approved_at": None,
+        "admin_published": False,
+        "published_by": None,
+        "published_at": None,
+        "status": "PENDING_APPROVAL",
+        "rejection_reason": None,
+    }
+]
+
+
+# =============================================================================
+# Row Mappers
+# =============================================================================
+
+def _row_to_plot(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "member_id": row["member_id"],
+        "user_id": row["user_id"],
+        "owner_name": row["owner_name"],
+        "owner_role": row["owner_role"],
+        "name": row["name"],
+        "rice_variety": row["rice_variety"],
+        "color": row["color"],
+        "stroke_color": row["stroke_color"],
+        "fill_opacity": float(row["fill_opacity"]),
+        "start_date": row["start_date"],
+        "rai": int(row["rai"]),
+        "ngan": int(row["ngan"]),
+        "wah": int(row["wah"]),
+        "decimal_rai": float(row["decimal_rai"]),
+        "area_sqm": float(row["area_sqm"]),
+        "points": json.loads(row["points_json"] or "[]"),
+        "lock_frame_on_manual_size": bool(row["lock_frame_on_manual_size"]),
+        "manual_size_note": row["manual_size_note"] or "",
+        "history_visibility": normalize_visibility_mode_str(row["history_visibility"]),
+        "profile_photo": row["profile_photo"] or "",
+    }
+
+
+def _row_to_log(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "plot_id": row["plot_id"],
+        "date": row["date"],
+        "stage": row["stage"],
+        "title": row["title"],
+        "note": row["note"] or "",
+        "done": bool(row["done"]),
+        "is_public": bool(row["is_public"]),
+        "photo_url": row["photo_url"] or "",
+        "by": row["by"],
+        "likes": int(row["likes"]),
+        "liked_by": json.loads(row["liked_by_json"] or "[]"),
+        "replies": json.loads(row["replies_json"] or "[]") if "replies_json" in row.keys() else [],
+    }
+
+
+def _row_to_issue(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "plot_id": row["plot_id"],
+        "plot_name": row["plot_name"],
+        "plot_rai_info": row["plot_rai_info"] or "",
+        "plot_coords": row["plot_coords"] or "",
+        "photo_url": row["photo_url"] or "",
+        "target_audience": row["target_audience"],
+        "target_label": row["target_label"],
+        "issue_type": row["issue_type"],
+        "severity": row["severity"],
+        "detail": row["detail"],
+        "solution": row["solution"] or "",
+        "owner_name": row["owner_name"],
+        "owner_member_id": row["owner_member_id"] or "",
+        "date": row["date"],
+        "status": row["status"],
+        "workflow_stage": row["workflow_stage"],
+        "escalation_mode": row["escalation_mode"],
+        "member_reviewed": bool(row["member_reviewed"]),
+        "member_reviewed_by": row["member_reviewed_by"],
+        "member_reviewed_at": row["member_reviewed_at"],
+        "member_review_note": row["member_review_note"] or "",
+        "escalated_to_president": bool(row["escalated_to_president"]),
+        "escalated_by": row["escalated_by"],
+        "escalated_at": row["escalated_at"],
+        "manual_forward_confirmed": bool(row["manual_forward_confirmed"]),
+        "updated_by": row["updated_by"],
+        "updated_at": row["updated_at"],
+        "likes": int(row["likes"]),
+        "liked_by": json.loads(row["liked_by_json"] or "[]"),
+        "replies": json.loads(row["replies_json"] or "[]") if "replies_json" in row.keys() else [],
+    }
+
+
+def _row_to_pin(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "category": row["category"],
+        "category_label": row["category_label"],
+        "name": row["name"],
+        "owner_name": row["owner_name"],
+        "phone": row["phone"] or "",
+        "price_rate": row["price_rate"],
+        "description": row["description"],
+        "lat": float(row["lat"]),
+        "lng": float(row["lng"]),
+        "photo_url": row["photo_url"] or "",
+        "approval_status": row["approval_status"],
+        "created_by": row["created_by"],
+        "created_by_member_id": row["created_by_member_id"] or "",
+        "approved_by": row["approved_by"],
+        "approved_at": row["approved_at"],
+        "created_at": row["created_at"],
+    }
+
+
+def _row_to_rice_variety(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "code": row["code"],
+        "name_th": row["name_th"],
+        "description": row["description"] or "",
+        "harvest_days": row["harvest_days"],
+        "is_default": bool(row["is_default"]),
+        "created_by": row["created_by"],
+        "created_at": row["created_at"],
+    }
+
+
+def _row_to_rice_variety_request(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "code": row["code"],
+        "name_th": row["name_th"],
+        "description": row["description"] or "",
+        "harvest_days": row["harvest_days"],
+        "requested_by": row["requested_by"],
+        "requested_by_member_id": row["requested_by_member_id"] or "",
+        "requested_by_role": row["requested_by_role"],
+        "requested_at": row["requested_at"],
+        "president_approved": bool(row["president_approved"]),
+        "president_approved_by": row["president_approved_by"],
+        "president_approved_at": row["president_approved_at"],
+        "vice_president_approved": bool(row["vice_president_approved"]),
+        "vice_president_approved_by": row["vice_president_approved_by"],
+        "vice_president_approved_at": row["vice_president_approved_at"],
+        "admin_published": bool(row["admin_published"]),
+        "published_by": row["published_by"],
+        "published_at": row["published_at"],
+        "status": row["status"],
+        "rejection_reason": row["rejection_reason"],
+    }
+
+
+# =============================================================================
+# Schema Initialization & Idempotent Seeding
+# =============================================================================
+
+def init_db(db_path: Optional[Path] = None) -> Path:
+    target = resolve_db_path(db_path)
+    with get_conn(target) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS plots (
+                id TEXT PRIMARY KEY,
+                member_id TEXT NOT NULL,
+                user_id TEXT NOT NULL DEFAULT '',
+                owner_name TEXT NOT NULL,
+                owner_role TEXT NOT NULL DEFAULT 'สมาชิกกลุ่ม',
+                name TEXT NOT NULL,
+                rice_variety TEXT NOT NULL DEFAULT 'RD43',
+                color TEXT NOT NULL DEFAULT '#059669',
+                stroke_color TEXT NOT NULL DEFAULT '',
+                fill_opacity REAL NOT NULL DEFAULT 0.25,
+                start_date TEXT NOT NULL DEFAULT '',
+                rai INTEGER NOT NULL DEFAULT 0,
+                ngan INTEGER NOT NULL DEFAULT 0,
+                wah INTEGER NOT NULL DEFAULT 0,
+                decimal_rai REAL NOT NULL DEFAULT 0.0,
+                area_sqm REAL NOT NULL DEFAULT 0.0,
+                points_json TEXT NOT NULL,
+                lock_frame_on_manual_size INTEGER NOT NULL DEFAULT 0,
+                manual_size_note TEXT NOT NULL DEFAULT '',
+                history_visibility TEXT NOT NULL DEFAULT 'PUBLIC',
+                profile_photo TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS activity_logs (
+                id TEXT PRIMARY KEY,
+                plot_id TEXT NOT NULL REFERENCES plots(id) ON DELETE CASCADE,
+                date TEXT NOT NULL,
+                stage TEXT NOT NULL,
+                title TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                done INTEGER NOT NULL DEFAULT 1,
+                is_public INTEGER NOT NULL DEFAULT 1,
+                photo_url TEXT NOT NULL DEFAULT '',
+                by TEXT NOT NULL,
+                likes INTEGER NOT NULL DEFAULT 0,
+                liked_by_json TEXT NOT NULL DEFAULT '[]',
+                replies_json TEXT NOT NULL DEFAULT '[]'
+            );
+
+            CREATE TABLE IF NOT EXISTS issue_reports (
+                id TEXT PRIMARY KEY,
+                plot_id TEXT NOT NULL,
+                plot_name TEXT NOT NULL,
+                plot_rai_info TEXT NOT NULL DEFAULT '',
+                plot_coords TEXT NOT NULL DEFAULT '',
+                photo_url TEXT NOT NULL DEFAULT '',
+                target_audience TEXT NOT NULL DEFAULT 'GROUP_ORG',
+                target_label TEXT NOT NULL,
+                issue_type TEXT NOT NULL,
+                severity TEXT NOT NULL DEFAULT 'ปานกลาง',
+                detail TEXT NOT NULL,
+                solution TEXT NOT NULL DEFAULT '',
+                owner_name TEXT NOT NULL,
+                owner_member_id TEXT NOT NULL DEFAULT '',
+                date TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'รอดำเนินการ',
+                workflow_stage TEXT NOT NULL DEFAULT 'SUBMITTED',
+                escalation_mode TEXT NOT NULL DEFAULT 'MANUAL',
+                member_reviewed INTEGER NOT NULL DEFAULT 0,
+                member_reviewed_by TEXT DEFAULT NULL,
+                member_reviewed_at TEXT DEFAULT NULL,
+                member_review_note TEXT NOT NULL DEFAULT '',
+                escalated_to_president INTEGER NOT NULL DEFAULT 0,
+                escalated_by TEXT DEFAULT NULL,
+                escalated_at TEXT DEFAULT NULL,
+                manual_forward_confirmed INTEGER NOT NULL DEFAULT 0,
+                updated_by TEXT DEFAULT NULL,
+                updated_at TEXT DEFAULT NULL,
+                likes INTEGER NOT NULL DEFAULT 0,
+                liked_by_json TEXT NOT NULL DEFAULT '[]',
+                replies_json TEXT NOT NULL DEFAULT '[]'
+            );
+
+            CREATE TABLE IF NOT EXISTS service_pins (
+                id TEXT PRIMARY KEY,
+                category TEXT NOT NULL,
+                category_label TEXT NOT NULL,
+                name TEXT NOT NULL,
+                owner_name TEXT NOT NULL,
+                phone TEXT NOT NULL DEFAULT '',
+                price_rate TEXT NOT NULL,
+                description TEXT NOT NULL,
+                lat REAL NOT NULL,
+                lng REAL NOT NULL,
+                photo_url TEXT NOT NULL DEFAULT '',
+                approval_status TEXT NOT NULL DEFAULT 'PENDING',
+                created_by TEXT NOT NULL,
+                created_by_member_id TEXT NOT NULL DEFAULT '',
+                approved_by TEXT DEFAULT NULL,
+                approved_at TEXT DEFAULT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS rice_varieties (
+                code TEXT PRIMARY KEY,
+                name_th TEXT NOT NULL UNIQUE,
+                description TEXT NOT NULL DEFAULT '',
+                harvest_days INTEGER DEFAULT NULL,
+                is_default INTEGER NOT NULL DEFAULT 0,
+                created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS rice_variety_requests (
+                id TEXT PRIMARY KEY,
+                code TEXT NOT NULL,
+                name_th TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                harvest_days INTEGER DEFAULT NULL,
+                requested_by TEXT NOT NULL,
+                requested_by_member_id TEXT NOT NULL DEFAULT '',
+                requested_by_role TEXT NOT NULL,
+                requested_at TEXT NOT NULL,
+                president_approved INTEGER NOT NULL DEFAULT 0,
+                president_approved_by TEXT DEFAULT NULL,
+                president_approved_at TEXT DEFAULT NULL,
+                vice_president_approved INTEGER NOT NULL DEFAULT 0,
+                vice_president_approved_by TEXT DEFAULT NULL,
+                vice_president_approved_at TEXT DEFAULT NULL,
+                admin_published INTEGER NOT NULL DEFAULT 0,
+                published_by TEXT DEFAULT NULL,
+                published_at TEXT DEFAULT NULL,
+                status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
+                rejection_reason TEXT DEFAULT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_plots_member_id ON plots(member_id);
+            CREATE INDEX IF NOT EXISTS idx_logs_plot_id ON activity_logs(plot_id);
+            CREATE INDEX IF NOT EXISTS idx_issues_audience ON issue_reports(target_audience);
+            CREATE INDEX IF NOT EXISTS idx_pins_status ON service_pins(approval_status);
+            CREATE INDEX IF NOT EXISTS idx_rvr_status ON rice_variety_requests(status);
+            """
+        )
+
+        # Migrate existing SQLite DBs if replies_json column is missing
+        cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(issue_reports)").fetchall()
+        }
+        if "replies_json" not in cols:
+            conn.execute(
+                "ALTER TABLE issue_reports ADD COLUMN replies_json TEXT NOT NULL DEFAULT '[]'"
+            )
+
+        if conn.execute("SELECT COUNT(*) FROM plots").fetchone()[0] == 0:
+            for item in SEED_PLOTS:
+                _insert_plot_with_conn(conn, item)
+
+        if conn.execute("SELECT COUNT(*) FROM activity_logs").fetchone()[0] == 0:
+            for item in SEED_ACTIVITY_LOGS:
+                _insert_activity_log_with_conn(conn, item)
+
+        if conn.execute("SELECT COUNT(*) FROM issue_reports").fetchone()[0] == 0:
+            for item in SEED_ISSUE_REPORTS:
+                _insert_issue_report_with_conn(conn, item)
+
+        if conn.execute("SELECT COUNT(*) FROM service_pins").fetchone()[0] == 0:
+            for item in SEED_SERVICE_PINS:
+                _insert_service_pin_with_conn(conn, item)
+
+        if conn.execute("SELECT COUNT(*) FROM rice_varieties").fetchone()[0] == 0:
+            for item in SEED_RICE_VARIETIES:
+                _insert_rice_variety_with_conn(conn, item)
+
+        if conn.execute("SELECT COUNT(*) FROM rice_variety_requests").fetchone()[0] == 0:
+            for item in SEED_RICE_VARIETY_REQUESTS:
+                _insert_rice_variety_request_with_conn(conn, item)
+
+    return target
+
+
+# =============================================================================
+# Internal & Public CRUD Helpers
+# =============================================================================
+
+def _insert_plot_with_conn(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[str, Any]:
+    record = {
+        "id": data["id"],
+        "member_id": data["member_id"],
+        "user_id": data.get("user_id", "") or "",
+        "owner_name": data["owner_name"],
+        "owner_role": data.get("owner_role", "สมาชิกกลุ่ม") or "สมาชิกกลุ่ม",
+        "name": data["name"],
+        "rice_variety": data.get("rice_variety", "RD43") or "RD43",
+        "color": data.get("color", "#059669") or "#059669",
+        "stroke_color": data.get("stroke_color", "") or "",
+        "fill_opacity": float(data.get("fill_opacity", 0.25) or 0.25),
+        "start_date": data.get("start_date", "") or "",
+        "rai": int(data.get("rai", 0)),
+        "ngan": int(data.get("ngan", 0)),
+        "wah": int(data.get("wah", 0)),
+        "decimal_rai": float(data.get("decimal_rai", 0.0)),
+        "area_sqm": float(data.get("area_sqm", 0.0)),
+        "points": data.get("points", []),
+        "lock_frame_on_manual_size": bool(data.get("lock_frame_on_manual_size", False)),
+        "manual_size_note": data.get("manual_size_note", "") or "",
+        "history_visibility": normalize_visibility_mode_str(data.get("history_visibility")),
+        "profile_photo": data.get("profile_photo", "") or "",
+    }
+    conn.execute(
+        """
+        INSERT INTO plots (
+            id, member_id, user_id, owner_name, owner_role, name, rice_variety,
+            color, stroke_color, fill_opacity, start_date, rai, ngan, wah,
+            decimal_rai, area_sqm, points_json, lock_frame_on_manual_size,
+            manual_size_note, history_visibility, profile_photo
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            record["id"],
+            record["member_id"],
+            record["user_id"],
+            record["owner_name"],
+            record["owner_role"],
+            record["name"],
+            record["rice_variety"],
+            record["color"],
+            record["stroke_color"],
+            record["fill_opacity"],
+            record["start_date"],
+            record["rai"],
+            record["ngan"],
+            record["wah"],
+            record["decimal_rai"],
+            record["area_sqm"],
+            json.dumps(record["points"], ensure_ascii=False),
+            1 if record["lock_frame_on_manual_size"] else 0,
+            record["manual_size_note"],
+            record["history_visibility"],
+            record["profile_photo"],
+        ),
+    )
+    return record
+
+
+def _insert_activity_log_with_conn(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[str, Any]:
+    record = {
+        "id": data["id"],
+        "plot_id": data["plot_id"],
+        "date": data["date"],
+        "stage": data["stage"],
+        "title": data["title"],
+        "note": data.get("note", "") or "",
+        "done": bool(data.get("done", True)),
+        "is_public": bool(data.get("is_public", True)),
+        "photo_url": data.get("photo_url", "") or "",
+        "by": data["by"],
+        "likes": int(data.get("likes", 0)),
+        "liked_by": list(data.get("liked_by", [])),
+    }
+    conn.execute(
+        """
+        INSERT INTO activity_logs (
+            id, plot_id, date, stage, title, note, done, is_public,
+            photo_url, by, likes, liked_by_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            record["id"],
+            record["plot_id"],
+            record["date"],
+            record["stage"],
+            record["title"],
+            record["note"],
+            1 if record["done"] else 0,
+            1 if record["is_public"] else 0,
+            record["photo_url"],
+            record["by"],
+            record["likes"],
+            json.dumps(record["liked_by"], ensure_ascii=False),
+        ),
+    )
+    return record
+
+
+def _insert_issue_report_with_conn(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[str, Any]:
+    raw_coords = data.get("plot_coords", "")
+    if isinstance(raw_coords, (list, tuple)):
+        plot_coords = ", ".join(str(x) for x in raw_coords)
+    else:
+        plot_coords = str(raw_coords or "")
+
+    record = {
+        "id": data["id"],
+        "plot_id": data["plot_id"],
+        "plot_name": data["plot_name"],
+        "plot_rai_info": data.get("plot_rai_info", "") or "",
+        "plot_coords": plot_coords,
+        "photo_url": data.get("photo_url", "") or "",
+        "target_audience": data.get("target_audience", "GROUP_ORG"),
+        "target_label": data["target_label"],
+        "issue_type": data["issue_type"],
+        "severity": data.get("severity", "ปานกลาง") or "ปานกลาง",
+        "detail": data["detail"],
+        "solution": data.get("solution", "") or "",
+        "owner_name": data["owner_name"],
+        "owner_member_id": data.get("owner_member_id", "") or "",
+        "date": data["date"],
+        "status": data.get("status", "รอดำเนินการ"),
+        "workflow_stage": data.get("workflow_stage", "SUBMITTED"),
+        "escalation_mode": data.get("escalation_mode", "MANUAL"),
+        "member_reviewed": bool(data.get("member_reviewed", False)),
+        "member_reviewed_by": data.get("member_reviewed_by"),
+        "member_reviewed_at": data.get("member_reviewed_at"),
+        "member_review_note": data.get("member_review_note", "") or "",
+        "escalated_to_president": bool(data.get("escalated_to_president", False)),
+        "escalated_by": data.get("escalated_by"),
+        "escalated_at": data.get("escalated_at"),
+        "manual_forward_confirmed": bool(data.get("manual_forward_confirmed", False)),
+        "updated_by": data.get("updated_by"),
+        "updated_at": data.get("updated_at"),
+        "likes": int(data.get("likes", 0)),
+        "liked_by": list(data.get("liked_by", [])),
+        "replies": list(data.get("replies", [])),
+    }
+    conn.execute(
+        """
+        INSERT INTO issue_reports (
+            id, plot_id, plot_name, plot_rai_info, plot_coords, photo_url,
+            target_audience, target_label, issue_type, severity, detail, solution,
+            owner_name, owner_member_id, date, status, workflow_stage, escalation_mode,
+            member_reviewed, member_reviewed_by, member_reviewed_at, member_review_note,
+            escalated_to_president, escalated_by, escalated_at, manual_forward_confirmed,
+            updated_by, updated_at, likes, liked_by_json, replies_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            record["id"],
+            record["plot_id"],
+            record["plot_name"],
+            record["plot_rai_info"],
+            record["plot_coords"],
+            record["photo_url"],
+            record["target_audience"],
+            record["target_label"],
+            record["issue_type"],
+            record["severity"],
+            record["detail"],
+            record["solution"],
+            record["owner_name"],
+            record["owner_member_id"],
+            record["date"],
+            record["status"],
+            record["workflow_stage"],
+            record["escalation_mode"],
+            1 if record["member_reviewed"] else 0,
+            record["member_reviewed_by"],
+            record["member_reviewed_at"],
+            record["member_review_note"],
+            1 if record["escalated_to_president"] else 0,
+            record["escalated_by"],
+            record["escalated_at"],
+            1 if record["manual_forward_confirmed"] else 0,
+            record["updated_by"],
+            record["updated_at"],
+            record["likes"],
+            json.dumps(record["liked_by"], ensure_ascii=False),
+            json.dumps(record["replies"], ensure_ascii=False),
+        ),
+    )
+    return record
+
+
+def _insert_service_pin_with_conn(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[str, Any]:
+    record = {
+        "id": data["id"],
+        "category": data["category"],
+        "category_label": data["category_label"],
+        "name": data["name"],
+        "owner_name": data["owner_name"],
+        "phone": data.get("phone", "") or "",
+        "price_rate": data["price_rate"],
+        "description": data["description"],
+        "lat": float(data["lat"]),
+        "lng": float(data["lng"]),
+        "photo_url": data.get("photo_url", "") or "",
+        "approval_status": data.get("approval_status", "PENDING"),
+        "created_by": data["created_by"],
+        "created_by_member_id": data.get("created_by_member_id", "") or "",
+        "approved_by": data.get("approved_by"),
+        "approved_at": data.get("approved_at"),
+        "created_at": data["created_at"],
+    }
+    conn.execute(
+        """
+        INSERT INTO service_pins (
+            id, category, category_label, name, owner_name, phone, price_rate,
+            description, lat, lng, photo_url, approval_status, created_by,
+            created_by_member_id, approved_by, approved_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            record["id"],
+            record["category"],
+            record["category_label"],
+            record["name"],
+            record["owner_name"],
+            record["phone"],
+            record["price_rate"],
+            record["description"],
+            record["lat"],
+            record["lng"],
+            record["photo_url"],
+            record["approval_status"],
+            record["created_by"],
+            record["created_by_member_id"],
+            record["approved_by"],
+            record["approved_at"],
+            record["created_at"],
+        ),
+    )
+    return record
+
+
+def _insert_rice_variety_with_conn(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[str, Any]:
+    record = {
+        "code": data["code"].strip().upper(),
+        "name_th": data["name_th"].strip(),
+        "description": data.get("description", "") or "",
+        "harvest_days": data.get("harvest_days"),
+        "is_default": bool(data.get("is_default", False)),
+        "created_by": data["created_by"],
+        "created_at": data["created_at"],
+    }
+    conn.execute(
+        """
+        INSERT INTO rice_varieties (
+            code, name_th, description, harvest_days, is_default, created_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            record["code"],
+            record["name_th"],
+            record["description"],
+            record["harvest_days"],
+            1 if record["is_default"] else 0,
+            record["created_by"],
+            record["created_at"],
+        ),
+    )
+    return record
+
+
+def _insert_rice_variety_request_with_conn(
+    conn: sqlite3.Connection, data: Dict[str, Any]
+) -> Dict[str, Any]:
+    record = {
+        "id": data["id"],
+        "code": data["code"].strip().upper(),
+        "name_th": data["name_th"].strip(),
+        "description": data.get("description", "") or "",
+        "harvest_days": data.get("harvest_days"),
+        "requested_by": data["requested_by"],
+        "requested_by_member_id": data.get("requested_by_member_id", "") or "",
+        "requested_by_role": data["requested_by_role"],
+        "requested_at": data["requested_at"],
+        "president_approved": bool(data.get("president_approved", False)),
+        "president_approved_by": data.get("president_approved_by"),
+        "president_approved_at": data.get("president_approved_at"),
+        "vice_president_approved": bool(data.get("vice_president_approved", False)),
+        "vice_president_approved_by": data.get("vice_president_approved_by"),
+        "vice_president_approved_at": data.get("vice_president_approved_at"),
+        "admin_published": bool(data.get("admin_published", False)),
+        "published_by": data.get("published_by"),
+        "published_at": data.get("published_at"),
+        "status": data.get("status", "PENDING_APPROVAL"),
+        "rejection_reason": data.get("rejection_reason"),
+    }
+    conn.execute(
+        """
+        INSERT INTO rice_variety_requests (
+            id, code, name_th, description, harvest_days,
+            requested_by, requested_by_member_id, requested_by_role, requested_at,
+            president_approved, president_approved_by, president_approved_at,
+            vice_president_approved, vice_president_approved_by, vice_president_approved_at,
+            admin_published, published_by, published_at, status, rejection_reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            record["id"],
+            record["code"],
+            record["name_th"],
+            record["description"],
+            record["harvest_days"],
+            record["requested_by"],
+            record["requested_by_member_id"],
+            record["requested_by_role"],
+            record["requested_at"],
+            1 if record["president_approved"] else 0,
+            record["president_approved_by"],
+            record["president_approved_at"],
+            1 if record["vice_president_approved"] else 0,
+            record["vice_president_approved_by"],
+            record["vice_president_approved_at"],
+            1 if record["admin_published"] else 0,
+            record["published_by"],
+            record["published_at"],
+            record["status"],
+            record["rejection_reason"],
+        ),
+    )
+    return record
+
+
+# --- Plots ---
+
+def list_plots(member_id: Optional[str] = None, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        if member_id:
+            rows = conn.execute(
+                "SELECT * FROM plots WHERE member_id = ? ORDER BY rowid ASC", (member_id,)
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM plots ORDER BY rowid ASC").fetchall()
+        return [_row_to_plot(r) for r in rows]
+
+
+def get_plot(plot_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM plots WHERE id = ?", (plot_id,)).fetchone()
+        return _row_to_plot(row) if row else None
+
+
+def insert_plot(data: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    with get_conn(db_path) as conn:
+        return _insert_plot_with_conn(conn, data)
+
+
+def update_plot(plot_id: str, fields: Dict[str, Any], db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    if not fields:
+        return get_plot(plot_id, db_path)
+    mapped: Dict[str, Any] = {}
+    for k, v in fields.items():
+        if k == "points":
+            mapped["points_json"] = json.dumps(v, ensure_ascii=False)
+        elif k == "lock_frame_on_manual_size":
+            mapped[k] = 1 if v else 0
+        elif k == "history_visibility":
+            mapped[k] = normalize_visibility_mode_str(v)
+        else:
+            mapped[k] = v
+
+    set_clause = ", ".join(f"{col} = ?" for col in mapped.keys())
+    values = list(mapped.values()) + [plot_id]
+    with get_conn(db_path) as conn:
+        conn.execute(f"UPDATE plots SET {set_clause} WHERE id = ?", values)
+        row = conn.execute("SELECT * FROM plots WHERE id = ?", (plot_id,)).fetchone()
+        return _row_to_plot(row) if row else None
+
+
+# --- Activity Logs ---
+
+def list_activity_logs(
+    plot_id: Optional[str] = None,
+    member_id: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        query = (
+            "SELECT l.* FROM activity_logs l "
+            "JOIN plots p ON l.plot_id = p.id "
+            "WHERE 1=1"
+        )
+        params: List[Any] = []
+        if plot_id:
+            query += " AND l.plot_id = ?"
+            params.append(plot_id)
+        if member_id:
+            query += " AND p.member_id = ?"
+            params.append(member_id)
+        query += " ORDER BY l.date DESC, l.rowid DESC"
+        rows = conn.execute(query, params).fetchall()
+        return [_row_to_log(r) for r in rows]
+
+
+def get_activity_log(log_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM activity_logs WHERE id = ?", (log_id,)).fetchone()
+        return _row_to_log(row) if row else None
+
+
+def insert_activity_log(data: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    with get_conn(db_path) as conn:
+        return _insert_activity_log_with_conn(conn, data)
+
+
+def update_activity_log(
+    log_id: str, fields: Dict[str, Any], db_path: Optional[Path] = None
+) -> Optional[Dict[str, Any]]:
+    if not fields:
+        return get_activity_log(log_id, db_path)
+    mapped: Dict[str, Any] = {}
+    for k, v in fields.items():
+        if k in ("done", "is_public"):
+            mapped[k] = 1 if v else 0
+        elif k == "liked_by":
+            mapped["liked_by_json"] = json.dumps(v, ensure_ascii=False)
+        elif k == "replies":
+            mapped["replies_json"] = json.dumps(v, ensure_ascii=False)
+        else:
+            mapped[k] = v
+
+    set_clause = ", ".join(f"{col} = ?" for col in mapped.keys())
+    values = list(mapped.values()) + [log_id]
+    with get_conn(db_path) as conn:
+        conn.execute(f"UPDATE activity_logs SET {set_clause} WHERE id = ?", values)
+        row = conn.execute("SELECT * FROM activity_logs WHERE id = ?", (log_id,)).fetchone()
+        return _row_to_log(row) if row else None
+
+
+def delete_activity_log(log_id: str, db_path: Optional[Path] = None) -> bool:
+    with get_conn(db_path) as conn:
+        cur = conn.execute("DELETE FROM activity_logs WHERE id = ?", (log_id,))
+        return cur.rowcount > 0
+
+
+# --- Issue Reports ---
+
+def list_issue_reports(
+    target_audience: Optional[str] = None, db_path: Optional[Path] = None
+) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        if target_audience and target_audience != "ALL":
+            rows = conn.execute(
+                "SELECT * FROM issue_reports WHERE target_audience = ? ORDER BY date DESC, rowid DESC",
+                (target_audience,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM issue_reports ORDER BY date DESC, rowid DESC"
+            ).fetchall()
+        return [_row_to_issue(r) for r in rows]
+
+
+def get_issue_report(issue_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM issue_reports WHERE id = ?", (issue_id,)).fetchone()
+        return _row_to_issue(row) if row else None
+
+
+def insert_issue_report(data: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    with get_conn(db_path) as conn:
+        return _insert_issue_report_with_conn(conn, data)
+
+
+def update_issue_report(
+    issue_id: str, fields: Dict[str, Any], db_path: Optional[Path] = None
+) -> Optional[Dict[str, Any]]:
+    if not fields:
+        return get_issue_report(issue_id, db_path)
+    mapped: Dict[str, Any] = {}
+    for k, v in fields.items():
+        if k in ("member_reviewed", "escalated_to_president", "manual_forward_confirmed"):
+            mapped[k] = 1 if v else 0
+        elif k == "liked_by":
+            mapped["liked_by_json"] = json.dumps(v, ensure_ascii=False)
+        elif k == "replies":
+            mapped["replies_json"] = json.dumps(v, ensure_ascii=False)
+        else:
+            mapped[k] = v
+    set_clause = ", ".join(f"{col} = ?" for col in mapped.keys())
+    values = list(mapped.values()) + [issue_id]
+    with get_conn(db_path) as conn:
+        conn.execute(f"UPDATE issue_reports SET {set_clause} WHERE id = ?", values)
+        row = conn.execute("SELECT * FROM issue_reports WHERE id = ?", (issue_id,)).fetchone()
+        return _row_to_issue(row) if row else None
+
+
+# --- Service Pins ---
+
+def list_service_pins(
+    category: Optional[str] = None,
+    approval_status: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        query = "SELECT * FROM service_pins WHERE 1=1"
+        params: List[Any] = []
+        if category and category != "ALL":
+            query += " AND category = ?"
+            params.append(category)
+        if approval_status and approval_status != "ALL":
+            query += " AND approval_status = ?"
+            params.append(approval_status)
+        query += " ORDER BY rowid DESC"
+        rows = conn.execute(query, params).fetchall()
+        return [_row_to_pin(r) for r in rows]
+
+
+def get_service_pin(pin_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM service_pins WHERE id = ?", (pin_id,)).fetchone()
+        return _row_to_pin(row) if row else None
+
+
+def insert_service_pin(data: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    with get_conn(db_path) as conn:
+        return _insert_service_pin_with_conn(conn, data)
+
+
+def update_service_pin(
+    pin_id: str, fields: Dict[str, Any], db_path: Optional[Path] = None
+) -> Optional[Dict[str, Any]]:
+    if not fields:
+        return get_service_pin(pin_id, db_path)
+    set_clause = ", ".join(f"{col} = ?" for col in fields.keys())
+    values = list(fields.values()) + [pin_id]
+    with get_conn(db_path) as conn:
+        conn.execute(f"UPDATE service_pins SET {set_clause} WHERE id = ?", values)
+        row = conn.execute("SELECT * FROM service_pins WHERE id = ?", (pin_id,)).fetchone()
+        return _row_to_pin(row) if row else None
+
+
+def delete_service_pin(pin_id: str, db_path: Optional[Path] = None) -> bool:
+    with get_conn(db_path) as conn:
+        cur = conn.execute("DELETE FROM service_pins WHERE id = ?", (pin_id,))
+        return cur.rowcount > 0
+
+
+# --- Rice Varieties & Requests ---
+
+def list_rice_varieties(db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute("SELECT * FROM rice_varieties ORDER BY rowid ASC").fetchall()
+        return [_row_to_rice_variety(r) for r in rows]
+
+
+def get_rice_variety_by_code_or_name(
+    code: str, name_th: str, db_path: Optional[Path] = None
+) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM rice_varieties WHERE UPPER(code) = UPPER(?) OR LOWER(TRIM(name_th)) = LOWER(TRIM(?))",
+            (code.strip(), name_th.strip()),
+        ).fetchone()
+        return _row_to_rice_variety(row) if row else None
+
+
+def insert_rice_variety(data: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    with get_conn(db_path) as conn:
+        return _insert_rice_variety_with_conn(conn, data)
+
+
+def list_rice_variety_requests(db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute("SELECT * FROM rice_variety_requests ORDER BY rowid DESC").fetchall()
+        return [_row_to_rice_variety_request(r) for r in rows]
+
+
+def get_rice_variety_request(req_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM rice_variety_requests WHERE id = ?", (req_id,)
+        ).fetchone()
+        return _row_to_rice_variety_request(row) if row else None
+
+
+def has_active_rice_variety_request(
+    code: str, name_th: str, db_path: Optional[Path] = None
+) -> bool:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT 1 FROM rice_variety_requests
+            WHERE status != 'REJECTED'
+              AND (UPPER(code) = UPPER(?) OR LOWER(TRIM(name_th)) = LOWER(TRIM(?)))
+            LIMIT 1
+            """,
+            (code.strip(), name_th.strip()),
+        ).fetchone()
+        return row is not None
+
+
+def insert_rice_variety_request(
+    data: Dict[str, Any], db_path: Optional[Path] = None
+) -> Dict[str, Any]:
+    with get_conn(db_path) as conn:
+        return _insert_rice_variety_request_with_conn(conn, data)
+
+
+def update_rice_variety_request(
+    req_id: str, fields: Dict[str, Any], db_path: Optional[Path] = None
+) -> Optional[Dict[str, Any]]:
+    if not fields:
+        return get_rice_variety_request(req_id, db_path)
+    mapped: Dict[str, Any] = {}
+    for k, v in fields.items():
+        if k in ("president_approved", "vice_president_approved", "admin_published"):
+            mapped[k] = 1 if v else 0
+        else:
+            mapped[k] = v
+    set_clause = ", ".join(f"{col} = ?" for col in mapped.keys())
+    values = list(mapped.values()) + [req_id]
+    with get_conn(db_path) as conn:
+        conn.execute(f"UPDATE rice_variety_requests SET {set_clause} WHERE id = ?", values)
+        row = conn.execute(
+            "SELECT * FROM rice_variety_requests WHERE id = ?", (req_id,)
+        ).fetchone()
+        return _row_to_rice_variety_request(row) if row else None

@@ -43,7 +43,7 @@ export default function ServicePinsLeafletMap({
     if (!containerRef.current || mapRef.current) return;
 
     const map = L.map(containerRef.current, {
-      center: [19.3172, 99.9858],
+      center: [18.2286, 100.2429],
       zoom: 16,
       maxZoom: 21,
       zoomControl: true,
@@ -211,8 +211,8 @@ export default function ServicePinsLeafletMap({
           map.flyTo([latVal, lngVal], 17, { duration: 0.5 });
         },
         () => {
-          callbacksRef.current.onPickDraftLatLng(19.3172, 99.9858);
-          map.flyTo([19.3172, 99.9858], 16, { duration: 0.5 });
+          callbacksRef.current.onPickDraftLatLng(18.2286, 100.2429);
+          map.flyTo([18.2286, 100.2429], 16, { duration: 0.5 });
         },
         { timeout: 4000 }
       );

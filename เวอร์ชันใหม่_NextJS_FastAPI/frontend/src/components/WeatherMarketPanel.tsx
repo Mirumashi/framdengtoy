@@ -30,13 +30,14 @@ import {
   Wind,
   X,
 } from 'lucide-react';
+import { useThungLom } from '../context/ThungLomContext';
 
 export interface WeatherMarketPanelProps {
   onNavigateTab: (tab: string) => void;
   onNotify: (msg: string) => void;
 }
 
-type RiceVarietyKey = 'RD43' | 'KDML105' | 'RD6' | 'RD79' | 'RICEBERRY';
+type RiceVarietyKey = string;
 
 interface RiceMarketVariety {
   key: RiceVarietyKey;
@@ -60,7 +61,7 @@ interface NearbyRiceMill {
   priceRate: string;
   priceUnit: string;
   description: string;
-  certificateBonus?: string;
+  memberQualityBonus?: string;
 }
 
 type WeatherIconType =
@@ -116,7 +117,7 @@ const INITIAL_RICE_MARKET: RiceMarketVariety[] = [
     priceMax: 12500,
     moistureStd: 'ความชื้นไม่เกิน 15%',
     marketNote:
-      'โรงสีข้าวในพื้นที่ใกล้เคียงมีความต้องการข้าว กข43 อย่างต่อเนื่อง แนะนำจัดเตรียมใบรับรองประวัติการเพาะปลูกข้าวเพื่อนำไปแสดงเมื่อจำหน่ายผลผลิต',
+      'โรงสีข้าวในพื้นที่ใกล้เคียงมีความต้องการข้าว กข43 อย่างต่อเนื่อง แนะนำจัดเตรียมบันทึกประวัติการเพาะปลูกข้าวให้ครบถ้วนเพื่อใช้ประกอบการจำหน่ายผลผลิต',
   },
   {
     key: 'KDML105',
@@ -178,7 +179,7 @@ const NEARBY_RICE_MILLS: NearbyRiceMill[] = [
     lng: 100.1862,
     priceRate: 'กข43: 12,000 บ./ตัน | มะลิ 105: 15,400 บ./ตัน | กข6: 13,600 บ./ตัน',
     priceUnit: 'บาท/ตัน (ความชื้นมาตรฐาน 15%)',
-    certificateBonus: 'เพิ่มพิเศษ +200 บาท/ตัน สำหรับสมาชิกกลุ่มที่บันทึกประวัติการเพาะปลูกครบถ้วน',
+    memberQualityBonus: 'เพิ่มพิเศษ +200 บาท/ตัน สำหรับสมาชิกกลุ่มที่บันทึกประวัติการเพาะปลูกครบถ้วน',
     description:
       'รับซื้อเมล็ดพันธุ์และข้าวเปลือกจากสมาชิกและเกษตรกรบ้านทุ่งล้อม ม.9 พร้อมเครื่องวัดความชื้นและตาชั่งดิจิทัลมาตรฐาน',
   },
@@ -203,7 +204,7 @@ const NEARBY_RICE_MILLS: NearbyRiceMill[] = [
     lng: 100.185,
     priceRate: 'กข43: 11,900 บ./ตัน | ไรซ์เบอร์รี่: 20,600 บ./ตัน | กข6: 13,550 บ./ตัน',
     priceUnit: 'บาท/ตัน',
-    certificateBonus: 'รองรับการตรวจสอบประวัติการเพาะปลูกและคุณภาพเมล็ดพันธุ์ของกลุ่ม ม.9',
+    memberQualityBonus: 'รองรับการตรวจสอบประวัติการเพาะปลูกและคุณภาพเมล็ดพันธุ์ของกลุ่ม ม.9',
     description:
       'รับซื้อข้าวเปลือกตามราคากลางและให้บริการรับฝากตากลดความชื้น เพื่อรักษามาตรฐานคุณภาพข้าวเปลือกของเกษตรกรในพื้นที่ใกล้เคียง',
   },
@@ -390,8 +391,27 @@ export default function WeatherMarketPanel({
   onNavigateTab,
   onNotify,
 }: WeatherMarketPanelProps) {
+  const { riceVarieties } = useThungLom();
   // --- Section 1 State: Rice Market Prices & In-App Edit Modal ---
   const [ricePrices, setRicePrices] = useState<RiceMarketVariety[]>(INITIAL_RICE_MARKET);
+
+  const displayRicePrices = useMemo(() => {
+    const existingCodes = new Set(ricePrices.map((p) => p.key.toUpperCase()));
+    const dynamicAdditions: RiceMarketVariety[] = riceVarieties
+      .filter((v) => !existingCodes.has(v.code.toUpperCase()))
+      .map((v) => ({
+        key: v.code.toUpperCase(),
+        name: v.nameTh,
+        days: v.harvestDays ?? 120,
+        priceToday: 12000,
+        priceTomorrow: 12100,
+        priceMin: 11500,
+        priceMax: 12800,
+        moistureStd: 'ความชื้นไม่เกิน 15%',
+        marketNote: v.description || 'สายพันธุ์ข้าวที่ได้รับการอนุมัติเพิ่มเข้าสู่ระบบกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9',
+      }));
+    return [...ricePrices, ...dynamicAdditions];
+  }, [ricePrices, riceVarieties]);
   const [editingVariety, setEditingVariety] = useState<RiceMarketVariety | null>(null);
   const [editPriceToday, setEditPriceToday] = useState<string>('');
   const [editPriceTomorrow, setEditPriceTomorrow] = useState<string>('');
@@ -550,13 +570,13 @@ export default function WeatherMarketPanel({
 
   // --- Computed Market & Weather Metrics ---
   const marketSummary = useMemo(() => {
-    const risingCount = ricePrices.filter((r) => r.priceTomorrow > r.priceToday).length;
-    const highest = ricePrices.reduce(
+    const risingCount = displayRicePrices.filter((r) => r.priceTomorrow > r.priceToday).length;
+    const highest = displayRicePrices.reduce(
       (best, curr) => (curr.priceTomorrow > best.priceTomorrow ? curr : best),
-      ricePrices[0]
+      displayRicePrices[0]
     );
     return { risingCount, highest };
-  }, [ricePrices]);
+  }, [displayRicePrices]);
 
   const weatherAnalysis = useMemo(() => {
     const curr = weatherData.current;
@@ -635,7 +655,7 @@ export default function WeatherMarketPanel({
                 จำนวนสายพันธุ์ที่ติดตามราคา
               </span>
               <span className="mt-0.5 block text-sm font-bold text-white">
-                {ricePrices.length} สายพันธุ์หลักของกลุ่ม ม.9
+                {displayRicePrices.length} สายพันธุ์หลักของกลุ่ม ม.9
               </span>
             </div>
             <div className="rounded-md bg-white/10 px-3.5 py-2.5">
@@ -643,7 +663,7 @@ export default function WeatherMarketPanel({
                 แนวโน้มราคาคาดการณ์วันพรุ่งนี้
               </span>
               <span className="mt-0.5 block text-sm font-bold text-amber-300">
-                ปรับตัวเพิ่มขึ้น {marketSummary.risingCount} จาก {ricePrices.length} สายพันธุ์
+                ปรับตัวเพิ่มขึ้น {marketSummary.risingCount} จาก {displayRicePrices.length} สายพันธุ์
               </span>
             </div>
             <div className="rounded-md bg-white/10 px-3.5 py-2.5">
@@ -658,9 +678,9 @@ export default function WeatherMarketPanel({
           </div>
         </div>
 
-        {/* การ์ดราคาข้าว 5 สายพันธุ์ */}
+        {/* การ์ดราคาข้าวทุกสายพันธุ์ */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {ricePrices.map((variety) => {
+          {displayRicePrices.map((variety) => {
             const diff = variety.priceTomorrow - variety.priceToday;
             const isUp = diff > 0;
             const isDown = diff < 0;
@@ -1044,7 +1064,7 @@ export default function WeatherMarketPanel({
               เปรียบเทียบราคารับซื้อของโรงสีข้าวแต่ละแห่งในพื้นที่ใกล้เคียง
             </h2>
             <p className="mt-0.5 text-xs text-[#5f6b61]">
-              แสดงข้อมูลโรงสีข้าวแต่ละแห่งที่ปักหมุดไว้ในระบบ พร้อมเงื่อนไขราคารับซื้อเมื่อนำใบรับรองประวัติการเพาะปลูกข้าวไปแสดง
+              แสดงข้อมูลโรงสีข้าวแต่ละแห่งที่ปักหมุดไว้ในระบบ พร้อมเงื่อนไขราคารับซื้อสำหรับสมาชิกที่มีบันทึกประวัติการเพาะปลูกข้าวครบถ้วน
             </p>
           </div>
 
@@ -1083,10 +1103,10 @@ export default function WeatherMarketPanel({
                   <span className="font-normal text-[#5f6b61]">({mill.priceUnit})</span>
                 </div>
 
-                {mill.certificateBonus && (
+                {mill.memberQualityBonus && (
                   <div className="inline-flex items-center gap-1.5 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900">
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                    <span>{mill.certificateBonus}</span>
+                    <span>{mill.memberQualityBonus}</span>
                   </div>
                 )}
 

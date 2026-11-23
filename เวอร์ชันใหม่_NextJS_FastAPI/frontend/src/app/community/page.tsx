@@ -167,7 +167,6 @@ export default function CommunityPage() {
 
         <CommunityRosterPanel
           currentSession={activeActor}
-          onOpenCertificate={() => {}}
           onNotify={(msg) => setStatusBanner(msg)}
           onRosterStatsChange={handleRosterStatsChange}
         />

@@ -86,6 +86,11 @@ class DOMNode {
     }
     return oldChild;
   }
+  remove() {
+    if (this.parentNode && typeof this.parentNode.removeChild === 'function') {
+      this.parentNode.removeChild(this);
+    }
+  }
 }
 
 class DOMElement extends DOMNode {
@@ -871,10 +876,13 @@ const assert = {
 const registeredSuites = [];
 let currentSuite = null;
 
-function describe(suiteTitle, suiteFn) {
+function describe(suiteTitle, suiteFn, suiteMeta = {}) {
   const suite = {
     title: suiteTitle,
+    target: suiteMeta.target || 'legacy',
     tests: [],
+    beforeAllFns: [],
+    afterAllFns: [],
     beforeEachFns: [],
     afterEachFns: []
   };
@@ -893,11 +901,21 @@ function it(testTitle, testFn, meta = {}) {
     title: testTitle,
     fn: testFn,
     meta: {
+      target: meta.target || currentSuite.target || 'legacy',
       tier: meta.tier || 1,
       feature: meta.feature || 'F1',
-      milestone: meta.milestone || 'M1'
+      milestone: meta.milestone || 'M1',
+      req: meta.req || ''
     }
   });
+}
+
+function beforeAll(fn) {
+  if (currentSuite) currentSuite.beforeAllFns.push(fn);
+}
+
+function afterAll(fn) {
+  if (currentSuite) currentSuite.afterAllFns.push(fn);
 }
 
 function beforeEach(fn) {
@@ -928,6 +946,8 @@ module.exports = {
   AssertionError,
   describe,
   it,
+  beforeAll,
+  afterAll,
   beforeEach,
   afterEach,
   registeredSuites,

@@ -1,24 +1,40 @@
 "use client";
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
   BookOpen,
   Camera,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Eye,
   EyeOff,
-  Layers,
+  Folder,
+  FolderOpen,
   Lock,
+  MapPin,
   Plus,
+  Search,
   ShieldCheck,
+  Sprout,
   Square,
+  Star,
+  Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import AppShell from '../../components/AppShell';
 import { useThungLom } from '../../context/ThungLomContext';
-import { HistoryVisibilityMode, canViewActivityLog } from '../../types/thunglom';
+import {
+  CanonicalVisibilityMode,
+  FarmingActivityLog,
+  HISTORY_VISIBILITY_META,
+  canManagePlot,
+  canViewActivityLog,
+  normalizeVisibilityMode,
+} from '../../types/thunglom';
 
 interface KnowledgePost {
   id: string;
@@ -122,23 +138,32 @@ export default function FarmingChecklistsPage() {
   const {
     activeActor,
     plots,
-    selectedPlot,
-    hasEditPermission,
-    handleSelectPlot,
     activityLogs,
+    riceVarieties,
     setStatusBanner,
     handleChangePlotVisibility,
     handleToggleSingleLogVisibility,
     handleToggleLogDone,
     handleAddActivityLog,
+    handleDeleteActivityLog,
+    handleSubmitIssueReport,
   } = useThungLom();
 
-  // แยกแท็บสถานะและตัวกรองระยะเพื่อจัดการงานได้ง่ายขึ้นมาก
+  // เลือกดูรายชื่อสมาชิกรายบุคคล (ค่าเริ่มต้นดูของทุกคนหรือเลือกเฉพาะบุคคลได้)
+  const [selectedMemberId, setSelectedMemberId] = useState<string>('ALL');
+  const [memberSearchQuery, setMemberSearchQuery] = useState<string>('');
   const [statusTab, setStatusTab] = useState<ChecklistStatusTab>('ALL');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
-  const [showAddForm, setShowAddForm] = useState<boolean>(false);
+  const [openAddPlotId, setOpenAddPlotId] = useState<string | null>(null);
+  // สถานะเปิด-ปิดแฟ้มแปลงนา (Accordion Folder) และติดดาวแฟ้มแปลง
+  const [openFolderPlots, setOpenFolderPlots] = useState<Record<string, boolean>>({});
+  const [starredPlotIds, setStarredPlotIds] = useState<string[]>([]);
+  const [confirmDeleteLog, setConfirmDeleteLog] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
 
-  // ฟอร์มเพิ่มบันทึกกิจกรรมการทำนา
+  // ฟอร์มเพิ่มบันทึกกิจกรรมการทำนารายแปลง
   const [newLogStage, setNewLogStage] = useState<string>('ระยะแตกกอ');
   const [newLogDate, setNewLogDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [newLogTitle, setNewLogTitle] = useState<string>('');
@@ -153,37 +178,74 @@ export default function FarmingChecklistsPage() {
     meta: string;
   } | null>(null);
 
+  const [reportingLog, setReportingLog] = useState<{
+    log: FarmingActivityLog;
+    plotName: string;
+  } | null>(null);
+  const [logReportReason, setLogReportReason] = useState<string>('ข้อมูลบันทึกไม่ตรงความจริง');
+  const [logReportDetail, setLogReportDetail] = useState<string>('');
+
   const [knowledgePosts, setKnowledgePosts] = useState<KnowledgePost[]>(INITIAL_KNOWLEDGE_POSTS);
   const [newPostTopic, setNewPostTopic] = useState<string>('');
   const [newPostContent, setNewPostContent] = useState<string>('');
 
-  const allVisiblePlotLogs = useMemo(() => {
-    return activityLogs
-      .filter((log) => log.plotId === selectedPlot.id)
-      .filter((log) => canViewActivityLog(activeActor, selectedPlot, log));
-  }, [activityLogs, selectedPlot, activeActor]);
-
-  const todoCount = useMemo(
-    () => allVisiblePlotLogs.filter((l) => !l.done).length,
-    [allVisiblePlotLogs]
-  );
-  const doneCount = useMemo(
-    () => allVisiblePlotLogs.filter((l) => l.done).length,
-    [allVisiblePlotLogs]
-  );
-  const progressPercent = useMemo(() => {
-    if (allVisiblePlotLogs.length === 0) return 0;
-    return Math.round((doneCount / allVisiblePlotLogs.length) * 100);
-  }, [doneCount, allVisiblePlotLogs.length]);
-
-  const displayedLogs = useMemo(() => {
-    return allVisiblePlotLogs.filter((log) => {
-      if (statusTab === 'TODO' && log.done) return false;
-      if (statusTab === 'DONE' && !log.done) return false;
-      if (stageFilter !== 'ALL' && log.stage !== stageFilter) return false;
-      return true;
+  // รายชื่อเจ้าของแปลงทั้งหมดสำหรับตัวเลือกดูรายบุคคล
+  const memberList = useMemo(() => {
+    const map = new Map<string, { memberId: string; ownerName: string; ownerRole: string }>();
+    plots.forEach((p) => {
+      if (!map.has(p.memberId)) {
+        map.set(p.memberId, {
+          memberId: p.memberId,
+          ownerName: p.ownerName,
+          ownerRole: p.ownerRole,
+        });
+      }
     });
-  }, [allVisiblePlotLogs, statusTab, stageFilter]);
+    return Array.from(map.values());
+  }, [plots]);
+
+  const filteredMemberList = useMemo(() => {
+    const q = memberSearchQuery.trim().toLowerCase();
+    if (!q) return memberList;
+    const matched = memberList.filter(
+      (m) =>
+        m.ownerName.toLowerCase().includes(q) ||
+        m.memberId.toLowerCase().includes(q) ||
+        m.ownerRole.toLowerCase().includes(q)
+    );
+    return matched.sort((a, b) => {
+      const aStarts = a.ownerName.toLowerCase().startsWith(q) ? 0 : 1;
+      const bStarts = b.ownerName.toLowerCase().startsWith(q) ? 0 : 1;
+      return aStarts - bStarts;
+    });
+  }, [memberList, memberSearchQuery]);
+
+  // เปิดแฟ้มแปลงนาอัตโนมัติเมื่อลิงก์มาจากหน้าแผนที่ (?plotId=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const targetPlotId = params.get('plotId');
+    if (!targetPlotId) return;
+    const foundPlot = plots.find((p) => p.id === targetPlotId);
+    if (foundPlot) {
+      setSelectedMemberId(foundPlot.memberId);
+      setOpenFolderPlots((prev) => ({ ...prev, [foundPlot.id]: true }));
+    }
+  }, [plots]);
+
+  // แปลงนาที่แสดงแยกเป็นการ์ดตามรายชื่อสมาชิกที่เลือก
+  const memberPlots = useMemo(() => {
+    if (selectedMemberId === 'ALL') return plots;
+    return plots.filter((p) => p.memberId === selectedMemberId);
+  }, [plots, selectedMemberId]);
+
+  const varietyNameMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    riceVarieties.forEach((v) => {
+      map[v.code.toUpperCase()] = v.nameTh;
+    });
+    return map;
+  }, [riceVarieties]);
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -195,8 +257,11 @@ export default function FarmingChecklistsPage() {
     reader.readAsDataURL(file);
   };
 
-  const applyQuickTemplate = (tpl: (typeof QUICK_ACTIVITY_TEMPLATES)[number]) => {
-    setShowAddForm(true);
+  const applyQuickTemplate = (
+    plotId: string,
+    tpl: (typeof QUICK_ACTIVITY_TEMPLATES)[number]
+  ) => {
+    setOpenAddPlotId(plotId);
     setNewLogStage(tpl.stage);
     setNewLogTitle(tpl.title);
     setNewLogNote(tpl.note);
@@ -204,10 +269,11 @@ export default function FarmingChecklistsPage() {
     setStatusBanner(`เลือกแม่แบบ "${tpl.label}" พร้อมภาพหลักฐานแล้ว กดบันทึกได้เลย`);
   };
 
-  const onSubmitLog = (e: React.FormEvent) => {
+  const onSubmitLogForPlot = (e: React.FormEvent, plotId: string) => {
     e.preventDefault();
     if (!newLogTitle.trim()) return;
-    handleAddActivityLog({
+    void handleAddActivityLog({
+      plotId,
       stage: newLogStage,
       date: newLogDate,
       title: newLogTitle,
@@ -219,7 +285,7 @@ export default function FarmingChecklistsPage() {
     setNewLogTitle('');
     setNewLogNote('');
     setNewLogPhotoUrl('');
-    setShowAddForm(false);
+    setOpenAddPlotId(null);
   };
 
   const onSubmitKnowledgePost = (e: React.FormEvent) => {
@@ -238,410 +304,763 @@ export default function FarmingChecklistsPage() {
     setStatusBanner(`บันทึกองค์ความรู้ "${created.topic}" เรียบร้อยแล้ว`);
   };
 
+  const onSubmitLogReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportingLog) return;
+    const { log, plotName } = reportingLog;
+    const detailText = [
+      `รายงานบันทึกการทำนา: "${log.title}"`,
+      `แปลงนา: ${plotName} (${log.stage})`,
+      `ผู้บันทึก: ${log.by} • วันที่ ${log.date}`,
+      `สาเหตุ: ${logReportReason}`,
+      logReportDetail.trim() ? `รายละเอียดเพิ่มเติม: ${logReportDetail.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join(' • ');
+
+    const ok = await handleSubmitIssueReport({
+      plotId: log.plotId,
+      targetAudience: 'GROUP_ORG',
+      issueType: `รายงานบันทึกการทำนา (${logReportReason})`,
+      severity: 'ปานกลาง (ต้องรีบดูแล)',
+      detail: detailText,
+      solution: 'รอสมาชิกกลุ่มและแอดมินตรวจสอบความถูกต้องของบันทึกการทำนา',
+      escalationMode: 'MANUAL',
+    });
+    if (ok) {
+      setReportingLog(null);
+      setLogReportDetail('');
+      setStatusBanner(`ส่งรายงานตรวจสอบบันทึก "${log.title}" เข้าศูนย์ตรวจสอบแล้ว`);
+    }
+  };
+
   return (
     <AppShell>
       <div className="space-y-6">
-        {/* แถบเลือกแปลงนาและลิงก์ไปหน้าแจ้งปัญหาที่แยกออกไปแล้ว */}
-        <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-5 shadow-2xs flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-stone-800">
-              <Layers className="h-4 w-4 text-emerald-800" />
-              <span>เลือกแปลงเพาะปลูก:</span>
-            </span>
-            <select
-              aria-label="เลือกแปลงนา"
-              value={selectedPlot.id}
-              onChange={(e) => {
-                const found = plots.find((p) => p.id === e.target.value);
-                if (found) handleSelectPlot(found);
-              }}
-              className="rounded-xl border border-stone-300 bg-stone-50 px-3.5 py-2 text-sm font-bold text-stone-900"
-            >
-              {plots.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} — {p.ownerName}
-                </option>
-              ))}
-            </select>
+        {/* ส่วนหัวและแถบเลือกรายชื่อสมาชิก + ตัวกรองแยกสถานะ/ระยะ */}
+        <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-4">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="min-w-0 flex-1">
+              <span className="text-xs font-bold uppercase tracking-wider text-emerald-800 block">
+                สมุดบันทึกกิจกรรมการทำนาแยกตามรายบุคคลและแต่ละแปลงนา
+              </span>
+              <h1 className="mt-1 font-heading text-xl sm:text-2xl font-bold text-stone-950">
+                บันทึกการทำนาแบบเช็กลิสต์แยกแต่ละแปลง (พร้อมสิทธิ์การแชร์ 3 ระดับ)
+              </h1>
+              <p className="mt-1 text-sm text-stone-600">
+                เลือกรายชื่อสมาชิกเพื่อดูบันทึกแยกแต่ละแปลงนา โดยระบบตรวจสอบสิทธิ์การแชร์ 3 ระดับ (ส่วนตัว, เฉพาะกลุ่ม, สาธารณะ) อัตโนมัติ
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const next: Record<string, boolean> = {};
+                  memberPlots.forEach((p) => {
+                    next[p.id] = true;
+                  });
+                  setOpenFolderPlots(next);
+                }}
+                className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
+              >
+                เปิดทุกแฟ้ม
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next: Record<string, boolean> = {};
+                  memberPlots.forEach((p) => {
+                    next[p.id] = false;
+                  });
+                  setOpenFolderPlots(next);
+                }}
+                className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
+              >
+                พับปิดทุกแฟ้ม
+              </button>
+              <Link
+                href="/varieties"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
+              >
+                <Sprout className="h-4 w-4 text-emerald-800" />
+                <span>ขอเพิ่มพันธุ์ข้าวใหม่</span>
+              </Link>
+              <Link
+                href="/reports"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100"
+              >
+                <AlertTriangle className="h-4 w-4 text-amber-700" />
+                <span>ไปหน้าแจ้งปัญหา / ขอรับต้นกล้า</span>
+              </Link>
+            </div>
           </div>
 
-          <Link
-            href="/reports"
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-bold text-amber-950 transition hover:bg-amber-100"
-          >
-            <AlertTriangle className="h-4 w-4 text-amber-700" />
-            <span>ไปหน้าแจ้งปัญหา / ขอรับต้นกล้า →</span>
-          </Link>
-        </section>
-
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-          {/* ฝั่งซ้าย 8 คอลัมน์: เช็กลิสต์บันทึกการทำนาแบบติ๊กถูกและแยกหมวดชัดเจน */}
-          <section className="rounded-xl border border-stone-200 bg-white p-5 sm:p-6 shadow-2xs lg:col-span-8 space-y-5">
-            <div className="flex flex-col gap-3 border-b border-stone-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h1 className="font-heading text-xl font-bold text-stone-950">
-                  เช็กลิสต์บันทึกการทำนา — {selectedPlot.name}
-                </h1>
-                <p className="mt-0.5 text-sm text-stone-600">
-                  กดช่องสี่เหลี่ยมหน้างานเพื่อติ๊กถูกว่าทำเสร็จแล้ว แยกดูงานค้างและงานเสร็จได้ทันที
-                </p>
+          {/* แถบเลือกดูตามรายชื่อสมาชิก (Member Selector + พิมพ์ค้นหาชื่อใกล้เคียง) */}
+          <div className="rounded-xl border border-stone-200 bg-stone-50 p-3.5 space-y-2.5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-2 text-xs font-bold text-stone-800">
+                <Users className="h-4 w-4 text-emerald-800" />
+                <span>เลือกดูบันทึกแปลงนาตามรายชื่อสมาชิก:</span>
               </div>
-
-              <div className="flex flex-col items-start sm:items-end">
-                <span className="flex items-center gap-1 text-xs font-bold text-stone-600">
-                  <Lock className="h-3.5 w-3.5 text-emerald-800" />
-                  <span>ความเป็นส่วนตัวของแปลงนี้:</span>
-                </span>
-                <select
-                  aria-label="โหมดการเปิดเผยประวัติแปลงนา"
-                  disabled={!hasEditPermission}
-                  value={selectedPlot.historyVisibility ?? 'PUBLIC_ALL'}
-                  onChange={(e) =>
-                    handleChangePlotVisibility(e.target.value as HistoryVisibilityMode)
-                  }
-                  className="mt-1 rounded-lg border border-stone-300 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-900 disabled:opacity-50"
-                >
-                  <option value="PUBLIC_ALL">เปิดเผยให้สมาชิกดูได้ทั้งหมด</option>
-                  <option value="SELECTIVE">เลือกเปิดเผยเฉพาะบางรายการ</option>
-                  <option value="PRIVATE_ALL">ซ่อนทั้งหมดเป็นส่วนตัว</option>
-                </select>
-              </div>
-            </div>
-
-            {/* แถบสรุปความคืบหน้าใหญ่ชัดเจน */}
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span className="font-bold text-stone-900">
-                  ความคืบหน้าการทำนา: ทำเสร็จแล้ว{' '}
-                  <strong className="text-emerald-800">{doneCount}</strong> รายการ • ยังไม่เสร็จ{' '}
-                  <strong className="text-amber-800">{todoCount}</strong> รายการ
-                </span>
-                <span className="font-heading text-base font-extrabold text-emerald-900">
-                  {progressPercent}%
-                </span>
-              </div>
-              <div className="h-3 w-full overflow-hidden rounded-full bg-white border border-emerald-200">
-                <div
-                  className="h-full rounded-full bg-emerald-700 transition-all duration-300"
-                  style={{ width: `${progressPercent}%` }}
+              <div className="relative w-full sm:w-80">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-500" />
+                <input
+                  type="text"
+                  value={memberSearchQuery}
+                  onChange={(e) => setMemberSearchQuery(e.target.value)}
+                  placeholder="พิมพ์ชื่อสมาชิกเพื่อค้นหาชื่อใกล้เคียง..."
+                  className="w-full rounded-lg border border-stone-300 bg-white py-2 pl-8 pr-8 text-xs font-medium text-stone-900 placeholder:text-stone-400 focus:border-emerald-700 focus:outline-none"
                 />
-              </div>
-            </div>
-
-            {/* แถบแยกหมวดบันทึก (ทั้งหมด | ยังไม่เสร็จ | ทำเสร็จแล้ว) + กรองตามระยะ + ปุ่มเพิ่มบันทึก */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex rounded-xl border border-stone-200 bg-stone-100 p-1 text-sm font-bold">
-                <button
-                  type="button"
-                  onClick={() => setStatusTab('ALL')}
-                  className={`rounded-lg px-3.5 py-2 transition ${
-                    statusTab === 'ALL'
-                      ? 'bg-emerald-900 text-white shadow-2xs'
-                      : 'text-stone-700 hover:text-stone-950'
-                  }`}
-                >
-                  ทั้งหมด
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStatusTab('TODO')}
-                  className={`rounded-lg px-3.5 py-2 transition ${
-                    statusTab === 'TODO'
-                      ? 'bg-amber-600 text-white shadow-2xs'
-                      : 'text-stone-700 hover:text-stone-950'
-                  }`}
-                >
-                  ยังไม่เสร็จ
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStatusTab('DONE')}
-                  className={`rounded-lg px-3.5 py-2 transition ${
-                    statusTab === 'DONE'
-                      ? 'bg-emerald-700 text-white shadow-2xs'
-                      : 'text-stone-700 hover:text-stone-950'
-                  }`}
-                >
-                  ทำเสร็จแล้ว
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="กรองตามระยะการเพาะปลูก"
-                  value={stageFilter}
-                  onChange={(e) => setStageFilter(e.target.value)}
-                  className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-800"
-                >
-                  <option value="ALL">ทุกระยะการทำนา</option>
-                  <option value="ระยะเตรียมดินและเพาะกล้า">ระยะเตรียมดินและเพาะกล้า</option>
-                  <option value="ระยะปักดำ">ระยะปักดำ</option>
-                  <option value="ระยะแตกกอ">ระยะแตกกอ</option>
-                  <option value="ระยะตั้งท้องและออกรวง">ระยะตั้งท้องและออกรวง</option>
-                  <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
-                </select>
-
-                {hasEditPermission && (
+                {memberSearchQuery && (
                   <button
                     type="button"
-                    onClick={() => setShowAddForm((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-800 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-900"
+                    onClick={() => setMemberSearchQuery('')}
+                    aria-label="ล้างคำค้นหาสมาชิก"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-stone-500 hover:bg-stone-100 hover:text-stone-800"
                   >
-                    <Plus className="h-4 w-4" />
-                    <span>เพิ่มรายการทำนา</span>
+                    <X className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
             </div>
 
-            {!hasEditPermission && (
-              <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-                <ShieldCheck className="h-5 w-5 shrink-0 text-amber-700" />
-                <span>
-                  ท่านกำลังดูข้อมูลแปลงของสมาชิกท่านอื่น ระบบแสดงเฉพาะรายการที่เจ้าของแปลงอนุญาตให้เปิดเผย
-                </span>
-              </div>
-            )}
-
-            {/* ฟอร์มเพิ่มรายการทำนาใหม่ (พับเปิดได้ + 5 แม่แบบด่วน) */}
-            {hasEditPermission && showAddForm && (
-              <form
-                onSubmit={onSubmitLog}
-                className="rounded-xl border-2 border-emerald-200 bg-emerald-50/40 p-4 space-y-3.5 text-sm"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-emerald-950">เพิ่มรายการกิจกรรมการทำนาใหม่:</span>
+            {memberSearchQuery.trim() && (
+              <div className="rounded-lg border border-emerald-200 bg-white p-2.5 space-y-1.5">
+                <div className="text-[11px] font-bold text-emerald-900">
+                  รายชื่อสมาชิกที่ใกล้เคียงคำค้น "{memberSearchQuery.trim()}":
+                </div>
+                {filteredMemberList.length === 0 ? (
+                  <div className="text-xs text-stone-500 py-1">
+                    ไม่พบสมาชิกที่ชื่อตรงกับคำค้นหา กรุณาลองพิมพ์ชื่ออื่น
+                  </div>
+                ) : (
                   <div className="flex flex-wrap gap-1.5">
-                    {QUICK_ACTIVITY_TEMPLATES.map((tpl) => (
+                    {filteredMemberList.map((m) => (
                       <button
-                        key={tpl.label}
+                        key={`suggest-${m.memberId}`}
                         type="button"
-                        onClick={() => applyQuickTemplate(tpl)}
-                        className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-bold text-stone-800 hover:border-emerald-700 hover:bg-emerald-50"
+                        onClick={() => {
+                          setSelectedMemberId(m.memberId);
+                          setMemberSearchQuery(m.ownerName);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                          selectedMemberId === m.memberId
+                            ? 'border-emerald-800 bg-emerald-900 text-white'
+                            : 'border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100'
+                        }`}
                       >
-                        {tpl.label}
+                        <span>{m.ownerName}</span>
+                        <span className="text-[10px] opacity-80">· {m.ownerRole}</span>
                       </button>
                     ))}
                   </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                  <div className="sm:col-span-5">
-                    <label className="block font-bold text-stone-800 mb-1">ระยะการเพาะปลูก</label>
-                    <select
-                      value={newLogStage}
-                      onChange={(e) => setNewLogStage(e.target.value)}
-                      className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold"
-                    >
-                      <option value="ระยะเตรียมดินและเพาะกล้า">1. ระยะเตรียมดินและเพาะกล้า</option>
-                      <option value="ระยะปักดำ">2. ระยะปักดำ / หว่านเมล็ดพันธุ์</option>
-                      <option value="ระยะแตกกอ">3. ระยะแตกกอและบำรุงต้นข้าว</option>
-                      <option value="ระยะตั้งท้องและออกรวง">4. ระยะตั้งท้อง ออกรวง และตัดพันธุ์ปน</option>
-                      <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">5. ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
-                    </select>
-                  </div>
-                  <div className="sm:col-span-3">
-                    <label className="block font-bold text-stone-800 mb-1">วันที่</label>
-                    <input
-                      type="date"
-                      value={newLogDate}
-                      onChange={(e) => setNewLogDate(e.target.value)}
-                      className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div className="sm:col-span-4 flex items-end pb-1">
-                    <label className="flex cursor-pointer items-center gap-2 font-bold text-emerald-950">
-                      <input
-                        type="checkbox"
-                        checked={newLogDone}
-                        onChange={(e) => setNewLogDone(e.target.checked)}
-                        className="h-5 w-5 accent-emerald-800"
-                      />
-                      <span>ติ๊กว่าทำเสร็จแล้ว</span>
-                    </label>
-                  </div>
-                </div>
-
-                <input
-                  type="text"
-                  required
-                  value={newLogTitle}
-                  onChange={(e) => setNewLogTitle(e.target.value)}
-                  placeholder="ชื่อกิจกรรม เช่น ใส่ปุ๋ยรับท้อง / ถอนพันธุ์ปนครั้งที่ 2..."
-                  className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm"
-                />
-                <input
-                  type="text"
-                  value={newLogNote}
-                  onChange={(e) => setNewLogNote(e.target.value)}
-                  placeholder="หมายเหตุหรือรายละเอียดเพิ่มเติม..."
-                  className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm"
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100">
-                      <Camera className="h-4 w-4 text-emerald-800" />
-                      <span>แนบรูปภาพ</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handlePhotoUpload}
-                        className="hidden"
-                      />
-                    </label>
-                    <label className="flex cursor-pointer items-center gap-1.5 text-xs font-bold text-stone-700">
-                      <input
-                        type="checkbox"
-                        checked={newLogIsPublic}
-                        onChange={(e) => setNewLogIsPublic(e.target.checked)}
-                        className="h-4 w-4 accent-emerald-800"
-                      />
-                      <span>เปิดให้สมาชิกอื่นดูได้</span>
-                    </label>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowAddForm(false)}
-                      className="rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-bold text-stone-700"
-                    >
-                      ยกเลิก
-                    </button>
-                    <button
-                      type="submit"
-                      className="rounded-lg bg-emerald-800 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-900"
-                    >
-                      บันทึกรายการ
-                    </button>
-                  </div>
-                </div>
-              </form>
+                )}
+              </div>
             )}
 
-            {/* รายการบันทึกแบบติ๊กถูกใหญ่ อ่านง่าย แยกสถานะชัดเจน */}
-            <div className="space-y-3">
-              {displayedLogs.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-8 text-center text-sm text-stone-600">
-                  ไม่พบรายการบันทึกในหมวดที่เลือก
-                </div>
-              ) : (
-                displayedLogs.map((log) => (
-                  <div
-                    key={log.id}
-                    className={`rounded-xl border p-4 transition ${
-                      log.done
-                        ? 'border-emerald-200 bg-emerald-50/35'
-                        : 'border-amber-300 bg-amber-50/50'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="flex items-start gap-3.5 flex-1 min-w-0">
-                        {/* ปุ่มติ๊กถูกขนาดใหญ่กดง่ายสำหรับเกษตรกร */}
-                        <button
-                          type="button"
-                          disabled={!hasEditPermission}
-                          onClick={() => handleToggleLogDone(log.id)}
-                          className="mt-0.5 shrink-0 transition active:scale-95 disabled:opacity-50"
-                          title={log.done ? 'ติ๊กออกเพื่อเปลี่ยนเป็นยังไม่เสร็จ' : 'ติ๊กถูกเมื่อทำเสร็จแล้ว'}
-                        >
-                          {log.done ? (
-                            <CheckSquare className="h-7 w-7 text-emerald-700" />
-                          ) : (
-                            <Square className="h-7 w-7 text-amber-600" />
-                          )}
-                        </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedMemberId('ALL');
+                  setMemberSearchQuery('');
+                }}
+                className={`rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+                  selectedMemberId === 'ALL'
+                    ? 'bg-emerald-900 text-white shadow-2xs'
+                    : 'border border-stone-300 bg-white text-stone-800 hover:bg-stone-100'
+                }`}
+              >
+                แสดงสมาชิกทั้งหมด
+              </button>
+              {filteredMemberList.map((m) => (
+                <button
+                  key={m.memberId}
+                  type="button"
+                  onClick={() => setSelectedMemberId(m.memberId)}
+                  className={`rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+                    selectedMemberId === m.memberId
+                      ? 'bg-emerald-900 text-white shadow-2xs'
+                      : 'border border-stone-300 bg-white text-stone-800 hover:bg-stone-100'
+                  }`}
+                >
+                  {m.ownerName}
+                </button>
+              ))}
+            </div>
+          </div>
 
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`rounded-lg px-2.5 py-0.5 text-xs font-bold ${
-                                log.done
-                                  ? 'bg-emerald-700 text-white'
-                                  : 'bg-amber-600 text-white'
-                              }`}
-                            >
-                              {log.done ? 'ทำเสร็จแล้ว' : 'ยังไม่เสร็จ'}
-                            </span>
-                            <span className="rounded-lg bg-white border border-stone-200 px-2.5 py-0.5 text-xs font-bold text-emerald-900">
-                              {log.stage}
-                            </span>
-                            <span className="font-mono text-xs text-stone-600">{log.date}</span>
-                          </div>
+          {/* ตัวกรองสถานะเช็กลิสต์และระยะการเพาะปลูก */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="inline-flex rounded-xl border border-stone-200 bg-stone-100 p-1 text-sm font-bold">
+              <button
+                type="button"
+                onClick={() => setStatusTab('ALL')}
+                className={`rounded-lg px-3.5 py-2 transition ${
+                  statusTab === 'ALL'
+                    ? 'bg-emerald-900 text-white shadow-2xs'
+                    : 'text-stone-700 hover:text-stone-950'
+                }`}
+              >
+                ทั้งหมด
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusTab('TODO')}
+                className={`rounded-lg px-3.5 py-2 transition ${
+                  statusTab === 'TODO'
+                    ? 'bg-amber-600 text-white shadow-2xs'
+                    : 'text-stone-700 hover:text-stone-950'
+                }`}
+              >
+                ยังไม่เสร็จ
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusTab('DONE')}
+                className={`rounded-lg px-3.5 py-2 transition ${
+                  statusTab === 'DONE'
+                    ? 'bg-emerald-700 text-white shadow-2xs'
+                    : 'text-stone-700 hover:text-stone-950'
+                }`}
+              >
+                ทำเสร็จแล้ว
+              </button>
+            </div>
 
-                          <h3
-                            className={`mt-1.5 font-heading text-base font-bold ${
-                              log.done ? 'text-stone-800' : 'text-stone-950'
+            <select
+              aria-label="กรองตามระยะการเพาะปลูก"
+              value={stageFilter}
+              onChange={(e) => setStageFilter(e.target.value)}
+              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-800"
+            >
+              <option value="ALL">ทุกระยะการทำนา</option>
+              <option value="ระยะเตรียมดินและเพาะกล้า">ระยะเตรียมดินและเพาะกล้า</option>
+              <option value="ระยะปักดำ">ระยะปักดำ</option>
+              <option value="ระยะแตกกอ">ระยะแตกกอ</option>
+              <option value="ระยะตั้งท้องและออกรวง">ระยะตั้งท้องและออกรวง</option>
+              <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
+            </select>
+          </div>
+        </section>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+          {/* ฝั่งซ้าย 8 คอลัมน์: แสดงแฟ้มเปิด-ปิดแยกตามแต่ละแปลงนา */}
+          <div className="lg:col-span-8 space-y-4">
+            {memberPlots.map((plot, idx) => {
+              const visibilityMode = normalizeVisibilityMode(
+                plot.visibilityMode ?? plot.historyVisibility
+              );
+              const visibilityMeta = HISTORY_VISIBILITY_META[visibilityMode];
+              const isPlotOwnerOrAdmin = canManagePlot(activeActor, plot);
+              const isFolderOpen = openFolderPlots[plot.id] ?? idx === 0;
+              const isStarredPlot = starredPlotIds.includes(plot.id);
+
+              // บันทึกทั้งหมดในแปลงนี้ที่ผู้ใช้งานปัจจุบันมีสิทธิ์มองเห็น
+              const plotRawLogs = activityLogs.filter((l) => l.plotId === plot.id);
+              const visiblePlotLogs = plotRawLogs.filter((log) =>
+                canViewActivityLog(activeActor, plot, log)
+              );
+
+              // ตรวจสอบว่าแปลงถูกจำกัดสิทธิ์การดูทั้งหมดหรือไม่ (PRIVATE หรือ GROUP_ONLY สำหรับผู้ไม่มีสิทธิ์)
+              const isPlotLockedByPrivacy =
+                !isPlotOwnerOrAdmin &&
+                (visibilityMode === 'PRIVATE' ||
+                  (visibilityMode === 'GROUP_ONLY' &&
+                    !['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT', 'MEMBER'].includes(
+                      activeActor.role
+                    )));
+
+              const doneCount = visiblePlotLogs.filter((l) => l.done).length;
+              const todoCount = visiblePlotLogs.filter((l) => !l.done).length;
+              const progressPercent =
+                visiblePlotLogs.length === 0
+                  ? 0
+                  : Math.round((doneCount / visiblePlotLogs.length) * 100);
+
+              const displayedLogs = visiblePlotLogs.filter((log) => {
+                if (statusTab === 'TODO' && log.done) return false;
+                if (statusTab === 'DONE' && !log.done) return false;
+                if (stageFilter !== 'ALL' && log.stage !== stageFilter) return false;
+                return true;
+              });
+
+              const varietyLabel =
+                varietyNameMap[plot.riceVariety.toUpperCase()] ?? plot.riceVariety;
+              const isAddOpenForThisPlot = openAddPlotId === plot.id;
+
+              return (
+                <section
+                  key={plot.id}
+                  className="overflow-hidden rounded-xl border-2 border-stone-200 bg-white shadow-2xs transition"
+                >
+                  {/* สันแฟ้มแต่ละแปลงนา — คลิกเพื่อเปิด/ปิดแฟ้ม */}
+                  <div className="flex flex-col gap-3 border-b border-stone-100 bg-stone-50/70 p-4 sm:p-5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenFolderPlots((prev) => ({
+                          ...prev,
+                          [plot.id]: !isFolderOpen,
+                        }))
+                      }
+                      className="flex flex-1 items-start gap-3 text-left min-w-0"
+                    >
+                      <div className="mt-0.5 rounded-lg border border-emerald-200 bg-emerald-100 p-2 text-emerald-900 shrink-0">
+                        {isFolderOpen ? (
+                          <FolderOpen className="h-5 w-5" />
+                        ) : (
+                          <Folder className="h-5 w-5" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className="inline-block h-3 w-3 rounded-full border border-white shadow-xs shrink-0"
+                            style={{ backgroundColor: plot.color }}
+                          />
+                          <h2 className="font-heading text-base sm:text-lg font-bold text-stone-950">
+                            {plot.name}
+                          </h2>
+                          <span
+                            className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                              visibilityMode === 'PRIVATE'
+                                ? 'border-rose-300 bg-rose-50 text-rose-900'
+                                : visibilityMode === 'GROUP_ONLY'
+                                ? 'border-amber-300 bg-amber-50 text-amber-950'
+                                : 'border-emerald-300 bg-emerald-50 text-emerald-900'
                             }`}
                           >
-                            {log.title}
-                          </h3>
-                          <p className="mt-1 text-sm leading-relaxed text-stone-700">{log.note}</p>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-stone-600">
-                            <span>
-                              ผู้บันทึก: <strong>{log.by}</strong>
-                            </span>
-                            <span
-                              className={`inline-flex items-center gap-1 font-bold ${
-                                log.isPublic ? 'text-emerald-800' : 'text-rose-700'
-                              }`}
-                            >
-                              {log.isPublic ? (
-                                <>
-                                  <Eye className="h-3.5 w-3.5" />
-                                  <span>เปิดเผย</span>
-                                </>
-                              ) : (
-                                <>
-                                  <EyeOff className="h-3.5 w-3.5" />
-                                  <span>ส่วนตัว</span>
-                                </>
-                              )}
-                            </span>
-                          </div>
+                            สิทธิ์การแชร์: {visibilityMeta.shortLabel}
+                          </span>
+                          <span className="rounded-md bg-white border border-stone-200 px-2 py-0.5 text-[11px] font-bold text-emerald-900">
+                            ความคืบหน้า {progressPercent}%
+                          </span>
+                        </div>
+                        <div className="text-xs font-semibold text-stone-600">
+                          เจ้าของแปลง: <strong className="text-stone-900">{plot.ownerName}</strong> • พันธุ์ข้าว:{' '}
+                          <strong className="text-emerald-900">{varietyLabel}</strong> • เนื้อที่:{' '}
+                          {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.
+                        </div>
+                      </div>
+                      <span className="mt-1 shrink-0 text-stone-500">
+                        {isFolderOpen ? (
+                          <ChevronDown className="h-5 w-5" />
+                        ) : (
+                          <ChevronRight className="h-5 w-5" />
+                        )}
+                      </span>
+                    </button>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-200/70">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Link
+                          href={`/?plotId=${plot.id}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
+                        >
+                          <MapPin className="h-3.5 w-3.5 text-emerald-800" />
+                          <span>ดูบนแผนที่ & GPS</span>
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStarredPlotIds((prev) =>
+                              prev.includes(plot.id)
+                                ? prev.filter((id) => id !== plot.id)
+                                : [...prev, plot.id]
+                            );
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                            isStarredPlot
+                              ? 'border-amber-400 bg-amber-100 text-amber-950'
+                              : 'border-stone-200 bg-white text-stone-600 hover:bg-amber-50'
+                          }`}
+                        >
+                          <Star
+                            className={`h-3.5 w-3.5 ${
+                              isStarredPlot ? 'fill-amber-500 text-amber-600' : 'text-stone-400'
+                            }`}
+                          />
+                          <span>{isStarredPlot ? 'ติดดาวแล้ว' : 'ติดดาว'}</span>
+                        </button>
+                        <Lock className="h-3.5 w-3.5 text-emerald-800" />
+                        <select
+                          aria-label={`ระดับสิทธิ์การแชร์ของ ${plot.name}`}
+                          disabled={!isPlotOwnerOrAdmin}
+                          value={visibilityMode}
+                          onChange={(e) =>
+                            handleChangePlotVisibility(
+                              e.target.value as CanonicalVisibilityMode,
+                              plot.id
+                            )
+                          }
+                          className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-bold text-stone-900 disabled:opacity-55"
+                        >
+                          <option value="PRIVATE">
+                            {HISTORY_VISIBILITY_META.PRIVATE.label}
+                          </option>
+                          <option value="GROUP_ONLY">
+                            {HISTORY_VISIBILITY_META.GROUP_ONLY.label}
+                          </option>
+                          <option value="PUBLIC">
+                            {HISTORY_VISIBILITY_META.PUBLIC.label}
+                          </option>
+                        </select>
+                      </div>
+
+                      {isPlotOwnerOrAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenFolderPlots((prev) => ({ ...prev, [plot.id]: true }));
+                            setOpenAddPlotId(isAddOpenForThisPlot ? null : plot.id);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-900"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>เพิ่มบันทึกในแปลงนี้</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {isFolderOpen && (
+                    <div className="p-5 sm:p-6 space-y-4">
+
+                  {/* กรณีถูกจำกัดสิทธิ์ตามระดับ PRIVATE / GROUP_ONLY */}
+                  {isPlotLockedByPrivacy ? (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50/75 p-4 flex items-start gap-3 text-sm text-amber-950">
+                      <ShieldCheck className="h-5 w-5 shrink-0 text-amber-700 mt-0.5" />
+                      <div>
+                        <div className="font-bold">
+                          บันทึกของแปลงนี้ถูกตั้งค่าเป็น &ldquo;{visibilityMeta.label}&rdquo;
+                        </div>
+                        <p className="mt-0.5 text-xs text-amber-900">
+                          {visibilityMeta.description}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {/* แถบความคืบหน้าของแปลงนี้ */}
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-stone-900">
+                            ความคืบหน้าของแปลงนี้: ทำเสร็จแล้ว{' '}
+                            <strong className="text-emerald-800">{doneCount}</strong> รายการ • ยังไม่เสร็จ{' '}
+                            <strong className="text-amber-800">{todoCount}</strong> รายการ
+                          </span>
+                          <span className="font-heading text-sm font-extrabold text-emerald-900">
+                            {progressPercent}%
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-white border border-emerald-200">
+                          <div
+                            className="h-full rounded-full bg-emerald-700 transition-all duration-300"
+                            style={{ width: `${progressPercent}%` }}
+                          />
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        {log.photoUrl && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setLightboxPhoto({
-                                url: log.photoUrl!,
-                                title: log.title,
-                                meta: `${log.stage} • วันที่ ${log.date}`,
-                              })
-                            }
-                            className="overflow-hidden rounded-lg border border-stone-300"
-                          >
-                            <img
-                              src={log.photoUrl}
-                              alt={log.title}
-                              className="h-14 w-20 object-cover"
-                            />
-                          </button>
-                        )}
-                        {hasEditPermission && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleSingleLogVisibility(log)}
-                            className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100"
-                          >
-                            {log.isPublic ? 'ตั้งเป็นส่วนตัว' : 'เปิดเผย'}
-                          </button>
+                      {/* ฟอร์มเพิ่มบันทึกสำหรับแปลงนี้ */}
+                      {isPlotOwnerOrAdmin && isAddOpenForThisPlot && (
+                        <form
+                          onSubmit={(e) => onSubmitLogForPlot(e, plot.id)}
+                          className="rounded-xl border-2 border-emerald-200 bg-emerald-50/40 p-4 space-y-3 text-sm"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-emerald-950">
+                              เพิ่มรายการกิจกรรมการทำนาลงใน {plot.name}:
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {QUICK_ACTIVITY_TEMPLATES.map((tpl) => (
+                                <button
+                                  key={tpl.label}
+                                  type="button"
+                                  onClick={() => applyQuickTemplate(plot.id, tpl)}
+                                  className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-bold text-stone-800 hover:border-emerald-700 hover:bg-emerald-50"
+                                >
+                                  {tpl.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                            <div className="sm:col-span-5">
+                              <label className="block font-bold text-stone-800 mb-1">
+                                ระยะการเพาะปลูก
+                              </label>
+                              <select
+                                value={newLogStage}
+                                onChange={(e) => setNewLogStage(e.target.value)}
+                                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold"
+                              >
+                                <option value="ระยะเตรียมดินและเพาะกล้า">1. ระยะเตรียมดินและเพาะกล้า</option>
+                                <option value="ระยะปักดำ">2. ระยะปักดำ / หว่านเมล็ดพันธุ์</option>
+                                <option value="ระยะแตกกอ">3. ระยะแตกกอและบำรุงต้นข้าว</option>
+                                <option value="ระยะตั้งท้องและออกรวง">4. ระยะตั้งท้อง ออกรวง และตัดพันธุ์ปน</option>
+                                <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">5. ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
+                              </select>
+                            </div>
+                            <div className="sm:col-span-3">
+                              <label className="block font-bold text-stone-800 mb-1">วันที่</label>
+                              <input
+                                type="date"
+                                value={newLogDate}
+                                onChange={(e) => setNewLogDate(e.target.value)}
+                                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
+                              />
+                            </div>
+                            <div className="sm:col-span-4 flex items-end pb-1">
+                              <label className="flex cursor-pointer items-center gap-2 font-bold text-emerald-950">
+                                <input
+                                  type="checkbox"
+                                  checked={newLogDone}
+                                  onChange={(e) => setNewLogDone(e.target.checked)}
+                                  className="h-5 w-5 accent-emerald-800"
+                                />
+                                <span>ติ๊กว่าทำเสร็จแล้ว</span>
+                              </label>
+                            </div>
+                          </div>
+
+                          <input
+                            type="text"
+                            required
+                            value={newLogTitle}
+                            onChange={(e) => setNewLogTitle(e.target.value)}
+                            placeholder="ชื่อกิจกรรม เช่น ใส่ปุ๋ยรับท้อง / ถอนพันธุ์ปนครั้งที่ 2..."
+                            className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm"
+                          />
+                          <input
+                            type="text"
+                            value={newLogNote}
+                            onChange={(e) => setNewLogNote(e.target.value)}
+                            placeholder="หมายเหตุหรือรายละเอียดเพิ่มเติม..."
+                            className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm"
+                          />
+
+                          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100">
+                                <Camera className="h-4 w-4 text-emerald-800" />
+                                <span>แนบรูปภาพ</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={handlePhotoUpload}
+                                  className="hidden"
+                                />
+                              </label>
+                              <label className="flex cursor-pointer items-center gap-1.5 text-xs font-bold text-stone-700">
+                                <input
+                                  type="checkbox"
+                                  checked={newLogIsPublic}
+                                  onChange={(e) => setNewLogIsPublic(e.target.checked)}
+                                  className="h-4 w-4 accent-emerald-800"
+                                />
+                                <span>เปิดเผยรายการนี้ตามสิทธิ์แปลงนา</span>
+                              </label>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setOpenAddPlotId(null)}
+                                className="rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-bold text-stone-700"
+                              >
+                                ยกเลิก
+                              </button>
+                              <button
+                                type="submit"
+                                className="rounded-lg bg-emerald-800 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-900"
+                              >
+                                บันทึกรายการ
+                              </button>
+                            </div>
+                          </div>
+                        </form>
+                      )}
+
+                      {/* รายการเช็กลิสต์ของแปลงนี้ */}
+                      <div className="space-y-2.5">
+                        {displayedLogs.length === 0 ? (
+                          <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-6 text-center text-sm text-stone-600">
+                            ไม่พบรายการบันทึกในหมวดที่เลือกสำหรับแปลงนี้
+                          </div>
+                        ) : (
+                          displayedLogs.map((log) => (
+                            <div
+                              key={log.id}
+                              className={`rounded-xl border p-3.5 transition ${
+                                log.done
+                                  ? 'border-emerald-200 bg-emerald-50/35'
+                                  : 'border-amber-300 bg-amber-50/50'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="flex items-start gap-3 flex-1 min-w-0">
+                                  <button
+                                    type="button"
+                                    disabled={!isPlotOwnerOrAdmin}
+                                    onClick={() => handleToggleLogDone(log.id)}
+                                    className="mt-0.5 shrink-0 transition active:scale-95 disabled:opacity-50"
+                                    title={
+                                      log.done
+                                        ? 'ติ๊กออกเพื่อเปลี่ยนเป็นยังไม่เสร็จ'
+                                        : 'ติ๊กถูกเมื่อทำเสร็จแล้ว'
+                                    }
+                                  >
+                                    {log.done ? (
+                                      <CheckSquare className="h-6 w-6 text-emerald-700" />
+                                    ) : (
+                                      <Square className="h-6 w-6 text-amber-600" />
+                                    )}
+                                  </button>
+
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span
+                                        className={`rounded-lg px-2.5 py-0.5 text-xs font-bold ${
+                                          log.done
+                                            ? 'bg-emerald-700 text-white'
+                                            : 'bg-amber-600 text-white'
+                                        }`}
+                                      >
+                                        {log.done ? 'ทำเสร็จแล้ว' : 'ยังไม่เสร็จ'}
+                                      </span>
+                                      <span className="rounded-lg bg-white border border-stone-200 px-2.5 py-0.5 text-xs font-bold text-emerald-900">
+                                        {log.stage}
+                                      </span>
+                                      <span className="font-mono text-xs text-stone-600">
+                                        {log.date}
+                                      </span>
+                                    </div>
+
+                                    <h3
+                                      className={`mt-1.5 font-heading text-sm font-bold ${
+                                        log.done ? 'text-stone-800' : 'text-stone-950'
+                                      }`}
+                                    >
+                                      {log.title}
+                                    </h3>
+                                    <p className="mt-0.5 text-xs leading-relaxed text-stone-700">
+                                      {log.note}
+                                    </p>
+                                    <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-stone-600">
+                                      <span>
+                                        ผู้บันทึก: <strong>{log.by}</strong>
+                                      </span>
+                                      <span
+                                        className={`inline-flex items-center gap-1 font-bold ${
+                                          log.isPublic ? 'text-emerald-800' : 'text-rose-700'
+                                        }`}
+                                      >
+                                        {log.isPublic ? (
+                                          <>
+                                            <Eye className="h-3.5 w-3.5" />
+                                            <span>เปิดเผยตามสิทธิ์แปลง</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <EyeOff className="h-3.5 w-3.5" />
+                                            <span>ส่วนตัวเฉพาะเจ้าของแปลง</span>
+                                          </>
+                                        )}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  {log.photoUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setLightboxPhoto({
+                                          url: log.photoUrl!,
+                                          title: log.title,
+                                          meta: `${plot.name} • ${log.stage} • วันที่ ${log.date}`,
+                                        })
+                                      }
+                                      className="overflow-hidden rounded-lg border border-stone-300"
+                                    >
+                                      <img
+                                        src={log.photoUrl}
+                                        alt={log.title}
+                                        className="h-14 w-20 object-cover"
+                                      />
+                                    </button>
+                                  )}
+                                  {isPlotOwnerOrAdmin && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleToggleSingleLogVisibility(log)}
+                                        className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                                      >
+                                        {log.isPublic ? 'ซ่อนเป็นส่วนตัว' : 'เปิดเผย'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setConfirmDeleteLog({ id: log.id, title: log.title })
+                                        }
+                                        className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                        <span>ลบ</span>
+                                      </button>
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReportingLog({ log, plotName: plot.name });
+                                      setLogReportDetail('');
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                                  >
+                                    <AlertTriangle className="h-3.5 w-3.5" />
+                                    <span>รายงาน</span>
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ))
                         )}
                       </div>
+                    </>
+                  )}
                     </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </section>
+                  )}
+                </section>
+              );
+            })}
+          </div>
 
-          {/* ฝั่งขวา 4 คอลัมน์: อัลบั้ม 4 ระยะ + คลังองค์ความรู้ */}
+          {/* ฝั่งขวา 4 คอลัมน์: คำอธิบายสิทธิ์ 3 ระดับ + ภาพ 4 ระยะ + คลังความรู้ */}
           <aside className="space-y-6 lg:col-span-4">
+            <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-2.5 text-xs">
+              <h2 className="font-heading text-base font-bold text-stone-950">
+                สิทธิ์การแชร์บันทึกการทำนา 3 ระดับ
+              </h2>
+              <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-2.5">
+                <strong className="text-rose-900">1. ส่วนตัว (PRIVATE):</strong>{' '}
+                <span className="text-stone-700">{HISTORY_VISIBILITY_META.PRIVATE.description}</span>
+              </div>
+              <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5">
+                <strong className="text-amber-950">2. เฉพาะกลุ่ม (GROUP_ONLY):</strong>{' '}
+                <span className="text-stone-700">{HISTORY_VISIBILITY_META.GROUP_ONLY.description}</span>
+              </div>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5">
+                <strong className="text-emerald-950">3. สาธารณะ (PUBLIC):</strong>{' '}
+                <span className="text-stone-700">{HISTORY_VISIBILITY_META.PUBLIC.description}</span>
+              </div>
+            </section>
+
             <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3">
               <h2 className="font-heading text-base font-bold text-stone-950">
                 ภาพถ่ายหลักฐาน 4 ระยะสำคัญ
@@ -654,8 +1073,8 @@ export default function FarmingChecklistsPage() {
                     onClick={() =>
                       setLightboxPhoto({
                         url: item.url,
-                        title: `${item.label} — ${selectedPlot.name}`,
-                        meta: `เจ้าของแปลง: ${selectedPlot.ownerName}`,
+                        title: item.label,
+                        meta: 'ภาพมาตรฐานประกอบการบันทึกกิจกรรมการทำนา บ้านทุ่งล้อม ม.9',
                       })
                     }
                     className="overflow-hidden rounded-lg border border-stone-200 bg-stone-50 text-left hover:border-emerald-700"
@@ -752,6 +1171,130 @@ export default function FarmingChecklistsPage() {
               <div className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-950">
                 {lightboxPhoto.meta}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {reportingLog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4"
+          onClick={() => setReportingLog(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-stone-200 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-5 w-5 text-amber-700" />
+                <h3 className="font-heading text-base font-bold text-stone-950">
+                  รายงานบันทึกการทำนา
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReportingLog(null)}
+                className="rounded-md p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={onSubmitLogReport} className="space-y-3 text-xs">
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-3 space-y-1">
+                <div className="font-bold text-stone-900">{reportingLog.log.title}</div>
+                <div>แปลง: {reportingLog.plotName} • ผู้บันทึก: {reportingLog.log.by}</div>
+              </div>
+              <div>
+                <label className="block font-bold text-stone-800 mb-1">สาเหตุที่รายงาน:</label>
+                <select
+                  value={logReportReason}
+                  onChange={(e) => setLogReportReason(e.target.value)}
+                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 font-semibold text-stone-900"
+                >
+                  <option value="ข้อมูลบันทึกไม่ตรงความจริง">ข้อมูลบันทึกไม่ตรงความจริง</option>
+                  <option value="เนื้อหาไม่เหมาะสม / สแปม">เนื้อหาไม่เหมาะสม / สแปม</option>
+                  <option value="บันทึกผิดแปลงนา">บันทึกผิดแปลงนา</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-stone-800 mb-1">รายละเอียดเพิ่มเติม:</label>
+                <textarea
+                  rows={3}
+                  value={logReportDetail}
+                  onChange={(e) => setLogReportDetail(e.target.value)}
+                  placeholder="ระบุเหตุผลเพื่อให้แอดมินและสมาชิกกลุ่มตรวจสอบ..."
+                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-stone-900"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setReportingLog(null)}
+                  className="rounded-lg border border-stone-300 bg-white px-3.5 py-2 font-bold text-stone-700"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-amber-700 px-4 py-2 font-bold text-white hover:bg-amber-800"
+                >
+                  ส่งรายงานตรวจสอบ
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {confirmDeleteLog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4"
+          onClick={() => setConfirmDeleteLog(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border-2 border-rose-300 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-5 w-5 text-rose-700" />
+                <h3 className="font-heading text-base font-bold text-stone-950">
+                  แจ้งเตือนยืนยันการลบบันทึก
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteLog(null)}
+                className="rounded-md p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-stone-700 leading-relaxed">
+              ท่านต้องการลบบันทึก <strong>&ldquo;{confirmDeleteLog.title}&rdquo;</strong> ออกจากแปลงนานี้ใช่หรือไม่? (เมื่อลบแล้วไม่สามารถกู้คืนได้)
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDeleteLog(null);
+                  setStatusBanner('ยกเลิกการลบบันทึกแล้ว');
+                }}
+                className="rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-bold text-stone-700"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const id = confirmDeleteLog.id;
+                  setConfirmDeleteLog(null);
+                  await handleDeleteActivityLog(id);
+                }}
+                className="rounded-lg bg-rose-700 px-4 py-2 text-xs font-bold text-white hover:bg-rose-800"
+              >
+                ยืนยันลบ
+              </button>
             </div>
           </div>
         </div>
