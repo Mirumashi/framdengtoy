@@ -18,6 +18,7 @@
 html {
   scroll-behavior: smooth;
   font-size: 16px;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
@@ -27,6 +28,23 @@ body {
   font-size: 15px;
   line-height: 1.65;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Micro-interaction & tactile responsiveness for buttons and links */
+button,
+a,
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+
+button:not(:disabled):active,
+a[role="button"]:not(:disabled):active {
+  transform: scale(0.98);
+  transition: transform 80ms ease-out;
 }
 
 h1,
