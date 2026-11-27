@@ -5,10 +5,14 @@ SQLite Persistence Layer (stdlib sqlite3 + WAL mode + Idempotent Aligned Seeding
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
+import secrets
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -704,6 +708,7 @@ def _row_to_plot(row: sqlite3.Row) -> Dict[str, Any]:
         "manual_size_note": row["manual_size_note"] or "",
         "history_visibility": normalize_visibility_mode_str(row["history_visibility"]),
         "profile_photo": row["profile_photo"] or "",
+        "archived": bool(row["archived"]) if "archived" in row.keys() else False,
     }
 
 
@@ -850,7 +855,8 @@ def init_db(db_path: Optional[Path] = None) -> Path:
                 lock_frame_on_manual_size INTEGER NOT NULL DEFAULT 0,
                 manual_size_note TEXT NOT NULL DEFAULT '',
                 history_visibility TEXT NOT NULL DEFAULT 'PUBLIC',
-                profile_photo TEXT NOT NULL DEFAULT ''
+                profile_photo TEXT NOT NULL DEFAULT '',
+                archived INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS activity_logs (
@@ -956,11 +962,58 @@ def init_db(db_path: Optional[Path] = None) -> Path:
                 rejection_reason TEXT DEFAULT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS user_accounts (
+                user_id TEXT PRIMARY KEY,
+                member_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL DEFAULT '',
+                phone TEXT NOT NULL DEFAULT '',
+                phone_verified INTEGER NOT NULL DEFAULT 0,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'FARMER',
+                role_label TEXT NOT NULL DEFAULT '',
+                avatar_url TEXT NOT NULL DEFAULT '',
+                pending_name TEXT NOT NULL DEFAULT '',
+                pending_avatar_url TEXT NOT NULL DEFAULT '',
+                profile_approval_status TEXT NOT NULL DEFAULT 'APPROVED',
+                profile_approved_by TEXT NOT NULL DEFAULT '',
+                otp_code TEXT NOT NULL DEFAULT '',
+                otp_purpose TEXT NOT NULL DEFAULT '',
+                auth_provider TEXT NOT NULL DEFAULT 'STANDARD',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS plot_edit_history (
+                history_id TEXT PRIMARY KEY,
+                plot_id TEXT NOT NULL,
+                snapshot_json TEXT NOT NULL,
+                edited_by TEXT NOT NULL,
+                edited_by_role TEXT NOT NULL DEFAULT '',
+                change_summary TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS activity_log_share_requests (
+                id TEXT PRIMARY KEY,
+                log_id TEXT NOT NULL REFERENCES activity_logs(id) ON DELETE CASCADE,
+                sender_member_id TEXT NOT NULL,
+                sender_name TEXT NOT NULL,
+                recipient_member_id TEXT NOT NULL,
+                recipient_name TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                created_at TEXT NOT NULL,
+                responded_at TEXT DEFAULT NULL,
+                UNIQUE(log_id, recipient_member_id)
+            );
+
             CREATE INDEX IF NOT EXISTS idx_plots_member_id ON plots(member_id);
             CREATE INDEX IF NOT EXISTS idx_logs_plot_id ON activity_logs(plot_id);
             CREATE INDEX IF NOT EXISTS idx_issues_audience ON issue_reports(target_audience);
             CREATE INDEX IF NOT EXISTS idx_pins_status ON service_pins(approval_status);
             CREATE INDEX IF NOT EXISTS idx_rvr_status ON rice_variety_requests(status);
+            CREATE INDEX IF NOT EXISTS idx_plot_edit_history_plot_id ON plot_edit_history(plot_id);
+            CREATE INDEX IF NOT EXISTS idx_share_requests_recipient ON activity_log_share_requests(recipient_member_id, status);
             """
         )
 
@@ -973,6 +1026,10 @@ def init_db(db_path: Optional[Path] = None) -> Path:
             conn.execute(
                 "ALTER TABLE issue_reports ADD COLUMN replies_json TEXT NOT NULL DEFAULT '[]'"
             )
+
+        plot_cols = {r["name"] for r in conn.execute("PRAGMA table_info(plots)").fetchall()}
+        if "archived" not in plot_cols:
+            conn.execute("ALTER TABLE plots ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
 
         if conn.execute("SELECT COUNT(*) FROM plots").fetchone()[0] == 0:
             for item in SEED_PLOTS:
@@ -997,6 +1054,10 @@ def init_db(db_path: Optional[Path] = None) -> Path:
         if conn.execute("SELECT COUNT(*) FROM rice_variety_requests").fetchone()[0] == 0:
             for item in SEED_RICE_VARIETY_REQUESTS:
                 _insert_rice_variety_request_with_conn(conn, item)
+
+        if conn.execute("SELECT COUNT(*) FROM user_accounts").fetchone()[0] == 0:
+            for item in SEED_USER_ACCOUNTS:
+                _insert_user_account_with_conn(conn, item)
 
     return target
 
@@ -1028,6 +1089,7 @@ def _insert_plot_with_conn(conn: sqlite3.Connection, data: Dict[str, Any]) -> Di
         "manual_size_note": data.get("manual_size_note", "") or "",
         "history_visibility": normalize_visibility_mode_str(data.get("history_visibility")),
         "profile_photo": data.get("profile_photo", "") or "",
+        "archived": bool(data.get("archived", False)),
     }
     conn.execute(
         """
@@ -1035,8 +1097,8 @@ def _insert_plot_with_conn(conn: sqlite3.Connection, data: Dict[str, Any]) -> Di
             id, member_id, user_id, owner_name, owner_role, name, rice_variety,
             color, stroke_color, fill_opacity, start_date, rai, ngan, wah,
             decimal_rai, area_sqm, points_json, lock_frame_on_manual_size,
-            manual_size_note, history_visibility, profile_photo
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            manual_size_note, history_visibility, profile_photo, archived
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             record["id"],
@@ -1060,6 +1122,7 @@ def _insert_plot_with_conn(conn: sqlite3.Connection, data: Dict[str, Any]) -> Di
             record["manual_size_note"],
             record["history_visibility"],
             record["profile_photo"],
+            1 if record["archived"] else 0,
         ),
     )
     return record
@@ -1336,14 +1399,15 @@ def _insert_rice_variety_request_with_conn(
 
 # --- Plots ---
 
-def list_plots(member_id: Optional[str] = None, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+def list_plots(member_id: Optional[str] = None, include_archived: bool = False, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
     with get_conn(db_path) as conn:
+        archive_clause = "" if include_archived else " AND archived = 0"
         if member_id:
             rows = conn.execute(
-                "SELECT * FROM plots WHERE member_id = ? ORDER BY rowid ASC", (member_id,)
+                f"SELECT * FROM plots WHERE member_id = ?{archive_clause} ORDER BY rowid ASC", (member_id,)
             ).fetchall()
         else:
-            rows = conn.execute("SELECT * FROM plots ORDER BY rowid ASC").fetchall()
+            rows = conn.execute(f"SELECT * FROM plots WHERE 1=1{archive_clause} ORDER BY rowid ASC").fetchall()
         return [_row_to_plot(r) for r in rows]
 
 
@@ -1369,6 +1433,8 @@ def update_plot(plot_id: str, fields: Dict[str, Any], db_path: Optional[Path] = 
             mapped[k] = 1 if v else 0
         elif k == "history_visibility":
             mapped[k] = normalize_visibility_mode_str(v)
+        elif k == "archived":
+            mapped[k] = 1 if v else 0
         else:
             mapped[k] = v
 
@@ -1378,6 +1444,99 @@ def update_plot(plot_id: str, fields: Dict[str, Any], db_path: Optional[Path] = 
         conn.execute(f"UPDATE plots SET {set_clause} WHERE id = ?", values)
         row = conn.execute("SELECT * FROM plots WHERE id = ?", (plot_id,)).fetchone()
         return _row_to_plot(row) if row else None
+
+
+def insert_plot_edit_history(
+    history_id: str,
+    plot_id: str,
+    snapshot: Dict[str, Any],
+    edited_by: str,
+    edited_by_role: str,
+    change_summary: str,
+    created_at: str,
+    db_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO plot_edit_history (
+                history_id, plot_id, snapshot_json, edited_by, edited_by_role, change_summary, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                history_id,
+                plot_id,
+                json.dumps(snapshot, ensure_ascii=False),
+                edited_by,
+                edited_by_role,
+                change_summary,
+                created_at,
+            ),
+        )
+    return {
+        "history_id": history_id,
+        "plot_id": plot_id,
+        "snapshot": snapshot,
+        "edited_by": edited_by,
+        "edited_by_role": edited_by_role,
+        "change_summary": change_summary,
+        "created_at": created_at,
+    }
+
+
+def list_plot_edit_history(
+    plot_id: str, limit: int = 25, db_path: Optional[Path] = None
+) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT history_id, plot_id, snapshot_json, edited_by, edited_by_role, change_summary, created_at
+            FROM plot_edit_history
+            WHERE plot_id = ?
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (plot_id, limit),
+        ).fetchall()
+    result: List[Dict[str, Any]] = []
+    for r in rows:
+        result.append(
+            {
+                "history_id": r["history_id"],
+                "plot_id": r["plot_id"],
+                "snapshot": json.loads(r["snapshot_json"] or "{}"),
+                "edited_by": r["edited_by"],
+                "edited_by_role": r["edited_by_role"],
+                "change_summary": r["change_summary"],
+                "created_at": r["created_at"],
+            }
+        )
+    return result
+
+
+def get_plot_edit_history_entry(
+    plot_id: str, history_id: str, db_path: Optional[Path] = None
+) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT history_id, plot_id, snapshot_json, edited_by, edited_by_role, change_summary, created_at
+            FROM plot_edit_history
+            WHERE plot_id = ? AND history_id = ?
+            """,
+            (plot_id, history_id),
+        ).fetchone()
+    if not row:
+        return None
+    return {
+        "history_id": row["history_id"],
+        "plot_id": row["plot_id"],
+        "snapshot": json.loads(row["snapshot_json"] or "{}"),
+        "edited_by": row["edited_by"],
+        "edited_by_role": row["edited_by_role"],
+        "change_summary": row["change_summary"],
+        "created_at": row["created_at"],
+    }
 
 
 # --- Activity Logs ---
@@ -1444,6 +1603,75 @@ def delete_activity_log(log_id: str, db_path: Optional[Path] = None) -> bool:
     with get_conn(db_path) as conn:
         cur = conn.execute("DELETE FROM activity_logs WHERE id = ?", (log_id,))
         return cur.rowcount > 0
+
+
+def find_share_recipient(identifier: str, db_path: Optional[Path] = None) -> Optional[Dict[str, str]]:
+    value = (identifier or "").strip()
+    if not value:
+        return None
+    row = find_user_row_by_identifier(value, db_path)
+    if not row:
+        return None
+    return {"user_id": row["user_id"], "member_id": row["member_id"], "name": row["name"], "email": row["email"] or ""}
+
+
+def create_activity_log_share_request(data: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """INSERT INTO activity_log_share_requests
+            (id, log_id, sender_member_id, sender_name, recipient_member_id, recipient_name, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?)
+            ON CONFLICT(log_id, recipient_member_id) DO UPDATE SET
+              id = excluded.id, sender_member_id = excluded.sender_member_id,
+              sender_name = excluded.sender_name, recipient_name = excluded.recipient_name,
+              status = 'PENDING', created_at = excluded.created_at, responded_at = NULL""",
+            (data["id"], data["log_id"], data["sender_member_id"], data["sender_name"],
+             data["recipient_member_id"], data["recipient_name"], data["created_at"]),
+        )
+        row = conn.execute(
+            "SELECT * FROM activity_log_share_requests WHERE log_id = ? AND recipient_member_id = ?",
+            (data["log_id"], data["recipient_member_id"]),
+        ).fetchone()
+        return dict(row)
+
+
+def list_activity_log_share_requests(recipient_member_id: str, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """SELECT r.*, l.date, l.stage, l.title, l.note, l.done, l.photo_url,
+                      l.by AS log_by, p.name AS plot_name
+               FROM activity_log_share_requests r
+               JOIN activity_logs l ON l.id = r.log_id
+               JOIN plots p ON p.id = l.plot_id
+               WHERE r.recipient_member_id = ? AND r.status IN ('PENDING', 'ACCEPTED')
+               ORDER BY r.created_at DESC""",
+            (recipient_member_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_activity_log_share_request(request_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM activity_log_share_requests WHERE id = ?", (request_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def respond_activity_log_share_request(request_id: str, decision: str, responded_at: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        conn.execute(
+            "UPDATE activity_log_share_requests SET status = ?, responded_at = ? WHERE id = ? AND status = 'PENDING'",
+            (decision, responded_at, request_id),
+        )
+        row = conn.execute(
+            """SELECT r.*, l.date, l.stage, l.title, l.note, l.done, l.photo_url,
+                      l.by AS log_by, p.name AS plot_name
+               FROM activity_log_share_requests r
+               JOIN activity_logs l ON l.id = r.log_id
+               JOIN plots p ON p.id = l.plot_id
+               WHERE r.id = ?""",
+            (request_id,),
+        ).fetchone()
+        return dict(row) if row else None
 
 
 # --- Issue Reports ---
@@ -1629,3 +1857,348 @@ def update_rice_variety_request(
             "SELECT * FROM rice_variety_requests WHERE id = ?", (req_id,)
         ).fetchone()
         return _row_to_rice_variety_request(row) if row else None
+
+
+# =============================================================================
+# User Accounts, Profile Approval & Phone OTP Persistence
+# =============================================================================
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def hash_password(password: str, salt: Optional[str] = None) -> str:
+    use_salt = salt or secrets.token_hex(8)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        use_salt.encode("utf-8"),
+        120_000,
+    ).hex()
+    return f"{use_salt}${digest}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    if "$" not in stored_hash:
+        return False
+    salt, expected = stored_hash.split("$", 1)
+    candidate = hash_password(password, salt).split("$", 1)[1]
+    return secrets.compare_digest(candidate, expected)
+
+
+def normalize_phone_digits(raw: str) -> str:
+    return re.sub(r"\D+", "", raw or "")
+
+
+SEED_USER_ACCOUNTS: List[Dict[str, Any]] = [
+    {
+        "user_id": "U-01",
+        "member_id": "M-101",
+        "name": "นายอานุก (ประธานกลุ่ม)",
+        "email": "anuk@thunglom.org",
+        "phone": "081-234-5601",
+        "phone_verified": True,
+        "password": "password123",
+        "role": "PRESIDENT",
+        "role_label": "ประธานกลุ่มเมล็ดพันธุ์ข้าว",
+        "auth_provider": "STANDARD",
+    },
+    {
+        "user_id": "U-03",
+        "member_id": "M-103",
+        "name": "นายวัชรา เดชอุปการ (รองประธานกลุ่ม)",
+        "email": "watchara@thunglom.org",
+        "phone": "081-234-5602",
+        "phone_verified": True,
+        "password": "password123",
+        "role": "VICE_PRESIDENT",
+        "role_label": "รองประธานกลุ่มเมล็ดพันธุ์ข้าว",
+        "auth_provider": "STANDARD",
+    },
+    {
+        "user_id": "U-04",
+        "member_id": "M-104",
+        "name": "นายสมศักดิ์ รักนา (สมาชิกองค์กร ม.9)",
+        "email": "member@thunglom.org",
+        "phone": "089-411-1001",
+        "phone_verified": True,
+        "password": "password123",
+        "role": "MEMBER",
+        "role_label": "สมาชิกองค์กร",
+        "auth_provider": "STANDARD",
+    },
+    {
+        "user_id": "U-02",
+        "member_id": "M-102",
+        "name": "นางสาวดวงใจ ทุ่งล้อม (เกษตรกรเครือข่าย)",
+        "email": "farmer1@thunglom.org",
+        "phone": "086-511-2001",
+        "phone_verified": True,
+        "password": "password123",
+        "role": "FARMER",
+        "role_label": "เกษตรกรเครือข่าย",
+        "auth_provider": "STANDARD",
+    },
+    {
+        "user_id": "U-00",
+        "member_id": "M-000",
+        "name": "แอดมินส่วนกลาง (ผู้ดูแลระบบสารสนเทศ)",
+        "email": "admin@thunglom.org",
+        "phone": "081-100-9900",
+        "phone_verified": True,
+        "password": "password123",
+        "role": "ADMIN",
+        "role_label": "แอดมินดูแลระบบ",
+        "auth_provider": "STANDARD",
+    },
+]
+
+
+def _row_to_user_account(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "user_id": row["user_id"],
+        "member_id": row["member_id"],
+        "name": row["name"],
+        "email": row["email"] or "",
+        "phone": row["phone"] or "",
+        "phone_verified": bool(row["phone_verified"]),
+        "role": row["role"],
+        "role_label": row["role_label"] or "",
+        "avatar_url": row["avatar_url"] or "",
+        "pending_name": row["pending_name"] or "",
+        "pending_avatar_url": row["pending_avatar_url"] or "",
+        "profile_approval_status": row["profile_approval_status"] or "APPROVED",
+        "profile_approved_by": row["profile_approved_by"] or "",
+        "auth_provider": row["auth_provider"] or "STANDARD",
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def _insert_user_account_with_conn(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[str, Any]:
+    now = _utc_now_iso()
+    pw_hash = data.get("password_hash") or hash_password(data.get("password", "password123"))
+    conn.execute(
+        """
+        INSERT INTO user_accounts (
+            user_id, member_id, name, email, phone, phone_verified,
+            password_hash, role, role_label, avatar_url,
+            pending_name, pending_avatar_url, profile_approval_status, profile_approved_by,
+            otp_code, otp_purpose, auth_provider, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            data["user_id"],
+            data["member_id"],
+            data["name"],
+            (data.get("email") or "").strip().lower(),
+            (data.get("phone") or "").strip(),
+            1 if data.get("phone_verified") else 0,
+            pw_hash,
+            data.get("role", "FARMER"),
+            data.get("role_label", "เกษตรกรเครือข่าย"),
+            data.get("avatar_url", ""),
+            "",
+            "",
+            "APPROVED",
+            "",
+            "",
+            "",
+            data.get("auth_provider", "STANDARD"),
+            now,
+            now,
+        ),
+    )
+    row = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (data["user_id"],)).fetchone()
+    assert row is not None
+    return _row_to_user_account(row)
+
+
+def get_user_account(user_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        return _row_to_user_account(row) if row else None
+
+
+def find_user_row_by_identifier(
+    identifier: str, db_path: Optional[Path] = None
+) -> Optional[Dict[str, Any]]:
+    q = (identifier or "").strip()
+    if not q:
+        return None
+    q_lower = q.lower()
+    q_digits = normalize_phone_digits(q)
+    with get_conn(db_path) as conn:
+        rows = conn.execute("SELECT * FROM user_accounts").fetchall()
+        for r in rows:
+            email = (r["email"] or "").strip().lower()
+            name = (r["name"] or "").strip().lower()
+            member_id = (r["member_id"] or "").strip().lower()
+            phone_digits = normalize_phone_digits(r["phone"] or "")
+            if q_lower == email and email:
+                return dict(r)
+            if q_lower == member_id and member_id:
+                return dict(r)
+            if q_lower == name or (len(q_lower) >= 3 and q_lower in name):
+                return dict(r)
+            if q_digits and len(q_digits) >= 9 and phone_digits == q_digits:
+                return dict(r)
+    return None
+
+
+def create_user_account(data: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    with get_conn(db_path) as conn:
+        return _insert_user_account_with_conn(conn, data)
+
+
+def update_user_password(
+    user_id: str, new_password: str, db_path: Optional[Path] = None
+) -> Optional[Dict[str, Any]]:
+    now = _utc_now_iso()
+    pw_hash = hash_password(new_password)
+    with get_conn(db_path) as conn:
+        conn.execute(
+            "UPDATE user_accounts SET password_hash = ?, otp_code = '', otp_purpose = '', updated_at = ? WHERE user_id = ?",
+            (pw_hash, now, user_id),
+        )
+        row = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        return _row_to_user_account(row) if row else None
+
+
+def update_user_contact(
+    user_id: str, phone: Optional[str], email: Optional[str], db_path: Optional[Path] = None
+) -> Optional[Dict[str, Any]]:
+    now = _utc_now_iso()
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            return None
+        next_phone = row["phone"] if phone is None else phone.strip()
+        next_email = row["email"] if email is None else email.strip().lower()
+        phone_changed = normalize_phone_digits(next_phone) != normalize_phone_digits(row["phone"] or "")
+        next_verified = 0 if phone_changed else int(row["phone_verified"])
+        conn.execute(
+            "UPDATE user_accounts SET phone = ?, email = ?, phone_verified = ?, updated_at = ? WHERE user_id = ?",
+            (next_phone, next_email, next_verified, now, user_id),
+        )
+        updated = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        return _row_to_user_account(updated) if updated else None
+
+
+def request_profile_change(
+    user_id: str,
+    pending_name: Optional[str],
+    pending_avatar_url: Optional[str],
+    db_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    now = _utc_now_iso()
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            return None
+        next_pending_name = (pending_name or "").strip() or row["name"]
+        next_pending_avatar = (
+            row["avatar_url"] if pending_avatar_url is None else pending_avatar_url.strip()
+        )
+        conn.execute(
+            """
+            UPDATE user_accounts
+            SET pending_name = ?, pending_avatar_url = ?, profile_approval_status = 'PENDING',
+                profile_approved_by = '', updated_at = ?
+            WHERE user_id = ?
+            """,
+            (next_pending_name, next_pending_avatar, now, user_id),
+        )
+        updated = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        return _row_to_user_account(updated) if updated else None
+
+
+def list_pending_profile_requests(db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM user_accounts WHERE profile_approval_status = 'PENDING' ORDER BY updated_at DESC"
+        ).fetchall()
+        return [_row_to_user_account(r) for r in rows]
+
+
+def list_user_accounts(db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute("SELECT * FROM user_accounts ORDER BY created_at ASC, rowid ASC").fetchall()
+        return [_row_to_user_account(r) for r in rows]
+
+
+def update_user_role(
+    user_id: str, role: str, role_label: str, db_path: Optional[Path] = None
+) -> Optional[Dict[str, Any]]:
+    now = _utc_now_iso()
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            return None
+        conn.execute(
+            "UPDATE user_accounts SET role = ?, role_label = ?, updated_at = ? WHERE user_id = ?",
+            (role, role_label, now, user_id),
+        )
+        updated = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        return _row_to_user_account(updated) if updated else None
+
+
+def approve_profile_change(
+    user_id: str, decision: str, approver_name: str, db_path: Optional[Path] = None
+) -> Optional[Dict[str, Any]]:
+    now = _utc_now_iso()
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            return None
+        if decision == "APPROVED":
+            next_name = (row["pending_name"] or "").strip() or row["name"]
+            next_avatar = row["pending_avatar_url"] if row["pending_avatar_url"] is not None else row["avatar_url"]
+            conn.execute(
+                """
+                UPDATE user_accounts
+                SET name = ?, avatar_url = ?, pending_name = '', pending_avatar_url = '',
+                    profile_approval_status = 'APPROVED', profile_approved_by = ?, updated_at = ?
+                WHERE user_id = ?
+                """,
+                (next_name, next_avatar, approver_name, now, user_id),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE user_accounts
+                SET pending_name = '', pending_avatar_url = '',
+                    profile_approval_status = 'REJECTED', profile_approved_by = ?, updated_at = ?
+                WHERE user_id = ?
+                """,
+                (approver_name, now, user_id),
+            )
+        updated = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        return _row_to_user_account(updated) if updated else None
+
+
+def issue_otp_for_user(
+    user_id: str, purpose: str, db_path: Optional[Path] = None
+) -> Optional[str]:
+    now = _utc_now_iso()
+    otp = f"{secrets.randbelow(900000) + 100000}"
+    with get_conn(db_path) as conn:
+        conn.execute(
+            "UPDATE user_accounts SET otp_code = ?, otp_purpose = ?, updated_at = ? WHERE user_id = ?",
+            (otp, purpose, now, user_id),
+        )
+    return otp
+
+
+def verify_reset_otp_and_change_password(
+    user_id: str, otp_code: str, new_password: str, db_path: Optional[Path] = None
+) -> tuple[bool, Optional[Dict[str, Any]]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            return False, None
+        expected = (row["otp_code"] or "").strip()
+        if not expected or expected != (otp_code or "").strip() or row["otp_purpose"] != "RESET_PASSWORD":
+            return False, _row_to_user_account(row)
+    updated = update_user_password(user_id, new_password, db_path)
+    return True, updated

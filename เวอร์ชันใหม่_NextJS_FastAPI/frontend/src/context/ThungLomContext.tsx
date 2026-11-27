@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   ActorSession,
@@ -24,6 +24,7 @@ import {
   PIN_APPROVAL_STATUS_LABEL,
   PIN_CATEGORY_META,
   PinApprovalStatus,
+  PlotEditHistoryEntry,
   RiceVariety,
   RiceVarietyRequest,
   ThungLomApiClient,
@@ -199,7 +200,12 @@ function saveMapVisibilityOverride(issueId: string, visibility: MapAlertVisibili
 
 function normalizeStoredIssue(raw: IssueOrSystemFeedbackReport): IssueOrSystemFeedbackReport {
   const workflowStage = normalizeIssueWorkflowStage(raw);
-  const escalationMode: EscalationMode = raw.escalationMode === 'AUTO' ? 'AUTO' : 'MANUAL';
+  const escalationMode: EscalationMode =
+    raw.escalationMode === 'AUTO'
+      ? 'AUTO'
+      : raw.escalationMode === 'NONE'
+      ? 'NONE'
+      : 'MANUAL';
   const escalated = Boolean(raw.escalatedToPresident);
   const memberReviewed =
     raw.memberReviewed !== undefined
@@ -276,8 +282,12 @@ interface ThungLomContextValue {
   }) => Promise<void>;
   handleToggleLockFrame: (locked: boolean) => Promise<void>;
   handleUpdatePlotColor: (color: string) => Promise<void>;
+  plotEditHistoryByPlotId: Record<string, PlotEditHistoryEntry[]>;
+  loadPlotEditHistory: (plotId: string) => Promise<void>;
+  handleRollbackPlot: (plotId: string, historyId: string) => Promise<boolean>;
   handleApprovePlot: (plotId: string, decision: PinApprovalStatus) => void;
   handleChangePlotVisibility: (mode: AnyHistoryVisibilityMode, plotId?: string) => Promise<void>;
+  handleSetPlotArchived: (plotId: string, archived: boolean) => Promise<FarmPlot | undefined>;
   handleToggleSingleLogVisibility: (log: FarmingActivityLog) => Promise<void>;
   handleToggleLogDone: (logId: string) => Promise<void>;
   handleAddActivityLog: (payload: {
@@ -364,9 +374,56 @@ interface ThungLomContextValue {
 
 const ThungLomContext = createContext<ThungLomContextValue | null>(null);
 
+function isSameActorSession(a: ActorSession, b: ActorSession): boolean {
+  return (
+    a.userId === b.userId &&
+    a.memberId === b.memberId &&
+    a.name === b.name &&
+    a.role === b.role &&
+    a.roleLabel === b.roleLabel &&
+    (a.avatarUrl ?? '') === (b.avatarUrl ?? '') &&
+    (a.phone ?? '') === (b.phone ?? '') &&
+    (a.email ?? '') === (b.email ?? '')
+  );
+}
+
+function ThungLomRouteSessionSync({
+  onSyncActor,
+  onHydrated,
+}: {
+  onSyncActor: (session: ActorSession) => void;
+  onHydrated: () => void;
+}) {
+  const pathname = usePathname();
+  const router = useRouter();
+
+  // 2. โหลดเซสชันผู้ใช้งานจาก localStorage และจัดการเส้นทาง /login
+  useEffect(() => {
+    try {
+      const explicitLogout = window.sessionStorage.getItem(EXPLICIT_LOGOUT_SESSION_KEY);
+      const savedSessionRaw = window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+      if (explicitLogout === 'true' && !savedSessionRaw && pathname !== '/login') {
+        router.replace('/login');
+        return;
+      }
+      if (savedSessionRaw) {
+        const parsed = JSON.parse(savedSessionRaw) as ActorSession;
+        if (parsed && parsed.userId && parsed.role) {
+          onSyncActor(parsed);
+        }
+      }
+    } catch {
+      // คงค่าเริ่มต้นหากไม่สามารถอ่าน session ได้
+    } finally {
+      onHydrated();
+    }
+  }, [pathname, router, onSyncActor, onHydrated]);
+
+  return null;
+}
+
 export function ThungLomProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const pathname = usePathname();
 
   const [activeActor, setActiveActor] = useState<ActorSession>(INITIAL_SESSIONS[0]);
   const [plots, setPlots] = useState<FarmPlot[]>(INITIAL_FARM_PLOTS);
@@ -436,27 +493,14 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // 2. โหลดเซสชันผู้ใช้งานจาก localStorage และจัดการเส้นทาง /login
-  useEffect(() => {
-    try {
-      const explicitLogout = window.sessionStorage.getItem(EXPLICIT_LOGOUT_SESSION_KEY);
-      const savedSessionRaw = window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
-      if (explicitLogout === 'true' && !savedSessionRaw && pathname !== '/login') {
-        router.replace('/login');
-        return;
-      }
-      if (savedSessionRaw) {
-        const parsed = JSON.parse(savedSessionRaw) as ActorSession;
-        if (parsed && parsed.userId && parsed.role) {
-          setActiveActor(parsed);
-        }
-      }
-    } catch {
-      // คงค่าเริ่มต้นหากไม่สามารถอ่าน session ได้
-    } finally {
-      setSessionHydrated(true);
-    }
-  }, [pathname, router]);
+  // 2. callback สำหรับซิงค์เซสชันจาก localStorage โดยไม่สร้างอ็อบเจกต์ activeActor ซ้ำหากข้อมูลเดิม
+  const syncActorFromStorage = useCallback((parsed: ActorSession) => {
+    setActiveActor((prev) => (isSameActorSession(prev, parsed) ? prev : parsed));
+  }, []);
+
+  const markSessionHydrated = useCallback(() => {
+    setSessionHydrated((prev) => (prev ? prev : true));
+  }, []);
 
   // 3. ซิงค์ข้อมูลหลักทั้งหมดจาก FastAPI Backend เมื่อเริ่มต้น
   useEffect(() => {
@@ -608,8 +652,45 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     [activeActor, selectedPlot]
   );
 
+  const [plotEditHistoryByPlotId, setPlotEditHistoryByPlotId] = useState<
+    Record<string, PlotEditHistoryEntry[]>
+  >({});
+
+  const loadPlotEditHistory = async (plotId: string) => {
+    if (!plotId) return;
+    const entries = await apiClient.listPlotEditHistory(plotId);
+    setPlotEditHistoryByPlotId((prev) => ({
+      ...prev,
+      [plotId]: entries,
+    }));
+  };
+
+  useEffect(() => {
+    if (selectedPlot?.id) {
+      void loadPlotEditHistory(selectedPlot.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPlot?.id]);
+
+  const handleRollbackPlot = async (plotId: string, historyId: string): Promise<boolean> => {
+    const targetPlot = plots.find((p) => p.id === plotId);
+    if (!targetPlot || !canManagePlot(activeActor, targetPlot)) {
+      setStatusBanner('เฉพาะเจ้าของแปลงนา หรือสมาชิกกลุ่มขึ้นไปเท่านั้นที่ย้อนกลับประวัติแปลงนาได้');
+      return false;
+    }
+    const res = await apiClient.rollbackFarmPlot(plotId, historyId, activeActor);
+    if (!res.ok || !res.data) {
+      setStatusBanner(res.errorMessage || 'ไม่สามารถย้อนกลับประวัติแปลงนาได้');
+      return false;
+    }
+    setPlots((prev) => prev.map((p) => (p.id === plotId ? res.data! : p)));
+    await loadPlotEditHistory(plotId);
+    setStatusBanner(`ย้อนกลับข้อมูลแปลง "${res.data.name}" เรียบร้อยแล้ว`);
+    return true;
+  };
+
   const switchActor = (session: ActorSession) => {
-    setActiveActor(session);
+    setActiveActor((prev) => (isSameActorSession(prev, session) ? prev : session));
     const ownPlot = session.memberId
       ? plots.find((p) => p.memberId === session.memberId)
       : undefined;
@@ -1103,6 +1184,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     };
 
     setPlots((prev) => prev.map((p) => (p.id === selectedPlot.id ? updatedPlot : p)));
+    void loadPlotEditHistory(selectedPlot.id);
     setStatusBanner(
       payload.lockFrameOnManualSize
         ? `อัปเดตเนื้อที่แปลง "${selectedPlot.name}" เป็น ${syncResult.rai} ไร่ ${syncResult.ngan} งาน ${syncResult.wah} ตร.ว. (คงกรอบหมุดเดิม • ส่งรอตรวจสอบอนุมัติแล้ว)`
@@ -1136,6 +1218,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
         p.id === selectedPlot.id ? { ...p, ...pendingMeta, color, strokeColor: color } : p
       )
     );
+    void loadPlotEditHistory(selectedPlot.id);
     setStatusBanner(`เปลี่ยนสีสัญลักษณ์ของแปลง "${selectedPlot.name}" แล้ว (ส่งรอตรวจสอบอนุมัติ)`);
   };
 
@@ -1201,6 +1284,25 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
         syncResult.syncedWithBackend ? 'ซิงค์กับฐานข้อมูลแล้ว' : 'บันทึกในสถานะเครื่องลูกข่าย'
       })`
     );
+  };
+
+  const handleSetPlotArchived = async (plotId: string, archived: boolean): Promise<FarmPlot | undefined> => {
+    const target = plots.find((plot) => plot.id === plotId);
+    if (!target || !canManagePlot(activeActor, target)) {
+      setStatusBanner('เฉพาะเจ้าของแฟ้มหรือแอดมินเท่านั้นที่เก็บหรือกู้คืนแฟ้มได้');
+      return undefined;
+    }
+    const result = await apiClient.archiveFarmPlot(plotId, archived, activeActor);
+    if (!result.ok || !result.data) {
+      setStatusBanner(result.errorMessage || 'บันทึกสถานะแฟ้มไม่สำเร็จ');
+      return undefined;
+    }
+    setPlots((previous) => archived
+      ? previous.filter((plot) => plot.id !== plotId)
+      : [...previous.filter((plot) => plot.id !== plotId), normalizeStoredPlot(result.data!)]
+    );
+    setStatusBanner(archived ? `เก็บแฟ้ม "${target.name}" เข้าคลังแล้ว` : `กู้คืนแฟ้ม "${target.name}" แล้ว`);
+    return result.data;
   };
 
   const handleToggleSingleLogVisibility = async (log: FarmingActivityLog) => {
@@ -1601,9 +1703,11 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     }
 
     const forward = options?.forwardToExecutives ?? true;
+    const nextEscalationMode: EscalationMode =
+      options?.escalationMode ?? (forward ? 'MANUAL' : 'NONE');
     const res = await apiClient.escalateIssueToPresident(
       issueId,
-      { forwardToExecutives: forward, escalationMode: options?.escalationMode },
+      { forwardToExecutives: forward, escalationMode: nextEscalationMode },
       activeActor
     );
     if (res.statusCode && res.statusCode >= 400 && res.errorMessage) {
@@ -1619,7 +1723,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
         if (res.ok && res.data) return res.data;
         return {
           ...item,
-          escalationMode: options?.escalationMode ?? item.escalationMode ?? 'MANUAL',
+          escalationMode: nextEscalationMode,
           escalatedToPresident: forward,
           manualForwardConfirmed: forward,
           escalatedBy: forward ? actorDisplay : null,
@@ -1634,7 +1738,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     setStatusBanner(
       forward
         ? 'ยืนยันส่งต่อเรื่องร้องเรียนถึงประธานและรองประธานพิจารณาเรียบร้อยแล้ว'
-        : 'บันทึกพักเรื่องไว้ที่ขั้นการตรวจสอบของสมาชิกกลุ่ม (ยังไม่ส่งต่อผู้บริหาร)'
+        : 'ยืนยันไม่ส่งต่อผู้บริหารแล้ว — แฟ้มนี้ดูแลและปิดงานได้ในระดับสมาชิกกลุ่ม'
     );
   };
 
@@ -1645,12 +1749,6 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
   ) => {
     const target = issueReports.find((i) => i.id === issueId);
     if (!target) return;
-    if (!['PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(activeActor.role)) {
-      setStatusBanner(
-        'เฉพาะประธาน รองประธาน และแอดมินเท่านั้นที่อัปเดตสถานะความคืบหน้าในขั้นผู้บริหารได้'
-      );
-      return;
-    }
     if (!canUpdateIssueStatus(activeActor, target)) {
       setStatusBanner(
         'เรื่องร้องเรียนต้องผ่านการตรวจสอบจากสมาชิกกลุ่มและยืนยันการส่งต่อถึงประธานและรองประธานก่อน'
@@ -1983,8 +2081,9 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     return true;
   };
 
-  const value: ThungLomContextValue = {
-    apiClient,
+  const value: ThungLomContextValue = useMemo(
+    () => ({
+      apiClient,
     activeActor,
     availableSessions,
     switchActor,
@@ -2018,8 +2117,12 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     handleSaveManualSize,
     handleToggleLockFrame,
     handleUpdatePlotColor,
+    plotEditHistoryByPlotId,
+    loadPlotEditHistory,
+    handleRollbackPlot,
     handleApprovePlot,
     handleChangePlotVisibility,
+    handleSetPlotArchived,
     handleToggleSingleLogVisibility,
     handleToggleLogDone,
     handleAddActivityLog,
@@ -2036,9 +2139,37 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     handleRequestRiceVariety,
     handleApproveRiceVarietyRequest,
     handlePublishRiceVariety,
-  };
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      activeActor,
+      availableSessions,
+      plots,
+      selectedPlot,
+      hasEditPermission,
+      activityLogs,
+      issueReports,
+      servicePins,
+      riceVarieties,
+      riceVarietyRequests,
+      isBackendOnline,
+      statusBanner,
+      undoStackByPlot,
+      redoStackByPlot,
+      plotEditHistoryByPlotId,
+      router,
+    ]
+  );
 
-  return <ThungLomContext.Provider value={value}>{children}</ThungLomContext.Provider>;
+  return (
+    <ThungLomContext.Provider value={value}>
+      <ThungLomRouteSessionSync
+        onSyncActor={syncActorFromStorage}
+        onHydrated={markSessionHydrated}
+      />
+      {children}
+    </ThungLomContext.Provider>
+  );
 }
 
 export function useThungLom() {

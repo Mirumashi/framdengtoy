@@ -1,5 +1,6 @@
 "use client";
 
+import { Input } from './ui/form-controls';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -789,7 +790,7 @@ export default function InteractiveSatelliteMap({
           </div>
 
           <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-12">
-            <input
+            <Input density="compact"
               type="text"
               required
               value={draftPlotName}

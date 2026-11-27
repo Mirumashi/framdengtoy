@@ -4,8 +4,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
   BookOpen,
   Camera,
+  Check,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -15,20 +18,25 @@ import {
   FolderOpen,
   Lock,
   MapPin,
+  MoreHorizontal,
   Plus,
   Search,
+  Share2,
   ShieldCheck,
   Sprout,
   Square,
   Star,
   Trash2,
-  Users,
   X,
 } from 'lucide-react';
 import AppShell from '../../components/AppShell';
+import { Input, Textarea, FieldLabel } from '../../components/ui/form-controls';
+import { Button } from '../../components/ui/button';
 import { useThungLom } from '../../context/ThungLomContext';
 import {
+  ActivityLogShareRequest,
   CanonicalVisibilityMode,
+  FarmPlot,
   FarmingActivityLog,
   HISTORY_VISIBILITY_META,
   canManagePlot,
@@ -132,16 +140,20 @@ const INITIAL_KNOWLEDGE_POSTS: KnowledgePost[] = [
   },
 ];
 
+const STARRED_PLOTS_STORAGE_KEY = 'thunglom_starred_plots_v1';
+
 type ChecklistStatusTab = 'ALL' | 'TODO' | 'DONE';
 
 export default function FarmingChecklistsPage() {
   const {
+    apiClient,
     activeActor,
     plots,
     activityLogs,
     riceVarieties,
     setStatusBanner,
     handleChangePlotVisibility,
+    handleSetPlotArchived,
     handleToggleSingleLogVisibility,
     handleToggleLogDone,
     handleAddActivityLog,
@@ -151,17 +163,28 @@ export default function FarmingChecklistsPage() {
 
   // เลือกดูรายชื่อสมาชิกรายบุคคล (ค่าเริ่มต้นดูของทุกคนหรือเลือกเฉพาะบุคคลได้)
   const [selectedMemberId, setSelectedMemberId] = useState<string>('ALL');
-  const [memberSearchQuery, setMemberSearchQuery] = useState<string>('');
+  const [activitySearchQuery, setActivitySearchQuery] = useState<string>('');
   const [statusTab, setStatusTab] = useState<ChecklistStatusTab>('ALL');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
+  const [starredOnly, setStarredOnly] = useState<boolean>(false);
   const [openAddPlotId, setOpenAddPlotId] = useState<string | null>(null);
+  const [quickAddScrollPlotId, setQuickAddScrollPlotId] = useState<string | null>(null);
   // สถานะเปิด-ปิดแฟ้มแปลงนา (Accordion Folder) และติดดาวแฟ้มแปลง
   const [openFolderPlots, setOpenFolderPlots] = useState<Record<string, boolean>>({});
   const [starredPlotIds, setStarredPlotIds] = useState<string[]>([]);
+  const [starredHydrated, setStarredHydrated] = useState<boolean>(false);
+  const [archivedPlots, setArchivedPlots] = useState<FarmPlot[]>([]);
+  const [showArchivedModal, setShowArchivedModal] = useState<boolean>(false);
   const [confirmDeleteLog, setConfirmDeleteLog] = useState<{
     id: string;
     title: string;
   } | null>(null);
+  const [sharingLog, setSharingLog] = useState<{
+    log: FarmingActivityLog;
+    plotName: string;
+  } | null>(null);
+  const [shareRecipientInput, setShareRecipientInput] = useState<string>('');
+  const [incomingShareRequests, setIncomingShareRequests] = useState<ActivityLogShareRequest[]>([]);
 
   // ฟอร์มเพิ่มบันทึกกิจกรรมการทำนารายแปลง
   const [newLogStage, setNewLogStage] = useState<string>('ระยะแตกกอ');
@@ -189,10 +212,135 @@ export default function FarmingChecklistsPage() {
   const [newPostTopic, setNewPostTopic] = useState<string>('');
   const [newPostContent, setNewPostContent] = useState<string>('');
 
+  // โหลดและบันทึกสถานะติดดาวแยกตามรหัสผู้ใช้ใน localStorage
+  useEffect(() => {
+    const actorKey = activeActor.userId || activeActor.memberId || activeActor.role;
+    try {
+      const raw = window.localStorage.getItem(`${STARRED_PLOTS_STORAGE_KEY}_${actorKey}`);
+      const fallbackRaw = !raw ? window.localStorage.getItem(STARRED_PLOTS_STORAGE_KEY) : null;
+      const source = raw ?? fallbackRaw;
+      if (source) {
+        const parsed = JSON.parse(source);
+        if (Array.isArray(parsed)) {
+          setStarredPlotIds(parsed.filter((item): item is string => typeof item === 'string'));
+        }
+      } else {
+        setStarredPlotIds([]);
+      }
+    } catch {
+      setStarredPlotIds([]);
+    } finally {
+      setStarredHydrated(true);
+    }
+  }, [activeActor.userId, activeActor.memberId, activeActor.role]);
+
+  useEffect(() => {
+    if (!starredHydrated) return;
+    const actorKey = activeActor.userId || activeActor.memberId || activeActor.role;
+    try {
+      window.localStorage.setItem(
+        `${STARRED_PLOTS_STORAGE_KEY}_${actorKey}`,
+        JSON.stringify(starredPlotIds)
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [starredPlotIds, starredHydrated, activeActor.userId, activeActor.memberId, activeActor.role]);
+
+  // โหลดแฟ้มในคลังและคำขอแชร์บันทึกขาเข้าเมื่อสลับบัญชี
+  useEffect(() => {
+    let cancelled = false;
+    async function loadArchivedAndInbox() {
+      if (!activeActor.memberId) {
+        setArchivedPlots([]);
+        setIncomingShareRequests([]);
+        return;
+      }
+      const [archRes, inboxRes] = await Promise.allSettled([
+        apiClient.listFarmPlots(undefined, { includeArchived: true, actor: activeActor }),
+        apiClient.listIncomingLogShareRequests(activeActor),
+      ]);
+      if (cancelled) return;
+      if (archRes.status === 'fulfilled' && archRes.value.ok && archRes.value.data) {
+        setArchivedPlots(archRes.value.data.filter((item) => Boolean(item.archived)));
+      }
+      if (inboxRes.status === 'fulfilled' && inboxRes.value.ok && inboxRes.value.data) {
+        setIncomingShareRequests(inboxRes.value.data);
+      }
+    }
+    void loadArchivedAndInbox();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiClient, activeActor]);
+
+  const toggleStarPlot = (plotId: string) => {
+    setStarredPlotIds((prev) =>
+      prev.includes(plotId) ? prev.filter((id) => id !== plotId) : [...prev, plotId]
+    );
+  };
+
+  const onArchiveOrRestorePlot = async (plot: FarmPlot, nextArchived: boolean) => {
+    const updated = await handleSetPlotArchived(plot.id, nextArchived);
+    if (!updated) return;
+    if (nextArchived) {
+      setArchivedPlots((prev) => [...prev.filter((item) => item.id !== plot.id), { ...updated, archived: true }]);
+    } else {
+      setArchivedPlots((prev) => prev.filter((item) => item.id !== plot.id));
+    }
+  };
+
+  const onSendShareRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sharingLog || !shareRecipientInput.trim()) return;
+    const recipientQuery = shareRecipientInput.trim();
+    const res = await apiClient.createLogShareRequest(sharingLog.log.id, recipientQuery, activeActor);
+    if (!res.ok || !res.data) {
+      setStatusBanner(res.errorMessage || 'ไม่สามารถส่งคำขอแชร์บันทึกได้ กรุณาตรวจสอบชื่อผู้ใช้หรือรหัสสมาชิก');
+      return;
+    }
+    setStatusBanner(
+      `ส่งคำขอแชร์บันทึก "${sharingLog.log.title}" ให้ "${res.data.recipientName}" แล้ว (รอผู้รับกดยอมรับ)`
+    );
+    setSharingLog(null);
+    setShareRecipientInput('');
+  };
+
+  const onRespondToShareRequest = async (requestId: string, decision: 'ACCEPTED' | 'REJECTED') => {
+    const res = await apiClient.respondToLogShareRequest(requestId, decision, activeActor);
+    if (!res.ok || !res.data) {
+      setStatusBanner(res.errorMessage || 'ไม่สามารถตอบรับคำขอแชร์ได้');
+      return;
+    }
+    setIncomingShareRequests((prev) =>
+      decision === 'REJECTED'
+        ? prev.filter((item) => item.id !== requestId)
+        : prev.map((item) => (item.id === requestId ? { ...item, ...res.data, status: 'ACCEPTED' } : item))
+    );
+    setStatusBanner(
+      decision === 'ACCEPTED'
+        ? `ยอมรับบันทึกที่แชร์ "${res.data.title}" แล้ว`
+        : 'ปฏิเสธคำขอแชร์บันทึกแล้ว'
+    );
+  };
+
+  useEffect(() => {
+    if (!quickAddScrollPlotId || openAddPlotId !== quickAddScrollPlotId) return;
+    const form = document.getElementById(`add-log-form-${quickAddScrollPlotId}`);
+    if (!form) return;
+    form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    form.querySelector<HTMLInputElement>('input[type="text"]')?.focus({ preventScroll: true });
+    setQuickAddScrollPlotId(null);
+  }, [openAddPlotId, quickAddScrollPlotId]);
+
   // รายชื่อเจ้าของแปลงทั้งหมดสำหรับตัวเลือกดูรายบุคคล
   const memberList = useMemo(() => {
     const map = new Map<string, { memberId: string; ownerName: string; ownerRole: string }>();
     plots.forEach((p) => {
+      if (
+        normalizeVisibilityMode(p.historyVisibility ?? p.visibilityMode) === 'PRIVATE' &&
+        !canViewActivityLog(activeActor, p)
+      ) return;
       if (!map.has(p.memberId)) {
         map.set(p.memberId, {
           memberId: p.memberId,
@@ -202,23 +350,7 @@ export default function FarmingChecklistsPage() {
       }
     });
     return Array.from(map.values());
-  }, [plots]);
-
-  const filteredMemberList = useMemo(() => {
-    const q = memberSearchQuery.trim().toLowerCase();
-    if (!q) return memberList;
-    const matched = memberList.filter(
-      (m) =>
-        m.ownerName.toLowerCase().includes(q) ||
-        m.memberId.toLowerCase().includes(q) ||
-        m.ownerRole.toLowerCase().includes(q)
-    );
-    return matched.sort((a, b) => {
-      const aStarts = a.ownerName.toLowerCase().startsWith(q) ? 0 : 1;
-      const bStarts = b.ownerName.toLowerCase().startsWith(q) ? 0 : 1;
-      return aStarts - bStarts;
-    });
-  }, [memberList, memberSearchQuery]);
+  }, [activeActor, plots]);
 
   // เปิดแฟ้มแปลงนาอัตโนมัติเมื่อลิงก์มาจากหน้าแผนที่ (?plotId=...)
   useEffect(() => {
@@ -239,6 +371,14 @@ export default function FarmingChecklistsPage() {
     return plots.filter((p) => p.memberId === selectedMemberId);
   }, [plots, selectedMemberId]);
 
+  const visibleMemberPlots = useMemo(
+    () => memberPlots.filter((plot) =>
+      normalizeVisibilityMode(plot.historyVisibility ?? plot.visibilityMode) !== 'PRIVATE' ||
+      canViewActivityLog(activeActor, plot)
+    ),
+    [activeActor, memberPlots]
+  );
+
   const varietyNameMap = useMemo(() => {
     const map: Record<string, string> = {};
     riceVarieties.forEach((v) => {
@@ -246,6 +386,26 @@ export default function FarmingChecklistsPage() {
     });
     return map;
   }, [riceVarieties]);
+
+  const searchablePlots = useMemo(() => {
+    const query = activitySearchQuery.trim().toLowerCase();
+    const filtered = visibleMemberPlots.filter((plot) => {
+      if (starredOnly && !starredPlotIds.includes(plot.id)) return false;
+      const visibilityMode = normalizeVisibilityMode(plot.historyVisibility ?? plot.visibilityMode);
+      const variety = varietyNameMap[plot.riceVariety.toUpperCase()] ?? plot.riceVariety;
+      const plotText = `${plot.name} ${plot.ownerName} ${plot.memberId} ${plot.ownerRole} ${variety}`.toLowerCase();
+      if (!query || plotText.includes(query)) return true;
+      const lockedByPrivacy = visibilityMode === 'GROUP_ONLY' &&
+        !['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT', 'MEMBER'].includes(activeActor.role);
+      if (lockedByPrivacy) return false;
+      return activityLogs.some((log) =>
+        log.plotId === plot.id &&
+        canViewActivityLog(activeActor, plot, log) &&
+        `${log.title} ${log.note} ${log.stage}`.toLowerCase().includes(query)
+      );
+    });
+    return [...filtered].sort((a, b) => Number(starredPlotIds.includes(b.id)) - Number(starredPlotIds.includes(a.id)));
+  }, [activeActor, activityLogs, activitySearchQuery, starredOnly, starredPlotIds, varietyNameMap, visibleMemberPlots]);
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -336,221 +496,267 @@ export default function FarmingChecklistsPage() {
 
   return (
     <AppShell>
-      <div className="space-y-6">
+      <div className="space-y-2 xl:space-y-3">
         {/* ส่วนหัวและแถบเลือกรายชื่อสมาชิก + ตัวกรองแยกสถานะ/ระยะ */}
-        <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-4">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <section className="rounded-xl border border-stone-200 bg-white p-1.5 space-y-1 xl:p-2 xl:space-y-2 shadow-2xs">
+          <div className="flex items-center justify-between gap-2 lg:flex-row lg:items-center">
             <div className="min-w-0 flex-1">
-              <span className="text-xs font-bold uppercase tracking-wider text-emerald-800 block">
+              <span className="hidden text-xs font-bold uppercase tracking-wider text-emerald-800">
                 สมุดบันทึกกิจกรรมการทำนาแยกตามรายบุคคลและแต่ละแปลงนา
               </span>
-              <h1 className="mt-1 font-heading text-xl sm:text-2xl font-bold text-stone-950">
-                บันทึกการทำนาแบบเช็กลิสต์แยกแต่ละแปลง (พร้อมสิทธิ์การแชร์ 3 ระดับ)
+              <h1 className="mt-0 xl:mt-1 whitespace-nowrap font-heading text-lg sm:text-xl xl:text-2xl font-bold text-stone-950">
+                บันทึกการทำนา
               </h1>
-              <p className="mt-1 text-sm text-stone-600">
-                เลือกรายชื่อสมาชิกเพื่อดูบันทึกแยกแต่ละแปลงนา โดยระบบตรวจสอบสิทธิ์การแชร์ 3 ระดับ (ส่วนตัว, เฉพาะกลุ่ม, สาธารณะ) อัตโนมัติ
+              <p className="mt-1 hidden max-w-prose text-sm text-stone-600">
+                ค้นหาแปลงและกิจกรรม แล้วบันทึกความคืบหน้าได้ในแฟ้มของแต่ละแปลง
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const next: Record<string, boolean> = {};
-                  memberPlots.forEach((p) => {
-                    next[p.id] = true;
-                  });
-                  setOpenFolderPlots(next);
-                }}
-                className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
-              >
-                เปิดทุกแฟ้ม
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const next: Record<string, boolean> = {};
-                  memberPlots.forEach((p) => {
-                    next[p.id] = false;
-                  });
-                  setOpenFolderPlots(next);
-                }}
-                className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
-              >
-                พับปิดทุกแฟ้ม
-              </button>
-              <Link
-                href="/varieties"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
-              >
-                <Sprout className="h-4 w-4 text-emerald-800" />
-                <span>ขอเพิ่มพันธุ์ข้าวใหม่</span>
-              </Link>
-              <Link
-                href="/reports"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-950 hover:bg-amber-100"
-              >
-                <AlertTriangle className="h-4 w-4 text-amber-700" />
-                <span>ไปหน้าแจ้งปัญหา / ขอรับต้นกล้า</span>
-              </Link>
+            <div className="flex shrink-0 items-center gap-2">
+              {searchablePlots.some((plot) => canManagePlot(activeActor, plot)) && (
+                <Button
+                  type="button"
+                  title="เพิ่มบันทึกใหม่ในแปลงแรกที่แสดง"
+                  aria-label="เพิ่มบันทึกใหม่ในแปลงแรกที่แสดง"
+                  onClick={() => {
+                    const plot = searchablePlots.find((item) => canManagePlot(activeActor, item));
+                    if (!plot) return;
+                    setOpenFolderPlots((previous) => ({ ...previous, [plot.id]: true }));
+                    setOpenAddPlotId(plot.id);
+                    setQuickAddScrollPlotId(plot.id);
+                  }}
+                  className="min-h-11 whitespace-nowrap rounded-lg px-3.5 text-sm"
+                >
+                  <Plus className="h-4 w-4 sm:mr-1.5" />
+                  <span aria-hidden="true" className="sm:hidden">เพิ่มบันทึก</span>
+                  <span className="hidden sm:inline">เพิ่มบันทึกใหม่</span>
+                </Button>
+              )}
+              <details className="relative">
+                <summary aria-label="จัดการแฟ้มและทางลัด" className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-lg border border-stone-300 bg-white px-2 sm:px-3 text-sm font-bold text-stone-800 hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800">
+                  <MoreHorizontal className="h-4 w-4 sm:hidden" aria-hidden="true" />
+                  <span className="hidden sm:inline">เพิ่มเติม</span>
+                </summary>
+                <div className="absolute right-0 top-full z-40 mt-2 grid w-64 gap-1 rounded-xl border border-stone-200 bg-white p-2 shadow-lg sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next: Record<string, boolean> = {};
+                      memberPlots.forEach((plot) => { next[plot.id] = true; });
+                      setOpenFolderPlots(next);
+                    }}
+                    className="rounded-lg px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-stone-100"
+                  >
+                    เปิดทุกแฟ้ม
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next: Record<string, boolean> = {};
+                      memberPlots.forEach((plot) => { next[plot.id] = false; });
+                      setOpenFolderPlots(next);
+                    }}
+                    className="rounded-lg px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-stone-100"
+                  >
+                    พับปิดทุกแฟ้ม
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStarredOnly((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-stone-100"
+                  >
+                    <Star className={`h-4 w-4 ${starredOnly ? 'fill-amber-500 text-amber-600' : 'text-amber-600'}`} />
+                    <span>{starredOnly ? 'แสดงทุกแฟ้ม' : `เฉพาะติดดาว (${starredPlotIds.length})`}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowArchivedModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-stone-100"
+                  >
+                    <Archive className="h-4 w-4 text-stone-700" />
+                    <span>คลังแฟ้มที่เก็บ ({archivedPlots.length})</span>
+                  </button>
+                  <Link
+                    href="/varieties"
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                  >
+                    <Sprout className="h-4 w-4 text-emerald-800" />
+                    <span>ขอเพิ่มพันธุ์ข้าวใหม่</span>
+                  </Link>
+                  <Link
+                    href="/reports"
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                  >
+                    <AlertTriangle className="h-4 w-4 text-amber-700" />
+                    <span>แจ้งปัญหา / ขอรับต้นกล้า</span>
+                  </Link>
+                </div>
+              </details>
             </div>
           </div>
 
-          {/* แถบเลือกดูตามรายชื่อสมาชิก (Member Selector + พิมพ์ค้นหาชื่อใกล้เคียง) */}
-          <div className="rounded-xl border border-stone-200 bg-stone-50 p-3.5 space-y-2.5">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-2 text-xs font-bold text-stone-800">
-                <Users className="h-4 w-4 text-emerald-800" />
-                <span>เลือกดูบันทึกแปลงนาตามรายชื่อสมาชิก:</span>
-              </div>
-              <div className="relative w-full sm:w-80">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-500" />
-                <input
-                  type="text"
-                  value={memberSearchQuery}
-                  onChange={(e) => setMemberSearchQuery(e.target.value)}
-                  placeholder="พิมพ์ชื่อสมาชิกเพื่อค้นหาชื่อใกล้เคียง..."
-                  className="w-full rounded-lg border border-stone-300 bg-white py-2 pl-8 pr-8 text-xs font-medium text-stone-900 placeholder:text-stone-400 focus:border-emerald-700 focus:outline-none"
+          <div className="relative rounded-xl border border-stone-200 bg-stone-50 p-2 xl:p-2 space-y-0 xl:space-y-2">
+            <div className="relative flex items-center gap-2 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(12rem,17rem)] xl:gap-3">
+              <label className="relative block min-w-0 flex-1">
+                <span className="sr-only">ค้นหาแปลงและกิจกรรม</span>
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-600" />
+                <Input
+                  type="search"
+                  value={activitySearchQuery}
+                  onChange={(e) => setActivitySearchQuery(e.target.value)}
+                  placeholder="ค้นหาชื่อแปลง สมาชิก พันธุ์ข้าว หรือกิจกรรม..."
+                  className="w-full bg-white pl-10 pr-3 text-sm placeholder:text-stone-600"
                 />
-                {memberSearchQuery && (
+              </label>
+              <details className="relative shrink-0 xl:hidden">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-center rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800">
+                  ตัวกรอง ({Number(Boolean(activitySearchQuery.trim())) + Number(selectedMemberId !== 'ALL') + Number(statusTab !== 'ALL') + Number(stageFilter !== 'ALL')})
+                </summary>
+                <div className="absolute right-0 top-full z-30 mt-2 w-[min(22rem,calc(100vw-2rem))] space-y-3 rounded-xl border border-stone-200 bg-white p-3 shadow-xl">
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-bold text-stone-700">สมาชิก</span>
+                    <select aria-label="กรองตามสมาชิก" value={selectedMemberId} onChange={(e) => setSelectedMemberId(e.target.value)} className="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-800">
+                      <option value="ALL">สมาชิกทั้งหมด</option>
+                      {memberList.map((member) => <option key={member.memberId} value={member.memberId}>{member.ownerName} · {member.ownerRole}</option>)}
+                    </select>
+                  </label>
+                  <div>
+                    <span className="mb-1 block text-xs font-bold text-stone-700">สถานะ</span>
+                    <div className="grid grid-cols-3 rounded-lg border border-stone-300 bg-white p-1 text-xs font-bold" role="group" aria-label="กรองตามสถานะ">
+                      {([['ALL', 'ทั้งหมด'], ['TODO', 'ยังไม่เสร็จ'], ['DONE', 'ทำเสร็จแล้ว']] as const).map(([status, label]) => (
+                        <button key={status} type="button" aria-pressed={statusTab === status} onClick={() => setStatusTab(status)} className={`min-h-11 rounded-md px-1.5 py-1 transition ${statusTab === status ? status === 'TODO' ? 'bg-amber-700 text-white' : 'bg-emerald-900 text-white' : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'}`}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-bold text-stone-700">ระยะการทำนา</span>
+                    <select aria-label="กรองตามระยะการเพาะปลูก" value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-800">
+                      <option value="ALL">ทุกระยะการทำนา</option>
+                      <option value="ระยะเตรียมดินและเพาะกล้า">ระยะเตรียมดินและเพาะกล้า</option>
+                      <option value="ระยะปักดำ">ระยะปักดำ</option>
+                      <option value="ระยะแตกกอ">ระยะแตกกอ</option>
+                      <option value="ระยะตั้งท้องและออกรวง">ระยะตั้งท้องและออกรวง</option>
+                      <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
+                    </select>
+                  </label>
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <span className="font-semibold text-stone-700">ตรงคำค้น {searchablePlots.length} / {visibleMemberPlots.length} แปลง</span>
+                    <button type="button" onClick={() => { setActivitySearchQuery(''); setSelectedMemberId('ALL'); setStatusTab('ALL'); setStageFilter('ALL'); }} className="min-h-11 rounded px-1 py-1 font-bold text-emerald-900 underline decoration-emerald-700 underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800">ล้างตัวกรอง</button>
+                  </div>
+                </div>
+              </details>
+              <label className="hidden xl:block">
+                <span className="sr-only">กรองตามสมาชิก</span>
+                <select
+                  aria-label="กรองตามสมาชิก"
+                  value={selectedMemberId}
+                  onChange={(e) => setSelectedMemberId(e.target.value)}
+                  className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800"
+                >
+                  <option value="ALL">สมาชิกทั้งหมด</option>
+                  {memberList.map((member) => (
+                    <option key={member.memberId} value={member.memberId}>
+                      {member.ownerName} · {member.ownerRole}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="hidden flex-col gap-2 xl:flex xl:flex-row xl:items-center xl:justify-between">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex flex-wrap rounded-lg border border-stone-300 bg-white p-1 text-sm font-bold" role="group" aria-label="กรองตามสถานะ">
+                  {([
+                    ['ALL', 'ทั้งหมด'],
+                    ['TODO', 'ยังไม่เสร็จ'],
+                    ['DONE', 'ทำเสร็จแล้ว'],
+                  ] as const).map(([status, label]) => (
+                    <button
+                      key={status}
+                      type="button"
+                      aria-pressed={statusTab === status}
+                      onClick={() => setStatusTab(status)}
+                      className={`min-h-9 rounded-md px-3 py-1.5 transition ${
+                        statusTab === status
+                          ? status === 'TODO' ? 'bg-amber-700 text-white' : 'bg-emerald-900 text-white'
+                          : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <select
+                  aria-label="กรองตามระยะการเพาะปลูก"
+                  value={stageFilter}
+                  onChange={(e) => setStageFilter(e.target.value)}
+                  className="min-h-10 max-w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800"
+                >
+                  <option value="ALL">ทุกระยะการทำนา</option>
+                  <option value="ระยะเตรียมดินและเพาะกล้า">ระยะเตรียมดินและเพาะกล้า</option>
+                  <option value="ระยะปักดำ">ระยะปักดำ</option>
+                  <option value="ระยะแตกกอ">ระยะแตกกอ</option>
+                  <option value="ระยะตั้งท้องและออกรวง">ระยะตั้งท้องและออกรวง</option>
+                  <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
+                </select>
+                <button
+                  type="button"
+                  aria-pressed={starredOnly}
+                  onClick={() => setStarredOnly((prev) => !prev)}
+                  className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition ${
+                    starredOnly
+                      ? 'border-amber-400 bg-amber-100 text-amber-950'
+                      : 'border-stone-300 bg-white text-stone-800 hover:bg-amber-50'
+                  }`}
+                >
+                  <Star className={`h-3.5 w-3.5 ${starredOnly ? 'fill-amber-500 text-amber-600' : 'text-stone-500'}`} />
+                  <span>ติดดาว ({starredPlotIds.length})</span>
+                </button>
+                {Boolean(activeActor.memberId) && (
                   <button
                     type="button"
-                    onClick={() => setMemberSearchQuery('')}
-                    aria-label="ล้างคำค้นหาสมาชิก"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-stone-500 hover:bg-stone-100 hover:text-stone-800"
+                    onClick={() => setShowArchivedModal(true)}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 hover:bg-stone-100"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <Archive className="h-3.5 w-3.5 text-stone-600" />
+                    <span>คลังแฟ้ม ({archivedPlots.length})</span>
                   </button>
                 )}
               </div>
-            </div>
-
-            {memberSearchQuery.trim() && (
-              <div className="rounded-lg border border-emerald-200 bg-white p-2.5 space-y-1.5">
-                <div className="text-[11px] font-bold text-emerald-900">
-                  รายชื่อสมาชิกที่ใกล้เคียงคำค้น "{memberSearchQuery.trim()}":
-                </div>
-                {filteredMemberList.length === 0 ? (
-                  <div className="text-xs text-stone-500 py-1">
-                    ไม่พบสมาชิกที่ชื่อตรงกับคำค้นหา กรุณาลองพิมพ์ชื่ออื่น
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {filteredMemberList.map((m) => (
-                      <button
-                        key={`suggest-${m.memberId}`}
-                        type="button"
-                        onClick={() => {
-                          setSelectedMemberId(m.memberId);
-                          setMemberSearchQuery(m.ownerName);
-                        }}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
-                          selectedMemberId === m.memberId
-                            ? 'border-emerald-800 bg-emerald-900 text-white'
-                            : 'border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100'
-                        }`}
-                      >
-                        <span>{m.ownerName}</span>
-                        <span className="text-[10px] opacity-80">· {m.ownerRole}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedMemberId('ALL');
-                  setMemberSearchQuery('');
-                }}
-                className={`rounded-lg px-3.5 py-2 text-xs font-bold transition ${
-                  selectedMemberId === 'ALL'
-                    ? 'bg-emerald-900 text-white shadow-2xs'
-                    : 'border border-stone-300 bg-white text-stone-800 hover:bg-stone-100'
-                }`}
-              >
-                แสดงสมาชิกทั้งหมด
-              </button>
-              {filteredMemberList.map((m) => (
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <span className="font-semibold text-stone-700">
+                  ตรงคำค้น {searchablePlots.length} / {visibleMemberPlots.length} แปลง
+                </span>
                 <button
-                  key={m.memberId}
                   type="button"
-                  onClick={() => setSelectedMemberId(m.memberId)}
-                  className={`rounded-lg px-3.5 py-2 text-xs font-bold transition ${
-                    selectedMemberId === m.memberId
-                      ? 'bg-emerald-900 text-white shadow-2xs'
-                      : 'border border-stone-300 bg-white text-stone-800 hover:bg-stone-100'
-                  }`}
+                  onClick={() => {
+                    setActivitySearchQuery('');
+                    setSelectedMemberId('ALL');
+                    setStatusTab('ALL');
+                    setStageFilter('ALL');
+                    setStarredOnly(false);
+                  }}
+                  className="rounded px-1 py-1 font-bold text-emerald-900 underline decoration-emerald-700 underline-offset-2 hover:text-emerald-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800"
                 >
-                  {m.ownerName}
+                  ล้างตัวกรอง
                 </button>
-              ))}
+              </div>
             </div>
           </div>
 
-          {/* ตัวกรองสถานะเช็กลิสต์และระยะการเพาะปลูก */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="inline-flex rounded-xl border border-stone-200 bg-stone-100 p-1 text-sm font-bold">
-              <button
-                type="button"
-                onClick={() => setStatusTab('ALL')}
-                className={`rounded-lg px-3.5 py-2 transition ${
-                  statusTab === 'ALL'
-                    ? 'bg-emerald-900 text-white shadow-2xs'
-                    : 'text-stone-700 hover:text-stone-950'
-                }`}
-              >
-                ทั้งหมด
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatusTab('TODO')}
-                className={`rounded-lg px-3.5 py-2 transition ${
-                  statusTab === 'TODO'
-                    ? 'bg-amber-600 text-white shadow-2xs'
-                    : 'text-stone-700 hover:text-stone-950'
-                }`}
-              >
-                ยังไม่เสร็จ
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatusTab('DONE')}
-                className={`rounded-lg px-3.5 py-2 transition ${
-                  statusTab === 'DONE'
-                    ? 'bg-emerald-700 text-white shadow-2xs'
-                    : 'text-stone-700 hover:text-stone-950'
-                }`}
-              >
-                ทำเสร็จแล้ว
-              </button>
-            </div>
-
-            <select
-              aria-label="กรองตามระยะการเพาะปลูก"
-              value={stageFilter}
-              onChange={(e) => setStageFilter(e.target.value)}
-              className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-800"
-            >
-              <option value="ALL">ทุกระยะการทำนา</option>
-              <option value="ระยะเตรียมดินและเพาะกล้า">ระยะเตรียมดินและเพาะกล้า</option>
-              <option value="ระยะปักดำ">ระยะปักดำ</option>
-              <option value="ระยะแตกกอ">ระยะแตกกอ</option>
-              <option value="ระยะตั้งท้องและออกรวง">ระยะตั้งท้องและออกรวง</option>
-              <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
-            </select>
-          </div>
         </section>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
           {/* ฝั่งซ้าย 8 คอลัมน์: แสดงแฟ้มเปิด-ปิดแยกตามแต่ละแปลงนา */}
-          <div className="lg:col-span-8 space-y-4">
-            {memberPlots.map((plot, idx) => {
+          <div className="lg:col-span-8 xl:col-span-9 space-y-4">
+            {searchablePlots.length === 0 ? (
+              <div className="rounded-xl border border-stone-200 bg-white p-5 text-sm text-stone-700" role="status">
+                ไม่พบแปลงหรือบันทึกที่ตรงกับตัวกรองนี้
+              </div>
+            ) : searchablePlots.map((plot, idx) => {
               const visibilityMode = normalizeVisibilityMode(
-                plot.visibilityMode ?? plot.historyVisibility
+                plot.historyVisibility ?? plot.visibilityMode
               );
               const visibilityMeta = HISTORY_VISIBILITY_META[visibilityMode];
               const isPlotOwnerOrAdmin = canManagePlot(activeActor, plot);
@@ -563,14 +769,17 @@ export default function FarmingChecklistsPage() {
                 canViewActivityLog(activeActor, plot, log)
               );
 
-              // ตรวจสอบว่าแปลงถูกจำกัดสิทธิ์การดูทั้งหมดหรือไม่ (PRIVATE หรือ GROUP_ONLY สำหรับผู้ไม่มีสิทธิ์)
+              if (visibilityMode === 'PRIVATE' && !canViewActivityLog(activeActor, plot)) {
+                return null;
+              }
+
+              // ตรวจสอบว่าแปลงถูกจำกัดสิทธิ์การดูทั้งหมดหรือไม่ (GROUP_ONLY สำหรับผู้ไม่มีสิทธิ์)
               const isPlotLockedByPrivacy =
                 !isPlotOwnerOrAdmin &&
-                (visibilityMode === 'PRIVATE' ||
-                  (visibilityMode === 'GROUP_ONLY' &&
-                    !['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT', 'MEMBER'].includes(
-                      activeActor.role
-                    )));
+                visibilityMode === 'GROUP_ONLY' &&
+                !['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT', 'MEMBER'].includes(
+                  activeActor.role
+                );
 
               const doneCount = visiblePlotLogs.filter((l) => l.done).length;
               const todoCount = visiblePlotLogs.filter((l) => !l.done).length;
@@ -579,24 +788,35 @@ export default function FarmingChecklistsPage() {
                   ? 0
                   : Math.round((doneCount / visiblePlotLogs.length) * 100);
 
+              const varietyLabel =
+                varietyNameMap[plot.riceVariety.toUpperCase()] ?? plot.riceVariety;
+              const searchQuery = activitySearchQuery.trim().toLowerCase();
+              const plotMatchesQuery =
+                !searchQuery ||
+                `${plot.name} ${plot.ownerName} ${plot.memberId} ${plot.ownerRole} ${varietyLabel}`
+                  .toLowerCase()
+                  .includes(searchQuery);
               const displayedLogs = visiblePlotLogs.filter((log) => {
                 if (statusTab === 'TODO' && log.done) return false;
                 if (statusTab === 'DONE' && !log.done) return false;
                 if (stageFilter !== 'ALL' && log.stage !== stageFilter) return false;
+                if (
+                  searchQuery &&
+                  !plotMatchesQuery &&
+                  !`${log.title} ${log.note} ${log.stage}`.toLowerCase().includes(searchQuery)
+                ) return false;
                 return true;
               });
-
-              const varietyLabel =
-                varietyNameMap[plot.riceVariety.toUpperCase()] ?? plot.riceVariety;
               const isAddOpenForThisPlot = openAddPlotId === plot.id;
 
               return (
                 <section
                   key={plot.id}
+                  id={`plot-${plot.id}`}
                   className="overflow-hidden rounded-xl border-2 border-stone-200 bg-white shadow-2xs transition"
                 >
                   {/* สันแฟ้มแต่ละแปลงนา — คลิกเพื่อเปิด/ปิดแฟ้ม */}
-                  <div className="flex flex-col gap-3 border-b border-stone-100 bg-stone-50/70 p-4 sm:p-5">
+                  <div className="flex flex-col gap-2 border-b border-stone-100 bg-stone-50/70 p-3 sm:p-4 xl:p-3.5">
                     <button
                       type="button"
                       onClick={() =>
@@ -615,33 +835,21 @@ export default function FarmingChecklistsPage() {
                         )}
                       </div>
                       <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className="inline-block h-3 w-3 rounded-full border border-white shadow-xs shrink-0"
-                            style={{ backgroundColor: plot.color }}
-                          />
-                          <h2 className="font-heading text-base sm:text-lg font-bold text-stone-950">
+                        <div className="flex min-w-0 items-start gap-2">
+                          <span className="mt-1 inline-block h-3 w-3 rounded-full border border-white shadow-xs shrink-0" style={{ backgroundColor: plot.color }} />
+                          <h2 className="min-w-0 flex-1 font-heading text-base sm:text-lg font-bold text-stone-950">
                             {plot.name}
                           </h2>
-                          <span
-                            className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${
-                              visibilityMode === 'PRIVATE'
-                                ? 'border-rose-300 bg-rose-50 text-rose-900'
-                                : visibilityMode === 'GROUP_ONLY'
-                                ? 'border-amber-300 bg-amber-50 text-amber-950'
-                                : 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                            }`}
-                          >
-                            สิทธิ์การแชร์: {visibilityMeta.shortLabel}
-                          </span>
-                          <span className="rounded-md bg-white border border-stone-200 px-2 py-0.5 text-[11px] font-bold text-emerald-900">
-                            ความคืบหน้า {progressPercent}%
-                          </span>
                         </div>
-                        <div className="text-xs font-semibold text-stone-600">
-                          เจ้าของแปลง: <strong className="text-stone-900">{plot.ownerName}</strong> • พันธุ์ข้าว:{' '}
-                          <strong className="text-emerald-900">{varietyLabel}</strong> • เนื้อที่:{' '}
-                          {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:text-xs font-semibold text-stone-700">
+                          <span className="rounded-md bg-white border border-stone-200 px-2 py-0.5 font-bold text-emerald-900">
+                            {progressPercent}% · {doneCount}/{visiblePlotLogs.length}
+                          </span>
+                          <span>
+                            {plot.ownerName} · <strong className="text-emerald-900">{varietyLabel}</strong>
+                            <span className="sm:hidden"> · {visibilityMeta.shortLabel}</span>
+                            <span className="hidden sm:inline"> · {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.</span>
+                          </span>
                         </div>
                       </div>
                       <span className="mt-1 shrink-0 text-stone-500">
@@ -653,28 +861,22 @@ export default function FarmingChecklistsPage() {
                       </span>
                     </button>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-200/70">
+                    <div className="hidden flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-200/70 sm:flex">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Link
                           href={`/?plotId=${plot.id}`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
+                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
                         >
                           <MapPin className="h-3.5 w-3.5 text-emerald-800" />
                           <span>ดูบนแผนที่ & GPS</span>
                         </Link>
                         <button
                           type="button"
-                          onClick={() => {
-                            setStarredPlotIds((prev) =>
-                              prev.includes(plot.id)
-                                ? prev.filter((id) => id !== plot.id)
-                                : [...prev, plot.id]
-                            );
-                          }}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                          onClick={() => toggleStarPlot(plot.id)}
+                          className={`inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-bold transition ${
                             isStarredPlot
                               ? 'border-amber-400 bg-amber-100 text-amber-950'
-                              : 'border-stone-200 bg-white text-stone-600 hover:bg-amber-50'
+                              : 'border-stone-300 bg-white text-stone-800 hover:bg-amber-50'
                           }`}
                         >
                           <Star
@@ -684,6 +886,17 @@ export default function FarmingChecklistsPage() {
                           />
                           <span>{isStarredPlot ? 'ติดดาวแล้ว' : 'ติดดาว'}</span>
                         </button>
+                        {isPlotOwnerOrAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => void onArchiveOrRestorePlot(plot, true)}
+                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-700 hover:bg-stone-100"
+                            title="เก็บแฟ้มเก่าเข้าคลัง (สามารถกู้คืนได้)"
+                          >
+                            <Archive className="h-3.5 w-3.5 text-stone-600" />
+                            <span>เก็บแฟ้มเข้าคลัง</span>
+                          </button>
+                        )}
                         <Lock className="h-3.5 w-3.5 text-emerald-800" />
                         <select
                           aria-label={`ระดับสิทธิ์การแชร์ของ ${plot.name}`}
@@ -695,16 +908,16 @@ export default function FarmingChecklistsPage() {
                               plot.id
                             )
                           }
-                          className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-bold text-stone-900 disabled:opacity-55"
+                          className="min-h-11 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-900 disabled:opacity-55"
                         >
                           <option value="PRIVATE">
-                            {HISTORY_VISIBILITY_META.PRIVATE.label}
+                            {HISTORY_VISIBILITY_META.PRIVATE.shortLabel}
                           </option>
                           <option value="GROUP_ONLY">
-                            {HISTORY_VISIBILITY_META.GROUP_ONLY.label}
+                            {HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}
                           </option>
                           <option value="PUBLIC">
-                            {HISTORY_VISIBILITY_META.PUBLIC.label}
+                            {HISTORY_VISIBILITY_META.PUBLIC.shortLabel}
                           </option>
                         </select>
                       </div>
@@ -716,17 +929,69 @@ export default function FarmingChecklistsPage() {
                             setOpenFolderPlots((prev) => ({ ...prev, [plot.id]: true }));
                             setOpenAddPlotId(isAddOpenForThisPlot ? null : plot.id);
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-900"
+                          className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-sm font-bold text-white hover:bg-emerald-900 sm:w-auto sm:min-h-10 sm:text-xs"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           <span>เพิ่มบันทึกในแปลงนี้</span>
                         </button>
                       )}
                     </div>
+
+                    <details className="border-t border-stone-200/70 pt-2 sm:hidden">
+                      <summary className="group flex min-h-11 cursor-pointer list-none items-center justify-between rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800">
+                        <span>จัดการแปลงและสิทธิ์การแชร์</span>
+                        <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
+                      </summary>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <Link
+                          href={`/?plotId=${plot.id}`}
+                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950"
+                        >
+                          <MapPin className="h-3.5 w-3.5" /> ดูบนแผนที่ & GPS
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => toggleStarPlot(plot.id)}
+                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800"
+                        >
+                          <Star className={`h-3.5 w-3.5 ${isStarredPlot ? 'fill-amber-500 text-amber-600' : 'text-stone-500'}`} />
+                          {isStarredPlot ? 'ติดดาวแล้ว' : 'ติดดาว'}
+                        </button>
+                        {isPlotOwnerOrAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => void onArchiveOrRestorePlot(plot, true)}
+                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-700"
+                          >
+                            <Archive className="h-3.5 w-3.5" /> เก็บแฟ้มเข้าคลัง
+                          </button>
+                        )}
+                        <select
+                          aria-label={`ระดับสิทธิ์การแชร์ของ ${plot.name}`}
+                          disabled={!isPlotOwnerOrAdmin}
+                          value={visibilityMode}
+                          onChange={(e) => handleChangePlotVisibility(e.target.value as CanonicalVisibilityMode, plot.id)}
+                          className="min-h-11 min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 text-xs font-bold text-stone-900 disabled:opacity-80"
+                        >
+                          <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
+                          <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
+                          <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
+                        </select>
+                        {isPlotOwnerOrAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => { setOpenFolderPlots((prev) => ({ ...prev, [plot.id]: true })); setOpenAddPlotId(isAddOpenForThisPlot ? null : plot.id); }}
+                            className="min-h-11 w-full rounded-lg bg-emerald-800 px-3 text-sm font-bold text-white"
+                          >
+                            + เพิ่มบันทึกในแปลงนี้
+                          </button>
+                        )}
+                      </div>
+                    </details>
                   </div>
 
                   {isFolderOpen && (
-                    <div className="p-5 sm:p-6 space-y-4">
+                    <div className="p-2 sm:p-3 space-y-2 sm:space-y-3">
 
                   {/* กรณีถูกจำกัดสิทธิ์ตามระดับ PRIVATE / GROUP_ONLY */}
                   {isPlotLockedByPrivacy ? (
@@ -744,7 +1009,7 @@ export default function FarmingChecklistsPage() {
                   ) : (
                     <>
                       {/* แถบความคืบหน้าของแปลงนี้ */}
-                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-2">
+                      <div className="hidden rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span className="font-bold text-stone-900">
                             ความคืบหน้าของแปลงนี้: ทำเสร็จแล้ว{' '}
@@ -766,6 +1031,7 @@ export default function FarmingChecklistsPage() {
                       {/* ฟอร์มเพิ่มบันทึกสำหรับแปลงนี้ */}
                       {isPlotOwnerOrAdmin && isAddOpenForThisPlot && (
                         <form
+                          id={`add-log-form-${plot.id}`}
                           onSubmit={(e) => onSubmitLogForPlot(e, plot.id)}
                           className="rounded-xl border-2 border-emerald-200 bg-emerald-50/40 p-4 space-y-3 text-sm"
                         >
@@ -789,10 +1055,11 @@ export default function FarmingChecklistsPage() {
 
                           <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
                             <div className="sm:col-span-5">
-                              <label className="block font-bold text-stone-800 mb-1">
+                              <FieldLabel htmlFor={`new-log-stage-${plot.id}`} className="text-stone-800">
                                 ระยะการเพาะปลูก
-                              </label>
+                              </FieldLabel>
                               <select
+                                id={`new-log-stage-${plot.id}`}
                                 value={newLogStage}
                                 onChange={(e) => setNewLogStage(e.target.value)}
                                 className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold"
@@ -805,8 +1072,9 @@ export default function FarmingChecklistsPage() {
                               </select>
                             </div>
                             <div className="sm:col-span-3">
-                              <label className="block font-bold text-stone-800 mb-1">วันที่</label>
-                              <input
+                              <FieldLabel htmlFor={`new-log-date-${plot.id}`} className="text-stone-800">วันที่</FieldLabel>
+                              <Input
+                                id={`new-log-date-${plot.id}`}
                                 type="date"
                                 value={newLogDate}
                                 onChange={(e) => setNewLogDate(e.target.value)}
@@ -826,21 +1094,33 @@ export default function FarmingChecklistsPage() {
                             </div>
                           </div>
 
-                          <input
-                            type="text"
-                            required
-                            value={newLogTitle}
-                            onChange={(e) => setNewLogTitle(e.target.value)}
-                            placeholder="ชื่อกิจกรรม เช่น ใส่ปุ๋ยรับท้อง / ถอนพันธุ์ปนครั้งที่ 2..."
-                            className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm"
-                          />
-                          <input
-                            type="text"
-                            value={newLogNote}
-                            onChange={(e) => setNewLogNote(e.target.value)}
-                            placeholder="หมายเหตุหรือรายละเอียดเพิ่มเติม..."
-                            className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm"
-                          />
+                          <div className="space-y-1">
+                            <FieldLabel htmlFor={`new-log-title-${plot.id}`} className="text-stone-800">
+                              ชื่อกิจกรรม <span className="text-rose-700" aria-hidden="true">*</span>
+                            </FieldLabel>
+                            <Input
+                              id={`new-log-title-${plot.id}`}
+                              type="text"
+                              required
+                              value={newLogTitle}
+                              onChange={(e) => setNewLogTitle(e.target.value)}
+                              placeholder="ชื่อกิจกรรม เช่น ใส่ปุ๋ยรับท้อง / ถอนพันธุ์ปนครั้งที่ 2..."
+                              className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <FieldLabel htmlFor={`new-log-note-${plot.id}`} className="text-stone-800">
+                              รายละเอียดเพิ่มเติม
+                            </FieldLabel>
+                            <Textarea
+                              id={`new-log-note-${plot.id}`}
+                              rows={3}
+                              value={newLogNote}
+                              onChange={(e) => setNewLogNote(e.target.value)}
+                              placeholder="หมายเหตุหรือรายละเอียดเพิ่มเติม..."
+                              className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm"
+                            />
+                          </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                             <div className="flex flex-wrap items-center gap-2">
@@ -873,12 +1153,12 @@ export default function FarmingChecklistsPage() {
                               >
                                 ยกเลิก
                               </button>
-                              <button
+                              <Button
                                 type="submit"
-                                className="rounded-lg bg-emerald-800 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-900"
+                                className="min-h-0 rounded-lg text-sm"
                               >
                                 บันทึกรายการ
-                              </button>
+                              </Button>
                             </div>
                           </div>
                         </form>
@@ -900,13 +1180,15 @@ export default function FarmingChecklistsPage() {
                                   : 'border-amber-300 bg-amber-50/50'
                               }`}
                             >
-                              <div className="flex flex-wrap items-start justify-between gap-3">
-                                <div className="flex items-start gap-3 flex-1 min-w-0">
+                              <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
+                                <div className="flex w-full min-w-0 items-start gap-3 sm:flex-1">
                                   <button
                                     type="button"
                                     disabled={!isPlotOwnerOrAdmin}
                                     onClick={() => handleToggleLogDone(log.id)}
-                                    className="mt-0.5 shrink-0 transition active:scale-95 disabled:opacity-50"
+                                    aria-label={log.done ? 'ยกเลิกสถานะทำเสร็จ' : 'ทำเครื่องหมายรายการเสร็จ'}
+                                    aria-pressed={log.done}
+                                    className="-m-2 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center transition active:scale-95 disabled:opacity-50"
                                     title={
                                       log.done
                                         ? 'ติ๊กออกเพื่อเปลี่ยนเป็นยังไม่เสร็จ'
@@ -926,7 +1208,7 @@ export default function FarmingChecklistsPage() {
                                         className={`rounded-lg px-2.5 py-0.5 text-xs font-bold ${
                                           log.done
                                             ? 'bg-emerald-700 text-white'
-                                            : 'bg-amber-600 text-white'
+                                            : 'bg-amber-700 text-white'
                                         }`}
                                       >
                                         {log.done ? 'ทำเสร็จแล้ว' : 'ยังไม่เสร็จ'}
@@ -974,7 +1256,7 @@ export default function FarmingChecklistsPage() {
                                   </div>
                                 </div>
 
-                                <div className="flex items-center gap-2">
+                                <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
                                   {log.photoUrl && (
                                     <button
                                       type="button"
@@ -998,8 +1280,19 @@ export default function FarmingChecklistsPage() {
                                     <>
                                       <button
                                         type="button"
+                                        onClick={() => {
+                                          setSharingLog({ log, plotName: plot.name });
+                                          setShareRecipientInput('');
+                                        }}
+                                        className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                                      >
+                                        <Share2 className="h-3.5 w-3.5" />
+                                        <span>แชร์ให้สมาชิก</span>
+                                      </button>
+                                      <button
+                                        type="button"
                                         onClick={() => handleToggleSingleLogVisibility(log)}
-                                        className="rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                                        className="min-h-11 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 hover:bg-stone-100"
                                       >
                                         {log.isPublic ? 'ซ่อนเป็นส่วนตัว' : 'เปิดเผย'}
                                       </button>
@@ -1008,7 +1301,7 @@ export default function FarmingChecklistsPage() {
                                         onClick={() =>
                                           setConfirmDeleteLog({ id: log.id, title: log.title })
                                         }
-                                        className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                                        className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-3 text-xs font-bold text-rose-700 hover:bg-rose-100"
                                       >
                                         <Trash2 className="h-3.5 w-3.5" />
                                         <span>ลบ</span>
@@ -1021,7 +1314,7 @@ export default function FarmingChecklistsPage() {
                                       setReportingLog({ log, plotName: plot.name });
                                       setLogReportDetail('');
                                     }}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                                    className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-900 hover:bg-amber-100"
                                   >
                                     <AlertTriangle className="h-3.5 w-3.5" />
                                     <span>รายงาน</span>
@@ -1041,12 +1334,87 @@ export default function FarmingChecklistsPage() {
             })}
           </div>
 
-          {/* ฝั่งขวา 4 คอลัมน์: คำอธิบายสิทธิ์ 3 ระดับ + ภาพ 4 ระยะ + คลังความรู้ */}
-          <aside className="space-y-6 lg:col-span-4">
-            <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-2.5 text-xs">
-              <h2 className="font-heading text-base font-bold text-stone-950">
-                สิทธิ์การแชร์บันทึกการทำนา 3 ระดับ
-              </h2>
+          {/* ฝั่งขวา 4 คอลัมน์: คำขอแชร์บันทึก + คำอธิบายสิทธิ์ 3 ระดับ + ภาพ 4 ระยะ + คลังความรู้ */}
+          <aside className="space-y-6 lg:col-span-4 xl:col-span-3">
+            {Boolean(activeActor.memberId) && (
+              <section className="rounded-xl border border-stone-200 bg-white p-4 shadow-2xs space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-1.5 font-heading text-sm font-bold text-stone-950">
+                    <Share2 className="h-4 w-4 text-emerald-800" />
+                    <span>บันทึกที่แชร์ถึงฉัน</span>
+                  </h2>
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-900">
+                    {incomingShareRequests.filter((item) => item.status === 'PENDING').length} รอยืนยัน
+                  </span>
+                </div>
+                {incomingShareRequests.length === 0 ? (
+                  <p className="text-xs text-stone-600">
+                    ยังไม่มีคำขอแชร์บันทึกจากสมาชิกรายอื่น
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {incomingShareRequests.map((req) => (
+                      <div
+                        key={req.id}
+                        className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                          req.status === 'PENDING'
+                            ? 'border-amber-300 bg-amber-50/60'
+                            : 'border-emerald-200 bg-emerald-50/40'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-stone-950">{req.title}</span>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                              req.status === 'PENDING'
+                                ? 'bg-amber-700 text-white'
+                                : 'bg-emerald-800 text-white'
+                            }`}
+                          >
+                            {req.status === 'PENDING' ? 'รอยืนยันรับ' : 'รับแล้ว'}
+                          </span>
+                        </div>
+                        <div className="text-stone-700">
+                          จาก <strong>{req.senderName}</strong> · แปลง {req.plotName} ({req.stage})
+                        </div>
+                        {req.status === 'ACCEPTED' ? (
+                          <div className="rounded-lg border border-stone-200 bg-white p-2 text-stone-800 space-y-1">
+                            <p className="leading-relaxed">{req.note}</p>
+                            <div className="text-[11px] text-stone-500">
+                              วันที่บันทึก: {req.date} · สถานะ: {req.done ? 'ทำเสร็จแล้ว' : 'ยังไม่เสร็จ'}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => void onRespondToShareRequest(req.id, 'ACCEPTED')}
+                              className="inline-flex min-h-9 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-800 px-2.5 py-1.5 font-bold text-white hover:bg-emerald-900"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              <span>ยืนยันรับ</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void onRespondToShareRequest(req.id, 'REJECTED')}
+                              className="inline-flex min-h-9 items-center justify-center rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 font-bold text-stone-700 hover:bg-stone-100"
+                            >
+                              ปฏิเสธ
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            <details className="rounded-xl border border-stone-200 bg-white p-4 shadow-2xs text-xs">
+              <summary className="cursor-pointer font-heading text-base font-bold text-stone-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800">
+                อธิบายสิทธิ์การแชร์
+              </summary>
+              <div className="mt-3 space-y-2.5">
               <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-2.5">
                 <strong className="text-rose-900">1. ส่วนตัว (PRIVATE):</strong>{' '}
                 <span className="text-stone-700">{HISTORY_VISIBILITY_META.PRIVATE.description}</span>
@@ -1059,7 +1427,8 @@ export default function FarmingChecklistsPage() {
                 <strong className="text-emerald-950">3. สาธารณะ (PUBLIC):</strong>{' '}
                 <span className="text-stone-700">{HISTORY_VISIBILITY_META.PUBLIC.description}</span>
               </div>
-            </section>
+              </div>
+            </details>
 
             <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3">
               <h2 className="font-heading text-base font-bold text-stone-950">
@@ -1082,7 +1451,7 @@ export default function FarmingChecklistsPage() {
                     <img
                       src={item.url}
                       alt={item.label}
-                      className="h-24 w-full object-cover"
+                      className="aspect-[16/10] w-full bg-stone-100 object-contain"
                     />
                     <div className="px-2 py-1.5 text-xs font-bold text-stone-900">
                       {item.label}
@@ -1099,7 +1468,7 @@ export default function FarmingChecklistsPage() {
               </h2>
 
               <form onSubmit={onSubmitKnowledgePost} className="space-y-2.5 text-sm">
-                <input
+                <Input
                   type="text"
                   required
                   value={newPostTopic}
@@ -1107,7 +1476,7 @@ export default function FarmingChecklistsPage() {
                   placeholder="หัวข้อเทคนิคการทำนา..."
                   className="w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm focus:bg-white"
                 />
-                <textarea
+                <Textarea
                   rows={2}
                   required
                   value={newPostContent}
@@ -1115,12 +1484,12 @@ export default function FarmingChecklistsPage() {
                   placeholder="แบ่งปันเคล็ดลับดูแลแปลงนา..."
                   className="w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm focus:bg-white"
                 />
-                <button
+                <Button
                   type="submit"
-                  className="w-full rounded-xl bg-emerald-800 py-2 text-sm font-bold text-white hover:bg-emerald-900"
+                  className="w-full min-h-0 rounded-xl text-sm"
                 >
                   บันทึกความรู้
-                </button>
+                </Button>
               </form>
 
               <div className="space-y-3">
@@ -1145,7 +1514,7 @@ export default function FarmingChecklistsPage() {
 
       {lightboxPhoto && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/75 p-4"
+          className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/75 p-4"
           onClick={() => setLightboxPhoto(null)}
         >
           <div
@@ -1178,7 +1547,7 @@ export default function FarmingChecklistsPage() {
 
       {reportingLog && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4"
+          className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/65 p-4"
           onClick={() => setReportingLog(null)}
         >
           <div
@@ -1206,7 +1575,7 @@ export default function FarmingChecklistsPage() {
                 <div>แปลง: {reportingLog.plotName} • ผู้บันทึก: {reportingLog.log.by}</div>
               </div>
               <div>
-                <label className="block font-bold text-stone-800 mb-1">สาเหตุที่รายงาน:</label>
+                <FieldLabel className="text-stone-800">สาเหตุที่รายงาน:</FieldLabel>
                 <select
                   value={logReportReason}
                   onChange={(e) => setLogReportReason(e.target.value)}
@@ -1218,8 +1587,8 @@ export default function FarmingChecklistsPage() {
                 </select>
               </div>
               <div>
-                <label className="block font-bold text-stone-800 mb-1">รายละเอียดเพิ่มเติม:</label>
-                <textarea
+                <FieldLabel className="text-stone-800">รายละเอียดเพิ่มเติม:</FieldLabel>
+                <Textarea
                   rows={3}
                   value={logReportDetail}
                   onChange={(e) => setLogReportDetail(e.target.value)}
@@ -1246,9 +1615,144 @@ export default function FarmingChecklistsPage() {
           </div>
         </div>
       )}
+      {sharingLog && (
+        <div
+          className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/65 p-4"
+          onClick={() => setSharingLog(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-stone-200 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Share2 className="h-5 w-5 text-emerald-800" />
+                <h3 className="font-heading text-base font-bold text-stone-950">
+                  ส่งคำขอแชร์บันทึกให้สมาชิก
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSharingLog(null)}
+                className="rounded-md p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={onSendShareRequest} className="space-y-3 text-xs">
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-3 space-y-1">
+                <div className="font-bold text-stone-900">{sharingLog.log.title}</div>
+                <div>แปลง: {sharingLog.plotName} • {sharingLog.log.stage}</div>
+              </div>
+              <div>
+                <FieldLabel htmlFor="share-recipient-input" className="text-stone-800">
+                  ชื่อผู้ใช้ รหัสสมาชิก หรืออีเมลผู้รับ:
+                </FieldLabel>
+                <Input
+                  id="share-recipient-input"
+                  type="text"
+                  required
+                  value={shareRecipientInput}
+                  onChange={(e) => setShareRecipientInput(e.target.value)}
+                  placeholder="เช่น นายสมศักดิ์, M-104 หรือ member@thunglom.org"
+                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
+                />
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {memberList
+                    .filter((m) => m.memberId !== activeActor.memberId)
+                    .map((m) => (
+                      <button
+                        key={m.memberId}
+                        type="button"
+                        onClick={() => setShareRecipientInput(m.memberId)}
+                        className="rounded-md border border-stone-200 bg-stone-50 px-2 py-1 text-[11px] font-bold text-stone-700 hover:border-emerald-600 hover:bg-emerald-50"
+                      >
+                        {m.ownerName} ({m.memberId})
+                      </button>
+                    ))}
+                </div>
+              </div>
+              <p className="text-[11px] text-stone-600">
+                ผู้รับจะเห็นคำขอในกล่อง &ldquo;บันทึกที่แชร์ถึงฉัน&rdquo; และต้องกด <strong>ยืนยันรับ</strong> ก่อนจึงจะเปิดอ่านรายละเอียดบันทึกนี้ได้
+              </p>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSharingLog(null)}
+                  className="rounded-lg border border-stone-300 bg-white px-3.5 py-2 font-bold text-stone-700"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-emerald-800 px-4 py-2 font-bold text-white hover:bg-emerald-900"
+                >
+                  ส่งคำขอแชร์
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {showArchivedModal && (
+        <div
+          className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/65 p-4"
+          onClick={() => setShowArchivedModal(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-xl border border-stone-200 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Archive className="h-5 w-5 text-stone-700" />
+                <h3 className="font-heading text-base font-bold text-stone-950">
+                  คลังแฟ้มแปลงนาที่เก็บไว้ ({archivedPlots.length})
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowArchivedModal(false)}
+                className="rounded-md p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {archivedPlots.length === 0 ? (
+              <p className="py-4 text-center text-xs text-stone-600">
+                ยังไม่มีแฟ้มแปลงนาในคลัง เมื่อกด &ldquo;เก็บแฟ้มเข้าคลัง&rdquo; แฟ้มจะถูกย้ายมาพักไว้ที่นี่โดยไม่ลบบันทึกเดิม
+              </p>
+            ) : (
+              <div className="max-h-80 space-y-2.5 overflow-y-auto pr-1">
+                {archivedPlots.map((plot) => (
+                  <div
+                    key={plot.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-stone-950">{plot.name}</div>
+                      <div className="text-stone-600">
+                        เจ้าของ: {plot.ownerName} • {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void onArchiveOrRestorePlot(plot, false)}
+                      className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg bg-emerald-800 px-3 py-1.5 font-bold text-white hover:bg-emerald-900"
+                    >
+                      <ArchiveRestore className="h-3.5 w-3.5" />
+                      <span>กู้คืนแฟ้ม</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {confirmDeleteLog && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/65 p-4"
+          className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/65 p-4"
           onClick={() => setConfirmDeleteLog(null)}
         >
           <div

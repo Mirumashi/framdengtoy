@@ -1,5 +1,6 @@
 "use client";
 
+import { Input, Textarea } from '../components/ui/form-controls';
 import React, { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
@@ -16,6 +17,7 @@ import {
   Phone,
   Plus,
   Redo2,
+  RotateCcw,
   Ruler,
   Search,
   Trash2,
@@ -24,8 +26,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import AppShell from '../components/AppShell';
+import { Button } from '../components/ui/button';
+import { Dialog, DialogContent, DialogTitle } from '../components/ui/dialog';
 import { useThungLom } from '../context/ThungLomContext';
 import {
+  FarmPlot,
   MAP_ALERT_VISIBILITY_META,
   PIN_APPROVAL_STATUS_LABEL,
   PIN_CATEGORY_META,
@@ -101,6 +106,8 @@ export default function HomeVillageGisPage() {
     handleSaveManualSize,
     handleToggleLockFrame,
     handleUpdatePlotColor,
+    plotEditHistoryByPlotId,
+    handleRollbackPlot,
     handleApprovePlot,
     handleApproveServicePin,
     handleUpdateServicePin,
@@ -115,6 +122,7 @@ export default function HomeVillageGisPage() {
   const [mapSearchQuery, setMapSearchQuery] = useState<string>('');
   const [myOnlyFilter, setMyOnlyFilter] = useState<boolean>(false);
   const [selectedPinId, setSelectedPinId] = useState<string>(servicePins[0]?.id ?? '');
+  const [pinDetailModalOpen, setPinDetailModalOpen] = useState<boolean>(false);
   const [mobileToolOpen, setMobileToolOpen] = useState<boolean>(false);
 
   // ฟอร์มปักหมุดบริการใหม่ (Panel A)
@@ -141,6 +149,11 @@ export default function HomeVillageGisPage() {
   const [reportingPin, setReportingPin] = useState<VillageServicePin | null>(null);
   const [pinReportReason, setPinReportReason] = useState<string>('ข้อมูลบริการไม่ตรงความจริง / ติดต่อไม่ได้');
   const [pinReportDetail, setPinReportDetail] = useState<string>('');
+
+  // กล่องรายงานแปลงนา
+  const [reportingPlot, setReportingPlot] = useState<FarmPlot | null>(null);
+  const [plotReportReason, setPlotReportReason] = useState<string>('ขนาดพื้นที่/แนวเขตแปลงนาไม่ตรงความจริง');
+  const [plotReportDetail, setPlotReportDetail] = useState<string>('');
 
   // กล่องยืนยันก่อนลบหมุดบริการ
   const [confirmDeletePin, setConfirmDeletePin] = useState<VillageServicePin | null>(null);
@@ -174,15 +187,22 @@ export default function HomeVillageGisPage() {
     setManualSizeNote(selectedPlot.manualSizeNote ?? '');
   }, [selectedPlot]);
 
+  const handledPlotParamRef = React.useRef<string | null>(null);
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const targetPlotId = params.get('plotId');
-    if (!targetPlotId) return;
+    if (!targetPlotId || handledPlotParamRef.current === targetPlotId) return;
     const found = plots.find((p) => p.id === targetPlotId);
     if (found) {
+      handledPlotParamRef.current = targetPlotId;
       handleSelectPlot(found);
-      setMapMode('MEASURE_PLOT');
+      const pts = found.points ?? [];
+      if (pts.length > 0) {
+        const lat = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+        const lng = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+        setFlyToTarget({ lat, lng, nonce: Date.now() });
+      }
     }
   }, [plots]);
 
@@ -459,6 +479,39 @@ export default function HomeVillageGisPage() {
     }
   };
 
+  const handleSubmitPlotReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportingPlot) return;
+    const pts = reportingPlot.points ?? [];
+    const avgLat = pts.length > 0 ? pts.reduce((s, p) => s + p[0], 0) / pts.length : 18.2256;
+    const avgLng = pts.length > 0 ? pts.reduce((s, p) => s + p[1], 0) / pts.length : 100.2416;
+    const detailText = [
+      `รายงานแปลงนา: "${reportingPlot.name}"`,
+      `เจ้าของแปลง: ${reportingPlot.ownerName}`,
+      `ขนาดปัจจุบัน: ${reportingPlot.rai} ไร่ ${reportingPlot.ngan} งาน ${reportingPlot.wah} ตร.ว.`,
+      `พิกัดกลางแปลง: ${avgLat.toFixed(5)}, ${avgLng.toFixed(5)}`,
+      `สาเหตุ: ${plotReportReason}`,
+      plotReportDetail.trim() ? `รายละเอียดเพิ่มเติม: ${plotReportDetail.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join(' • ');
+
+    const ok = await handleSubmitIssueReport({
+      plotId: reportingPlot.id,
+      targetAudience: 'GROUP_ORG',
+      issueType: `รายงานแปลงนา (${plotReportReason})`,
+      severity: 'ปานกลาง (ต้องรีบดูแล)',
+      detail: detailText,
+      solution: 'รอสมาชิก ประธาน รองประธาน หรือแอดมินตรวจสอบข้อมูลและแนวเขตแปลงนา',
+      escalationMode: 'MANUAL',
+    });
+    if (ok) {
+      setReportingPlot(null);
+      setPlotReportDetail('');
+      setStatusBanner(`ส่งรายงานแปลงนา "${reportingPlot.name}" เข้าศูนย์รับแจ้งปัญหาและหน้าตรวจสอบแล้ว`);
+    }
+  };
+
   const adjustQuickRaiNgan = (dRai: number, dNgan: number) => {
     let totalNgan = manualRai * 4 + manualNgan + dRai * 4 + dNgan;
     if (totalNgan < 0) totalNgan = 0;
@@ -477,53 +530,202 @@ export default function HomeVillageGisPage() {
     });
   };
 
+  const compactPinServiceForm = (
+    <form onSubmit={handleSaveNewServicePin} className="space-y-2.5 text-xs">
+      <div className="grid grid-cols-2 gap-1.5">
+        {(
+          [
+            ['TRACTOR', 'รถไถรับจ้าง'],
+            ['SUCTION', 'รถดูดข้าวเปลือก'],
+            ['MILL', 'โรงสีข้าว'],
+            ['OTHER', 'บริการอื่นๆ'],
+          ] as const
+        ).map(([catKey, catLabel]) => (
+          <button
+            key={catKey}
+            type="button"
+            onClick={() => setNewPinCategory(catKey)}
+            className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold transition ${
+              newPinCategory === catKey
+                ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
+                : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+            }`}
+          >
+            {catLabel}
+          </button>
+        ))}
+      </div>
+
+      <div className="space-y-1.5 rounded-lg border border-emerald-200 bg-emerald-50/60 p-2">
+        <div className="flex items-center justify-between gap-1.5">
+          <span className="text-[10.5px] font-bold text-emerald-950">พิกัดจุดบริการ</span>
+          <button
+            type="button"
+            onClick={() => {
+              if (typeof navigator !== 'undefined' && navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(
+                  (pos) => {
+                    const latV = Number(pos.coords.latitude.toFixed(6));
+                    const lngV = Number(pos.coords.longitude.toFixed(6));
+                    setNewPinLat(latV);
+                    setNewPinLng(lngV);
+                    setStatusBanner(`ตั้งพิกัด GPS ปัจจุบันแล้ว (${latV}, ${lngV})`);
+                  },
+                  () => setStatusBanner('ไม่สามารถดึงพิกัด GPS ปัจจุบันได้')
+                );
+              }
+            }}
+            className="rounded bg-emerald-800 px-2 py-1 text-[10px] font-bold text-white hover:bg-emerald-900"
+          >
+            ใช้ GPS ปัจจุบัน
+          </button>
+        </div>
+        <div className="flex gap-1">
+          <input
+            type="text"
+            value={googleMapsLinkInput}
+            onChange={(e) => setGoogleMapsLinkInput(e.target.value)}
+            placeholder="วางลิงก์ Google Maps หรือ 18.22, 100.24"
+            className="min-w-0 flex-1 rounded border border-emerald-300 bg-white px-2 py-1 text-[11px] text-stone-900"
+          />
+          <button
+            type="button"
+            disabled={isResolvingMapLink}
+            onClick={() => void handleResolveGoogleMapsInput()}
+            className="shrink-0 rounded bg-blue-700 px-2 py-1 text-[10.5px] font-bold text-white hover:bg-blue-800 disabled:opacity-50"
+          >
+            {isResolvingMapLink ? '...' : 'ดึงพิกัด'}
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <input
+            type="number"
+            step="0.00001"
+            value={newPinLat}
+            onChange={(e) => setNewPinLat(Number(e.target.value) || 18.2288)}
+            aria-label="ละติจูดหมุดบริการ"
+            className="w-full rounded border border-emerald-300 bg-white px-2 py-1 font-mono text-[11px] font-bold text-stone-900"
+          />
+          <input
+            type="number"
+            step="0.00001"
+            value={newPinLng}
+            onChange={(e) => setNewPinLng(Number(e.target.value) || 100.2433)}
+            aria-label="ลองจิจูดหมุดบริการ"
+            className="w-full rounded border border-emerald-300 bg-white px-2 py-1 font-mono text-[11px] font-bold text-stone-900"
+          />
+        </div>
+      </div>
+
+      <Input
+        type="text"
+        required
+        value={newPinName}
+        onChange={(e) => setNewPinName(e.target.value)}
+        placeholder="ชื่อบริการ เช่น รถไถพี่หนาน ม.9"
+        className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs"
+      />
+      <div className="grid grid-cols-2 gap-1.5">
+        <Input
+          type="text"
+          required
+          value={newPinPriceRate}
+          onChange={(e) => setNewPinPriceRate(e.target.value)}
+          placeholder="ค่าบริการ เช่น 500 บ./ชม."
+          className="w-full rounded-lg border border-amber-300 bg-amber-50/40 px-2.5 py-1.5 text-xs font-bold text-amber-950"
+        />
+        <Input
+          type="text"
+          value={newPinPhone}
+          onChange={(e) => setNewPinPhone(e.target.value)}
+          placeholder="เบอร์โทร 08X-XXX-XXXX"
+          className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs"
+        />
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {QUICK_RATES.map((rate) => (
+          <button
+            key={rate}
+            type="button"
+            onClick={() => setNewPinPriceRate(rate)}
+            className="rounded border border-stone-200 bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-800 hover:bg-amber-50"
+          >
+            {rate}
+          </button>
+        ))}
+      </div>
+      <Input
+        type="text"
+        value={newPinOwner}
+        onChange={(e) => setNewPinOwner(e.target.value)}
+        placeholder="ชื่อเจ้าของ / ผู้ให้บริการ"
+        className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs"
+      />
+      <input
+        type="file"
+        accept="image/*"
+        onChange={handlePinPhotoUpload}
+        className="w-full rounded-lg border border-stone-200 p-1 text-[10.5px] text-stone-700 file:mr-2 file:rounded file:border-0 file:bg-emerald-50 file:px-2 file:py-1 file:text-[10.5px] file:font-bold file:text-emerald-900"
+      />
+      <textarea
+        rows={2}
+        value={newPinDescription}
+        onChange={(e) => setNewPinDescription(e.target.value)}
+        placeholder="รายละเอียดเพิ่มเติม / พื้นที่ให้บริการ..."
+        className="w-full rounded-lg border border-stone-300 px-2.5 py-1.5 text-xs"
+      />
+      <button
+        type="submit"
+        className="w-full rounded-lg bg-emerald-800 py-2 text-xs font-bold text-white hover:bg-emerald-900"
+      >
+        บันทึกหมุดบริการ
+      </button>
+    </form>
+  );
+
   return (
     <AppShell>
-      <div className="space-y-5">
+      <div className="space-y-4">
         {/* คิวตรวจสอบและอนุมัติการแก้ไขขนาด/ข้อมูลแปลงนา */}
         {pendingApprovalPlots.length > 0 && (
-          <section className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 space-y-3 text-xs">
+          <section className="rounded-lg border border-stone-200 border-l-4 border-l-amber-500 bg-white px-4 py-3 space-y-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <strong className="font-heading text-sm text-amber-950">
-                แปลงนารอตรวจสอบและอนุมัติการแก้ไข
+              <strong className="font-heading text-xs sm:text-sm text-stone-900">
+                แปลงนารอตรวจสอบและอนุมัติการแก้ไข ({pendingApprovalPlots.length})
               </strong>
-              <span className="font-semibold text-amber-900">
+              <span className="text-[11px] font-medium text-amber-800">
                 {canApprovePins
-                  ? 'กรุณาตรวจสอบขนาด/พิกัดแปลงนาและกดอนุมัติ'
+                  ? 'ตรวจสอบขนาด/พิกัดแล้วกดอนุมัติ'
                   : 'รอสมาชิกกลุ่ม ประธาน หรือรองประธานอนุมัติ'}
               </span>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {pendingApprovalPlots.map((plot) => (
                 <div
                   key={plot.id}
-                  className="rounded-lg border border-amber-200 bg-white p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
+                  className="rounded-md border border-stone-200/80 bg-stone-50/70 px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
                 >
                   <div className="space-y-0.5 min-w-0">
                     <div className="font-bold text-stone-900 truncate">{plot.name}</div>
-                    <div className="text-stone-600">
-                      เจ้าของ: {plot.ownerName} • {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.
+                    <div className="text-[11px] text-stone-600">
+                      {plot.ownerName} • {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.
+                      {plot.pendingEditReason ? ` — ${plot.pendingEditReason}` : ''}
                     </div>
-                    {plot.pendingEditReason && (
-                      <div className="text-[11px] font-semibold text-amber-800">
-                        รายการแก้: {plot.pendingEditReason}
-                      </div>
-                    )}
                   </div>
                   {canApprovePins && (
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => handleApprovePlot(plot.id, 'APPROVED')}
-                        className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-3 py-1.5 font-bold text-white hover:bg-emerald-800"
+                        className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 transition"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>อนุมัติแปลง</span>
+                        <span>อนุมัติ</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => handleApprovePlot(plot.id, 'REJECTED')}
-                        className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1.5 font-bold text-rose-700 hover:bg-rose-100"
+                        className="inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 transition"
                       >
                         <XCircle className="h-3.5 w-3.5" />
                         <span>ไม่อนุมัติ</span>
@@ -538,24 +740,24 @@ export default function HomeVillageGisPage() {
 
         {/* คิวอนุมัติหมุดบริการหมู่บ้าน (แสดงให้ผู้มีสิทธิ์ตรวจสอบและเจ้าของหมุดที่รอตรวจ) */}
         {pendingPins.length > 0 && (
-          <section className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 space-y-3 text-xs">
+          <section className="rounded-lg border border-stone-200 border-l-4 border-l-amber-500 bg-white px-4 py-3 space-y-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <strong className="font-heading text-sm text-amber-950">
-                หมุดบริการรอตรวจสอบ
+              <strong className="font-heading text-xs sm:text-sm text-stone-900">
+                หมุดบริการรอตรวจสอบ ({pendingPins.length})
               </strong>
-              <span className="font-semibold text-amber-900">
+              <span className="text-[11px] font-medium text-amber-800">
                 {canApprovePins
-                  ? 'ท่านกดยืนยันได้ทันที — ต้องการผู้ยืนยันเพียง 1 คน'
-                  : 'รอสมาชิกกลุ่ม ประธาน หรือรองประธานคนใดคนหนึ่งยืนยัน'}
+                  ? 'กดยืนยันได้ทันที (ต้องการผู้ยืนยัน 1 คน)'
+                  : 'รอสมาชิกกลุ่ม ประธาน หรือรองประธานยืนยัน'}
               </span>
             </div>
-            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
               {pendingPins.map((req) => (
                 <div
                   key={req.id}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-white p-3"
+                  className="flex items-center justify-between gap-3 rounded-md border border-stone-200/80 bg-stone-50/70 px-3 py-2"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <img
                       src={
                         req.photoUrl ||
@@ -568,14 +770,13 @@ export default function HomeVillageGisPage() {
                         )
                       }
                       alt={req.name}
-                      className="h-12 w-16 shrink-0 rounded-md border border-stone-200 object-cover"
+                      className="h-10 w-14 shrink-0 rounded border border-stone-200 object-cover"
                     />
                     <div className="min-w-0">
                       <div className="truncate font-bold text-stone-900">{req.name}</div>
-                      <div className="text-[11px] font-semibold text-emerald-800">
-                        {req.priceRate}
+                      <div className="text-[11px] text-stone-600 truncate">
+                        <span className="font-semibold text-emerald-800">{req.priceRate}</span> • ผู้ส่ง: {req.createdBy}
                       </div>
-                      <div className="text-[11px] text-stone-500">ผู้ส่ง: {req.createdBy}</div>
                     </div>
                   </div>
                   {canApprovePins && (
@@ -583,15 +784,15 @@ export default function HomeVillageGisPage() {
                       <button
                         type="button"
                         onClick={() => handleApprovePinDecision(req.id, 'APPROVED')}
-                        className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-800"
+                        className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 transition"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>ยืนยันหมุด</span>
+                        <span>ยืนยัน</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => handleApprovePinDecision(req.id, 'REJECTED')}
-                        className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                        className="inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 transition"
                       >
                         <XCircle className="h-3.5 w-3.5" />
                         <span>ไม่ผ่าน</span>
@@ -604,21 +805,21 @@ export default function HomeVillageGisPage() {
           </section>
         )}
 
-        {/* แถบหัวเรื่องและตัวกรองหมวดหมู่บริการ (ไม่มีวงเล็บตัวเลข) */}
-        <section className="rounded-xl border border-stone-200 bg-white p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 shadow-2xs">
-          <div>
-            <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider block mb-1">
-              ระบบแผนที่สารสนเทศภูมิศาสตร์ • บ้านทุ่งล้อม ม.9
+        {/* แถบหัวเรื่องและตัวกรองหมวดหมู่บริการ (วางบนพื้นกระดาษโดยตรง ลดความซ้อนของกล่อง) */}
+        <section className="pt-1 pb-3 border-b border-stone-200/80 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+          <div className="max-w-2xl">
+            <span className="text-[11px] font-bold text-emerald-800 tracking-wide block mb-1">
+              สารสนเทศภูมิศาสตร์ • บ้านทุ่งล้อม หมู่ที่ 9
             </span>
-            <h1 className="font-heading font-bold text-xl sm:text-2xl text-stone-900">
-              แผนที่พิกัดโรงสีข้าวแต่ละแห่ง แปลงนาสมาชิก และบริการชุมชน
+            <h1 className="font-heading font-bold text-xl sm:text-2xl text-stone-900 tracking-tight leading-snug">
+              แผนที่แปลงนาสมาชิก โรงสีข้าว และบริการชุมชน
             </h1>
-            <p className="text-xs text-stone-600 mt-1">
-              แสดงรูปโปรไฟล์เจ้าของแปลงนาบนพื้นที่เพาะปลูก พร้อมรูปภาพและอัตราค่าบริการของโรงสีข้าว รถไถ และรถดูดข้าวบนแผนที่เดียว
+            <p className="text-xs sm:text-[13px] text-stone-600 mt-1 leading-relaxed">
+              ดูขอบเขตแปลงนาพร้อมรูปเจ้าของ พิกัดโรงสีข้าว รถไถ และรถดูดข้าวในพื้นที่บ้านทุ่งล้อมได้ในหน้าเดียว
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-stone-200/70 p-1 self-start lg:self-auto">
             {(
               [
                 ['ALL', 'ทั้งหมด'],
@@ -631,11 +832,12 @@ export default function HomeVillageGisPage() {
               <button
                 key={key}
                 type="button"
+                aria-pressed={pinCategoryFilter === key}
                 onClick={() => setPinCategoryFilter(key)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                className={`min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                   pinCategoryFilter === key
-                    ? 'bg-emerald-800 text-white font-bold shadow-2xs'
-                    : 'bg-white border border-stone-200 text-stone-700 hover:bg-stone-100'
+                    ? 'bg-emerald-900 text-white font-bold shadow-2xs'
+                    : 'text-stone-700 hover:text-stone-950 hover:bg-white/60'
                 }`}
               >
                 {label}
@@ -649,52 +851,56 @@ export default function HomeVillageGisPage() {
           {/* ฝั่งซ้าย 8 คอลัมน์: แผนที่ดาวเทียมรวม + การ์ดรายละเอียดหมุดที่เลือก */}
           <div className="lg:col-span-8 space-y-5">
             <div className="rounded-xl border border-stone-200 bg-white p-4 space-y-3 shadow-2xs">
-              {/* สวิตช์สลับโหมด 2 โหมด + มุมมองแปลงนา */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-stone-100">
-                <div className="flex flex-wrap items-center gap-2">
+              {/* สวิตช์สลับโหมด 3 โหมด + มุมมองแปลงนา */}
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 pb-2 border-b border-stone-100">
+                <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2">
                   <button
                     type="button"
+                    aria-pressed={mapMode === 'VIEW'}
                     onClick={() => setMapMode('VIEW')}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 ${
+                    className={`min-h-[44px] sm:min-h-[38px] px-2 sm:px-3.5 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center space-x-1.5 whitespace-nowrap ${
                       mapMode === 'VIEW'
-                        ? 'bg-emerald-800 text-white shadow-xs'
+                        ? 'bg-emerald-800 text-white shadow-xs ring-2 ring-emerald-800/20'
                         : 'bg-stone-100 hover:bg-stone-200 text-stone-700'
                     }`}
                   >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>ดูปกติ (แปลง+บริการ)</span>
+                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                    <span>ดูปกติ</span>
                   </button>
                   <button
                     type="button"
+                    aria-pressed={mapMode === 'MEASURE_PLOT'}
                     onClick={() => setMapMode('MEASURE_PLOT')}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 ${
+                    className={`min-h-[44px] sm:min-h-[38px] px-2 sm:px-3.5 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center space-x-1.5 whitespace-nowrap ${
                       mapMode === 'MEASURE_PLOT'
-                        ? 'bg-emerald-800 text-white shadow-xs'
+                        ? 'bg-emerald-800 text-white shadow-xs ring-2 ring-emerald-800/20'
                         : 'bg-stone-100 hover:bg-stone-200 text-stone-700'
                     }`}
                   >
-                    <Ruler className="w-3.5 h-3.5" />
-                    <span>โหมดวัดพื้นที่เพาะปลูก</span>
+                    <Ruler className="w-3.5 h-3.5 shrink-0" />
+                    <span>วัดพื้นที่</span>
                   </button>
                   <button
                     type="button"
+                    aria-pressed={mapMode === 'PIN_SERVICE'}
                     onClick={() => setMapMode('PIN_SERVICE')}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-bold transition flex items-center space-x-1.5 ${
+                    className={`min-h-[44px] sm:min-h-[38px] px-2 sm:px-3.5 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center space-x-1.5 whitespace-nowrap ${
                       mapMode === 'PIN_SERVICE'
-                        ? 'bg-emerald-800 text-white shadow-xs'
+                        ? 'bg-emerald-800 text-white shadow-xs ring-2 ring-emerald-800/20'
                         : 'bg-stone-100 hover:bg-stone-200 text-stone-700'
                     }`}
                   >
-                    <MapPin className="w-3.5 h-3.5" />
-                    <span>โหมดปักหมุดโรงสีและบริการชุมชน</span>
+                    <MapPin className="w-3.5 h-3.5 shrink-0" />
+                    <span>ปักหมุดบริการ</span>
                   </button>
                 </div>
 
-                <div className="inline-flex rounded-lg p-1 bg-stone-100 border border-stone-200 text-xs font-bold">
+                <div className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex rounded-lg p-1 bg-stone-100 border border-stone-200 text-xs font-bold">
                   <button
                     type="button"
+                    aria-pressed={plotViewMode === 'COMMUNITY'}
                     onClick={() => setPlotViewMode('COMMUNITY')}
-                    className={`px-3 py-1 rounded-md transition ${
+                    className={`min-h-[40px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-md transition whitespace-nowrap ${
                       plotViewMode === 'COMMUNITY'
                         ? 'bg-emerald-800 text-white shadow-2xs'
                         : 'text-stone-600 hover:text-stone-900'
@@ -704,8 +910,9 @@ export default function HomeVillageGisPage() {
                   </button>
                   <button
                     type="button"
+                    aria-pressed={plotViewMode === 'MY'}
                     onClick={() => setPlotViewMode('MY')}
-                    className={`px-3 py-1 rounded-md transition ${
+                    className={`min-h-[40px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-md transition whitespace-nowrap ${
                       plotViewMode === 'MY'
                         ? 'bg-emerald-800 text-white shadow-2xs'
                         : 'text-stone-600 hover:text-stone-900'
@@ -716,11 +923,23 @@ export default function HomeVillageGisPage() {
                 </div>
               </div>
 
+              {/* คำแนะนำสั้นๆ 1 บรรทัดตามโหมดที่เลือก */}
+              <div className="flex items-center gap-2 rounded-lg border border-emerald-200/80 bg-emerald-50/70 px-3 py-1.5 text-xs font-medium text-emerald-950">
+                <Info className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                <span className="leading-snug">
+                  {mapMode === 'VIEW'
+                    ? 'โหมดดูปกติ: แตะแปลงนาหรือหมุดบริการบนแผนที่เพื่อดูข้อมูลและโทรติดต่อได้ทันที'
+                    : mapMode === 'MEASURE_PLOT'
+                    ? 'โหมดวัดพื้นที่: แตะแผนที่หรือลากหมุดมุมแปลงเพื่อปรับขนาด แล้วกดบันทึกด้านข้าง'
+                    : 'โหมดปักหมุดบริการ: เลื่อนเป้ากากบาทหรือแตะแผนที่เพื่อเลือกจุด แล้วกรอกข้อมูลบริการ'}
+                </span>
+              </div>
+
               {/* แถบค้นหาชื่อเจ้าของ / ชื่อแปลงนา / ชื่อหมุดบริการ + ปุ่มหาหมุดของฉัน */}
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <div className="relative flex-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-500" />
-                  <input
+                  <Input
                     type="text"
                     value={mapSearchQuery}
                     onChange={(e) => setMapSearchQuery(e.target.value)}
@@ -760,7 +979,7 @@ export default function HomeVillageGisPage() {
                       if (myPlot) handleSelectPlot(myPlot);
                     }
                   }}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold whitespace-nowrap transition ${
+                  className={`inline-flex min-h-[44px] sm:min-h-0 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold whitespace-nowrap transition ${
                     myOnlyFilter
                       ? 'border-emerald-800 bg-emerald-900 text-white'
                       : 'border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100'
@@ -773,7 +992,7 @@ export default function HomeVillageGisPage() {
 
               {/* หาที่แปลงนาโดยวางลิงก์ Google Maps / พิกัด */}
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                <input
+                <Input
                   type="text"
                   value={plotMapLinkInput}
                   onChange={(e) => setPlotMapLinkInput(e.target.value)}
@@ -790,7 +1009,7 @@ export default function HomeVillageGisPage() {
                   type="button"
                   disabled={isResolvingPlotLink || !plotMapLinkInput.trim()}
                   onClick={() => void handleResolvePlotMapLink()}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-40 whitespace-nowrap"
+                  className="inline-flex min-h-[44px] sm:min-h-0 items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-40 whitespace-nowrap"
                 >
                   <MapPin className="h-3.5 w-3.5" />
                   <span>{isResolvingPlotLink ? 'กำลังค้นหา...' : 'ไปที่พิกัดแปลง'}</span>
@@ -817,7 +1036,10 @@ export default function HomeVillageGisPage() {
                 onSelectPlot={(plot) => {
                   handleSelectPlot(plot);
                 }}
-                onSelectPin={(id) => setSelectedPinId(id)}
+                onSelectPin={(id) => {
+                  setSelectedPinId(id);
+                  setPinDetailModalOpen(true);
+                }}
                 onApprovePin={(id) => handleApprovePinDecision(id, 'APPROVED')}
                 onEditPin={(pin) => {
                   setEditingPin(pin);
@@ -853,6 +1075,10 @@ export default function HomeVillageGisPage() {
                   setReportingPin(pin);
                   setPinReportDetail('');
                 }}
+                onReportPlot={(plot) => {
+                  setReportingPlot(plot);
+                  setPlotReportDetail('');
+                }}
                 onPickDraftPinLatLng={(lat, lng) => {
                   setNewPinLat(lat);
                   setNewPinLng(lng);
@@ -863,185 +1089,522 @@ export default function HomeVillageGisPage() {
                 onMoveVertex={handleMoveVertex}
                 onDeleteVertexAt={handleDeleteVertexAt}
                 onCreateNewPlotWithPoints={handleCreateNewPlotWithPoints}
-              />
-            </div>
-
-            {/* การ์ดรายละเอียดหมุดบริการที่เลือก (แสดงรูปภาพของบริการชัดเจน) */}
-            {selectedPin && (
-              <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-4">
-                <div className="flex items-center justify-between pb-3 border-b border-stone-100">
-                  <div className="flex items-center space-x-2">
-                    <Info className="w-4 h-4 text-emerald-700" />
-                    <h2 className="font-heading font-bold text-sm sm:text-base text-stone-900">
-                      ข้อมูลบริการที่เลือกบนแผนที่
-                    </h2>
-                  </div>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold ${PIN_CATEGORY_META[selectedPin.category].badgeBg} ${PIN_CATEGORY_META[selectedPin.category].badgeText} ${PIN_CATEGORY_META[selectedPin.category].badgeBorder}`}
-                  >
-                    {selectedPin.categoryLabel}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-                  <div className="sm:col-span-5 overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
-                    <img
-                      src={
-                        selectedPin.photoUrl ||
-                        createServicePhotoSvg(
-                          PIN_CATEGORY_META[selectedPin.category].color,
-                          '#1c241e',
-                          selectedPin.categoryLabel,
-                          selectedPin.name,
-                          selectedPin.priceRate
-                        )
-                      }
-                      alt={selectedPin.name}
-                      className="h-44 w-full object-cover"
-                    />
-                  </div>
-                  <div className="sm:col-span-7 space-y-2.5 text-xs">
-                    <h3 className="font-heading text-base font-bold text-stone-900">
-                      {selectedPin.name}
-                    </h3>
-                    <div className="inline-block rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-bold text-amber-900">
-                      อัตราค่าบริการ / ราคารับซื้อ: {selectedPin.priceRate}
-                    </div>
-                    <p className="text-stone-600 leading-relaxed">{selectedPin.description}</p>
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100 text-[11px] text-stone-600">
-                      <div className="space-y-0.5">
-                        <div>
-                          ผู้ให้บริการ: <strong className="text-stone-900">{selectedPin.ownerName}</strong>
-                        </div>
-                        <div>
-                          ผู้ปักหมุด: <strong className="text-stone-900">{selectedPin.createdBy || selectedPin.ownerName}</strong>
-                        </div>
+                fullscreenSidePanel={
+                  <div className="space-y-3 text-xs">
+                    <div className="border-b border-stone-100 pb-2">
+                      <span className="text-[11px] font-bold text-emerald-800 uppercase block">
+                        {mapMode === 'VIEW'
+                          ? 'หน้าปกติ · ดูแปลงนาและหมุดบริการ'
+                          : mapMode === 'PIN_SERVICE'
+                            ? 'โหมดปักหมุดบริการ'
+                            : 'เครื่องมือปรับปรุงขอบเขตแปลงนา & ข้อมูลแปลง'}
+                      </span>
+                      <h3 className="font-heading text-sm font-bold text-stone-950 mt-0.5">
+                        {selectedPlot.name}
+                      </h3>
+                      <div className="text-[11px] text-stone-600 mt-0.5">
+                        เจ้าของ: <strong>{selectedPlot.ownerName}</strong> ·{' '}
+                        {selectedPlot.rai} ไร่ {selectedPlot.ngan} งาน {selectedPlot.wah} ตร.ว.
                       </div>
-                      <span className="inline-flex items-center gap-1 font-bold text-emerald-800">
-                        <Phone className="h-3.5 w-3.5" />
-                        <span>{selectedPin.phone}</span>
-                      </span>
                     </div>
-                    <div
-                      className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
-                        selectedPin.approvalStatus === 'APPROVED'
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                          : selectedPin.approvalStatus === 'PENDING'
-                          ? 'border-amber-300 bg-amber-50 text-amber-900'
-                          : 'border-rose-200 bg-rose-50 text-rose-900'
-                      }`}
-                    >
-                      <span className="font-bold">
-                        สถานะ: {PIN_APPROVAL_STATUS_LABEL[selectedPin.approvalStatus]}
-                        {selectedPin.approvalStatus === 'APPROVED' && selectedPin.approvedBy
-                          ? ` • ยืนยันโดย ${selectedPin.approvedBy}`
-                          : ''}
-                      </span>
-                      {selectedPin.approvalStatus === 'PENDING' && canApprovePins && (
+
+                    {mapMode === 'MEASURE_PLOT' ? (
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-1 rounded-lg border border-stone-200 bg-stone-50 p-2">
+                          <span className="font-bold text-stone-700">ขยับกรอบ:</span>
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              disabled={!hasEditPermission}
+                              onClick={() => handleShiftFrame(0.00015, 0, 'ทิศเหนือ')}
+                              className="rounded border border-stone-300 bg-white px-2 py-0.5 font-bold hover:bg-stone-100 disabled:opacity-40"
+                            >
+                              เหนือ
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!hasEditPermission}
+                              onClick={() => handleShiftFrame(-0.00015, 0, 'ทิศใต้')}
+                              className="rounded border border-stone-300 bg-white px-2 py-0.5 font-bold hover:bg-stone-100 disabled:opacity-40"
+                            >
+                              ใต้
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!hasEditPermission}
+                              onClick={() => handleShiftFrame(0, -0.00015, 'ทิศตะวันตก')}
+                              className="rounded border border-stone-300 bg-white px-2 py-0.5 font-bold hover:bg-stone-100 disabled:opacity-40"
+                            >
+                              ตก
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!hasEditPermission}
+                              onClick={() => handleShiftFrame(0, 0.00015, 'ทิศตะวันออก')}
+                              className="rounded border border-stone-300 bg-white px-2 py-0.5 font-bold hover:bg-stone-100 disabled:opacity-40"
+                            >
+                              ออก
+                            </button>
+                          </div>
+                        </div>
+
+                        <form onSubmit={onSubmitManualSize} className="space-y-2.5">
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <div>
+                              <label className="block font-semibold text-stone-700">ไร่</label>
+                              <Input density="compact"
+                                type="number"
+                                min={0}
+                                disabled={!hasEditPermission}
+                                value={manualRai}
+                                onChange={(e) => setManualRai(Number(e.target.value))}
+                                className="mt-0.5 w-full rounded border border-stone-300 px-2 py-1 font-bold"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-stone-700">งาน</label>
+                              <Input density="compact"
+                                type="number"
+                                min={0}
+                                max={3}
+                                disabled={!hasEditPermission}
+                                value={manualNgan}
+                                onChange={(e) => setManualNgan(Number(e.target.value))}
+                                className="mt-0.5 w-full rounded border border-stone-300 px-2 py-1 font-bold"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-semibold text-stone-700">ตร.ว.</label>
+                              <Input density="compact"
+                                type="number"
+                                min={0}
+                                max={99}
+                                disabled={!hasEditPermission}
+                                value={manualWah}
+                                onChange={(e) => setManualWah(Number(e.target.value))}
+                                className="mt-0.5 w-full rounded border border-stone-300 px-2 py-1 font-bold"
+                              />
+                            </div>
+                          </div>
+
+                          <label className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/70 p-2 text-[11px] text-stone-800 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              disabled={!hasEditPermission}
+                              checked={lockFrameOnManualSize}
+                              onChange={(e) => {
+                                const nextLocked = e.target.checked;
+                                setLockFrameOnManualSize(nextLocked);
+                                void handleToggleLockFrame(nextLocked);
+                              }}
+                              className="mt-0.5 h-4 w-4 accent-emerald-800"
+                            />
+                            <span className="font-semibold">
+                              ล็อกขนาดตามตัวเลขที่ใส่ (กรอบไม่เปลี่ยนตาม)
+                            </span>
+                          </label>
+
+                          <button
+                            type="submit"
+                            disabled={!hasEditPermission}
+                            className="w-full rounded-lg bg-emerald-800 py-2 font-bold text-white hover:bg-emerald-900 disabled:opacity-40"
+                          >
+                            บันทึกขนาดพื้นที่เพาะปลูก
+                          </button>
+                        </form>
+                      </div>
+                    ) : mapMode === 'PIN_SERVICE' ? (
+                      compactPinServiceForm
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="rounded-lg border border-stone-200 bg-stone-50 p-2.5 text-[11px] text-stone-700">
+                          พันธุ์ข้าว:{' '}
+                          <strong className="text-emerald-900">
+                            {varietyNameMap[selectedPlot.riceVariety.toUpperCase()] ??
+                              selectedPlot.riceVariety}
+                          </strong>
+                          <div className="mt-0.5 text-stone-500">
+                            พิกัด: {selectedPlotCenter.lat.toFixed(5)}, {selectedPlotCenter.lng.toFixed(5)}
+                          </div>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => handleApprovePinDecision(selectedPin.id, 'APPROVED')}
-                          className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800"
+                          onClick={() => setMapMode('MEASURE_PLOT')}
+                          className="w-full rounded-lg bg-emerald-800 py-2 font-bold text-white hover:bg-emerald-900"
                         >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          <span>ยืนยันหมุดนี้</span>
+                          เปิดเครื่องมือวัด / แก้ขนาดแปลงนี้
                         </button>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                      <a
-                        href={`tel:${selectedPin.phone.replace(/[^0-9+]/g, '')}`}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-emerald-900"
-                      >
-                        <Phone className="h-4 w-4" />
-                        <span>โทรด่วน {selectedPin.phone}</span>
-                      </a>
-                      <a
-                        href={buildGoogleMapsDirectionsUrl(selectedPin.lat, selectedPin.lng)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-blue-800"
-                      >
-                        <ExternalLink className="h-4 w-4" />
-                        <span>นำทาง GPS ไปยังจุดบริการ</span>
-                      </a>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReportingPin(selectedPin);
-                          setPinReportDetail('');
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
-                      >
-                        <AlertTriangle className="h-3.5 w-3.5" />
-                        <span>รายงานหมุด</span>
-                      </button>
-                      {canEditServicePin(activeActor, selectedPin) && (
                         <button
                           type="button"
                           onClick={() => {
-                            setEditingPin(selectedPin);
-                            setEditPinCategory(selectedPin.category);
-                            setEditPinName(selectedPin.name);
-                            setEditPinPriceRate(selectedPin.priceRate);
-                            setEditPinPhone(selectedPin.phone);
-                            setEditPinOwner(selectedPin.ownerName);
-                            setEditPinDescription(selectedPin.description);
-                            setEditPinPhotoUrl(selectedPin.photoUrl ?? '');
+                            setReportingPlot(selectedPlot);
+                            setPlotReportDetail('');
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                          className="w-full rounded-lg border border-amber-300 bg-amber-50 py-2 font-bold text-amber-900 hover:bg-amber-100"
                         >
-                          <Edit3 className="h-3.5 w-3.5" />
-                          <span>แก้ไขหมุด</span>
+                          รายงานแปลงนานี้
                         </button>
-                      )}
-                      {canDeleteServicePin(activeActor, selectedPin) && (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeletePin(selectedPin)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>ลบหมุดนี้</span>
-                        </button>
-                      )}
+                      </div>
+                    )}
+
+                    <div className="border-t border-stone-100 pt-2.5 space-y-1.5">
+                      <div className="font-bold text-stone-700">เลือกแปลงนาอื่นอย่างรวดเร็ว:</div>
+                      <div className="max-h-44 overflow-y-auto space-y-1 pr-0.5">
+                        {filteredMapPlots.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => handleSelectPlot(p)}
+                            className={`w-full rounded-lg border px-2.5 py-1.5 text-left transition ${
+                              p.id === selectedPlot.id
+                                ? 'border-emerald-700 bg-emerald-50 font-bold text-emerald-950'
+                                : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
+                            }`}
+                          >
+                            <div className="truncate">{p.name}</div>
+                            <div className="text-[10px] text-stone-500">
+                              {p.ownerName} • {p.rai} ไร่ {p.ngan} งาน
+                            </div>
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
-                </div>
-              </section>
-            )}
+                }
+                mapFloatingPanels={{
+                  tools: (
+                    <div className="space-y-2.5 text-xs">
+                      <div className="border-b border-stone-100 pb-2">
+                        <div className="font-heading text-xs font-bold text-stone-950 truncate">
+                          {selectedPlot.name}
+                        </div>
+                        <div className="text-[11px] text-stone-600 mt-0.5">
+                          เจ้าของ: <strong>{selectedPlot.ownerName}</strong> · {selectedPlot.rai} ไร่{' '}
+                          {selectedPlot.ngan} งาน {selectedPlot.wah} ตร.ว.
+                        </div>
+                        <div className="text-[10px] text-stone-500">
+                          พิกัด: {selectedPlotCenter.lat.toFixed(5)}, {selectedPlotCenter.lng.toFixed(5)}
+                        </div>
+                      </div>
+
+                      {mapMode === 'MEASURE_PLOT' ? (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-3 gap-1">
+                            <button
+                              type="button"
+                              disabled={!hasEditPermission}
+                              onClick={handleAddVertexPin}
+                              className="rounded-md bg-emerald-800 px-2 py-1.5 text-[10.5px] font-bold text-white hover:bg-emerald-900 disabled:opacity-40"
+                            >
+                              + จุดมุม
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!hasEditPermission || undoCount === 0}
+                              onClick={handleUndoPin}
+                              className="rounded-md border border-stone-300 bg-white px-2 py-1.5 text-[10.5px] font-bold text-stone-800 hover:bg-stone-50 disabled:opacity-40"
+                            >
+                              เลิกทำ
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!hasEditPermission || selectedPlot.points.length <= 3}
+                              onClick={handleRemoveLastPin}
+                              className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5 text-[10.5px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
+                            >
+                              ลบจุด
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-1 rounded-lg border border-stone-200 bg-stone-50 p-1.5">
+                            <span className="text-[10.5px] font-bold text-stone-700">ขยับกรอบ:</span>
+                            <div className="flex flex-wrap gap-1">
+                              <button
+                                type="button"
+                                disabled={!hasEditPermission}
+                                onClick={() => handleShiftFrame(0.00015, 0, 'ทิศเหนือ')}
+                                className="rounded border border-stone-300 bg-white px-1.5 py-0.5 text-[10px] font-bold hover:bg-stone-100 disabled:opacity-40"
+                              >
+                                เหนือ
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!hasEditPermission}
+                                onClick={() => handleShiftFrame(-0.00015, 0, 'ทิศใต้')}
+                                className="rounded border border-stone-300 bg-white px-1.5 py-0.5 text-[10px] font-bold hover:bg-stone-100 disabled:opacity-40"
+                              >
+                                ใต้
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!hasEditPermission}
+                                onClick={() => handleShiftFrame(0, -0.00015, 'ทิศตะวันตก')}
+                                className="rounded border border-stone-300 bg-white px-1.5 py-0.5 text-[10px] font-bold hover:bg-stone-100 disabled:opacity-40"
+                              >
+                                ตก
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!hasEditPermission}
+                                onClick={() => handleShiftFrame(0, 0.00015, 'ทิศตะวันออก')}
+                                className="rounded border border-stone-300 bg-white px-1.5 py-0.5 text-[10px] font-bold hover:bg-stone-100 disabled:opacity-40"
+                              >
+                                ออก
+                              </button>
+                            </div>
+                          </div>
+                          <form onSubmit={onSubmitManualSize} className="space-y-1.5">
+                            <div className="grid grid-cols-3 gap-1.5">
+                              <div>
+                                <label className="block text-[10px] font-bold text-stone-700">ไร่</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  disabled={!hasEditPermission}
+                                  value={manualRai}
+                                  onChange={(e) => setManualRai(Number(e.target.value))}
+                                  className="w-full rounded border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-900 disabled:opacity-50"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold text-stone-700">งาน</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={3}
+                                  disabled={!hasEditPermission}
+                                  value={manualNgan}
+                                  onChange={(e) => setManualNgan(Number(e.target.value))}
+                                  className="w-full rounded border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-900 disabled:opacity-50"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold text-stone-700">ตร.ว.</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={99}
+                                  disabled={!hasEditPermission}
+                                  value={manualWah}
+                                  onChange={(e) => setManualWah(Number(e.target.value))}
+                                  className="w-full rounded border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-900 disabled:opacity-50"
+                                />
+                              </div>
+                            </div>
+                            <button
+                              type="submit"
+                              disabled={!hasEditPermission}
+                              className="w-full rounded-lg bg-emerald-800 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-900 disabled:opacity-40"
+                            >
+                              บันทึกขนาดพื้นที่
+                            </button>
+                          </form>
+                          {(plotEditHistoryByPlotId[selectedPlot.id] ?? []).length > 0 && (
+                            <div className="border-t border-stone-200 pt-2 space-y-1">
+                              <div className="text-[10.5px] font-bold text-stone-800">
+                                ประวัติการแก้ไขล่าสุด:
+                              </div>
+                              {(plotEditHistoryByPlotId[selectedPlot.id] ?? [])
+                                .slice(0, 3)
+                                .map((entry) => (
+                                  <div
+                                    key={entry.historyId}
+                                    className="flex items-center justify-between gap-2 rounded border border-stone-200 bg-stone-50 px-2 py-1 text-[10px]"
+                                  >
+                                    <div className="min-w-0 truncate">
+                                      <strong>{entry.editedBy}</strong> · {entry.changeSummary}
+                                    </div>
+                                    {hasEditPermission && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void handleRollbackPlot(selectedPlot.id, entry.historyId)
+                                        }
+                                        className="shrink-0 rounded border border-emerald-300 bg-white px-1.5 py-0.5 font-bold text-emerald-900 hover:bg-emerald-50"
+                                      >
+                                        ย้อนกลับ
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                            </div>
+                          )}
+                        </div>
+                      ) : mapMode === 'PIN_SERVICE' ? (
+                        compactPinServiceForm
+                      ) : (
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setMapMode('MEASURE_PLOT')}
+                            className="w-full rounded-lg bg-emerald-800 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-900"
+                          >
+                            เปิดเครื่องมือวัด / แก้ขนาดแปลงนี้
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReportingPlot(selectedPlot);
+                              setPlotReportDetail('');
+                            }}
+                            className="w-full rounded-lg border border-amber-300 bg-amber-50 py-1.5 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+                          >
+                            รายงานแปลงนานี้
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ),
+                  plots: (
+                    <div className="space-y-2.5 text-xs">
+                      {myPlots.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[11px] font-bold text-emerald-900">แปลงนาของท่าน</div>
+                          {myPlots.map((plot) => (
+                            <button
+                              key={plot.id}
+                              type="button"
+                              onClick={() => handleSelectPlot(plot)}
+                              className={`w-full rounded-lg border px-2.5 py-1.5 text-left transition flex items-center gap-2 ${
+                                plot.id === selectedPlot.id
+                                  ? 'border-emerald-700 bg-emerald-50 ring-1 ring-emerald-700'
+                                  : 'border-stone-200 bg-white hover:bg-stone-50'
+                              }`}
+                            >
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: plot.color || '#1b5e20' }}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-bold text-stone-900">{plot.name}</div>
+                                <div className="text-[10px] text-stone-600">
+                                  {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-bold text-stone-700">
+                          รายการแปลงนาสมาชิกท่านอื่น
+                        </div>
+                        {otherPlots.map((plot) => (
+                          <button
+                            key={plot.id}
+                            type="button"
+                            onClick={() => handleSelectPlot(plot)}
+                            className={`w-full rounded-lg border px-2.5 py-1.5 text-left transition flex items-center gap-2 ${
+                              plot.id === selectedPlot.id
+                                ? 'border-emerald-700 bg-emerald-50 ring-1 ring-emerald-700'
+                                : 'border-stone-200 bg-stone-50/70 hover:bg-white'
+                            }`}
+                          >
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: plot.color || '#1b5e20' }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-bold text-stone-900">{plot.name}</div>
+                              <div className="text-[10px] text-stone-600">
+                                {plot.ownerName} • {plot.rai} ไร่ {plot.ngan} งาน
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ),
+                  services: (
+                    <div className="space-y-1.5 text-xs">
+                      <div className="text-[11px] font-bold text-stone-700">
+                        ทะเบียนโรงสีและบริการชุมชน
+                      </div>
+                      {approvedPins.map((pin) => {
+                        const meta = PIN_CATEGORY_META[pin.category];
+                        return (
+                          <button
+                            key={pin.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedPinId(pin.id);
+                              setPinDetailModalOpen(true);
+                            }}
+                            className={`w-full rounded-lg border px-2.5 py-2 text-left transition space-y-0.5 ${
+                              selectedPin?.id === pin.id
+                                ? 'border-emerald-700 bg-emerald-50/60 ring-1 ring-emerald-700'
+                                : 'border-stone-200 bg-white hover:bg-stone-50'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`rounded border px-1.5 py-0.5 text-[9.5px] font-bold ${meta.badgeBg} ${meta.badgeText} ${meta.badgeBorder}`}
+                              >
+                                {pin.categoryLabel}
+                              </span>
+                              <span className="text-[10.5px] font-bold text-amber-800">
+                                {pin.priceRate}
+                              </span>
+                            </div>
+                            <div className="font-bold text-stone-900 truncate">{pin.name}</div>
+                            <div className="text-[10px] text-stone-500 line-clamp-1">
+                              {pin.description}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ),
+                }}
+              />
+            </div>
           </div>
 
-          {/* ปุ่มเปิด-พับฟอร์มด้านข้างสำหรับมือถือ (< lg) เพื่อไม่ให้หน้าเว็บยาวเกินไป */}
-          <div className="lg:hidden grid grid-cols-2 gap-2">
+          {/* ปุ่มเปิด-พับฟอร์มด้านข้างสำหรับมือถือ (< lg) ให้ตรงกับ 3 โหมดบนแผนที่ */}
+          <div className="lg:hidden grid grid-cols-3 gap-2">
             <button
               type="button"
+              aria-pressed={mobileToolOpen && mapMode === 'VIEW'}
+              onClick={() => {
+                setMapMode('VIEW');
+                setMobileToolOpen((prev) => (mapMode === 'VIEW' ? !prev : true));
+              }}
+              className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-xs font-bold shadow-2xs whitespace-nowrap transition ${
+                mobileToolOpen && mapMode === 'VIEW'
+                  ? 'border-emerald-800 bg-emerald-900 text-white'
+                  : 'border-stone-300 bg-white text-stone-900'
+              }`}
+            >
+              <Eye className="h-4 w-4 shrink-0" />
+              <span>{mobileToolOpen && mapMode === 'VIEW' ? 'ซ่อนดูปกติ' : 'ดูปกติ'}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={mobileToolOpen && mapMode === 'MEASURE_PLOT'}
               onClick={() => {
                 setMapMode('MEASURE_PLOT');
                 setMobileToolOpen((prev) => (mapMode === 'MEASURE_PLOT' ? !prev : true));
               }}
-              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-bold shadow-2xs transition ${
+              className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-xs font-bold shadow-2xs whitespace-nowrap transition ${
                 mobileToolOpen && mapMode === 'MEASURE_PLOT'
                   ? 'border-emerald-800 bg-emerald-900 text-white'
-                  : 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                  : 'border-stone-300 bg-white text-stone-900'
               }`}
             >
               <Ruler className="h-4 w-4 shrink-0" />
               <span>
                 {mobileToolOpen && mapMode === 'MEASURE_PLOT'
-                  ? 'ซ่อนเครื่องมือแปลง'
-                  : 'วัดแปลง / แก้ขนาด'}
+                  ? 'ซ่อนวัดพื้นที่'
+                  : 'วัดพื้นที่'}
               </span>
             </button>
             <button
               type="button"
+              aria-pressed={mobileToolOpen && mapMode === 'PIN_SERVICE'}
               onClick={() => {
                 setMapMode('PIN_SERVICE');
                 setMobileToolOpen((prev) => (mapMode === 'PIN_SERVICE' ? !prev : true));
               }}
-              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-bold shadow-2xs transition ${
+              className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-xs font-bold shadow-2xs whitespace-nowrap transition ${
                 mobileToolOpen && mapMode === 'PIN_SERVICE'
                   ? 'border-emerald-800 bg-emerald-900 text-white'
                   : 'border-stone-300 bg-white text-stone-900'
@@ -1050,8 +1613,8 @@ export default function HomeVillageGisPage() {
               <MapPin className="h-4 w-4 shrink-0" />
               <span>
                 {mobileToolOpen && mapMode === 'PIN_SERVICE'
-                  ? 'ซ่อนฟอร์มปักหมุด'
-                  : 'ปักหมุดบริการใหม่'}
+                  ? 'ซ่อนปักหมุด'
+                  : 'ปักหมุดบริการ'}
               </span>
             </button>
           </div>
@@ -1090,24 +1653,19 @@ export default function HomeVillageGisPage() {
                     พิกัด GPS: {selectedPlotCenter.lat.toFixed(5)}, {selectedPlotCenter.lng.toFixed(5)}
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setMapMode('MEASURE_PLOT')}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-800 px-3 py-2 font-bold text-white hover:bg-emerald-900"
-                  >
-                    <Ruler className="h-3.5 w-3.5" />
-                    <span>วัด / แก้ไขแปลง</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMapMode('PIN_SERVICE')}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 font-bold text-emerald-900 hover:bg-emerald-100"
-                  >
-                    <MapPin className="h-3.5 w-3.5" />
-                    <span>ปักหมุดบริการ</span>
-                  </button>
-                </div>
+                <Button
+                  type="button"
+                  variant="amber"
+                  size="lg"
+                  className="w-full text-xs"
+                  onClick={() => {
+                    setReportingPlot(selectedPlot);
+                    setPlotReportDetail('');
+                  }}
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>รายงานแปลงนานี้</span>
+                </Button>
               </div>
             ) : mapMode === 'PIN_SERVICE' ? (
               <div className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-4">
@@ -1119,9 +1677,9 @@ export default function HomeVillageGisPage() {
                     <button
                       type="button"
                       onClick={() => setMapMode('VIEW')}
-                      className="inline-flex items-center gap-1 rounded-md border border-stone-300 bg-stone-50 px-2 py-0.5 text-[11px] font-bold text-stone-700 hover:bg-stone-100"
+                      className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded-md border border-stone-300 bg-stone-50 px-3 py-2 sm:px-2 sm:py-0.5 text-xs sm:text-[11px] font-bold text-stone-700 hover:bg-stone-100"
                     >
-                      <X className="h-3 w-3" />
+                      <X className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                       <span>ปิดโหมด</span>
                     </button>
                   </div>
@@ -1215,7 +1773,7 @@ export default function HomeVillageGisPage() {
                         หรือวางลิงก์ Google Maps / พิกัด (เช่น https://maps.google.com/...):
                       </label>
                       <div className="flex gap-1.5">
-                        <input
+                        <Input density="compact"
                           type="text"
                           value={googleMapsLinkInput}
                           onChange={(e) => setGoogleMapsLinkInput(e.target.value)}
@@ -1235,7 +1793,7 @@ export default function HomeVillageGisPage() {
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <div>
                         <label className="block text-[11px] font-bold text-stone-700">ละติจูด</label>
-                        <input
+                        <Input density="compact"
                           type="number"
                           step="0.00001"
                           value={newPinLat}
@@ -1245,7 +1803,7 @@ export default function HomeVillageGisPage() {
                       </div>
                       <div>
                         <label className="block text-[11px] font-bold text-stone-700">ลองจิจูด</label>
-                        <input
+                        <Input density="compact"
                           type="number"
                           step="0.00001"
                           value={newPinLng}
@@ -1259,7 +1817,7 @@ export default function HomeVillageGisPage() {
                   {/* ขั้นที่ 3: กรอกข้อมูลบริการ */}
                   <div className="space-y-3">
                     <div className="font-bold text-stone-900">ขั้นที่ 3: กรอกข้อมูลและค่าบริการ</div>
-                    <input
+                    <Input
                       type="text"
                       required
                       value={newPinName}
@@ -1269,7 +1827,7 @@ export default function HomeVillageGisPage() {
                     />
 
                     <div className="grid grid-cols-2 gap-2">
-                      <input
+                      <Input
                         type="text"
                         required
                         value={newPinPriceRate}
@@ -1277,7 +1835,7 @@ export default function HomeVillageGisPage() {
                         placeholder="ค่าบริการ เช่น 500 บ./ชม."
                         className="w-full px-3 py-2.5 rounded-xl border border-amber-300 bg-amber-50/40 font-bold text-amber-950 text-sm"
                       />
-                      <input
+                      <Input
                         type="text"
                         value={newPinPhone}
                         onChange={(e) => setNewPinPhone(e.target.value)}
@@ -1299,7 +1857,7 @@ export default function HomeVillageGisPage() {
                       ))}
                     </div>
 
-                    <input
+                    <Input
                       type="text"
                       value={newPinOwner}
                       onChange={(e) => setNewPinOwner(e.target.value)}
@@ -1326,7 +1884,7 @@ export default function HomeVillageGisPage() {
                       )}
                     </div>
 
-                    <textarea
+                    <Textarea
                       rows={2}
                       required
                       value={newPinDescription}
@@ -1356,9 +1914,9 @@ export default function HomeVillageGisPage() {
                     <button
                       type="button"
                       onClick={() => setMapMode('VIEW')}
-                      className="inline-flex items-center gap-1 rounded-md border border-stone-300 bg-stone-50 px-2 py-0.5 text-[11px] font-bold text-stone-700 hover:bg-stone-100"
+                      className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded-md border border-stone-300 bg-stone-50 px-3 py-2 sm:px-2 sm:py-0.5 text-xs sm:text-[11px] font-bold text-stone-700 hover:bg-stone-100"
                     >
-                      <X className="h-3 w-3" />
+                      <X className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                       <span>ปิดโหมด</span>
                     </button>
                   </div>
@@ -1417,7 +1975,7 @@ export default function HomeVillageGisPage() {
                   type="button"
                   disabled={!hasEditPermission}
                   onClick={handleAddVertexPin}
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-800 py-2 font-bold text-white hover:bg-emerald-900 disabled:opacity-40"
+                  className="w-full min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-800 py-2.5 sm:py-2 font-bold text-white hover:bg-emerald-900 disabled:opacity-40"
                 >
                   <Plus className="h-4 w-4" />
                   <span>เพิ่มหมุดมุมแปลงนา (+1 จุด) หรือคลิกบนแผนที่</span>
@@ -1427,7 +1985,7 @@ export default function HomeVillageGisPage() {
                     type="button"
                     disabled={!hasEditPermission || undoCount === 0}
                     onClick={handleUndoPin}
-                    className="inline-flex items-center justify-center gap-1 rounded-md border border-stone-300 bg-stone-50 py-1.5 font-semibold text-stone-800 hover:bg-stone-100 disabled:opacity-40"
+                    className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1 rounded-md border border-stone-300 bg-stone-50 py-2 sm:py-1.5 font-semibold text-stone-800 hover:bg-stone-100 disabled:opacity-40"
                   >
                     <Undo2 className="h-3.5 w-3.5" />
                     <span>เลิกทำ</span>
@@ -1436,7 +1994,7 @@ export default function HomeVillageGisPage() {
                     type="button"
                     disabled={!hasEditPermission || redoCount === 0}
                     onClick={handleRedoPin}
-                    className="inline-flex items-center justify-center gap-1 rounded-md border border-stone-300 bg-stone-50 py-1.5 font-semibold text-stone-800 hover:bg-stone-100 disabled:opacity-40"
+                    className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1 rounded-md border border-stone-300 bg-stone-50 py-2 sm:py-1.5 font-semibold text-stone-800 hover:bg-stone-100 disabled:opacity-40"
                   >
                     <Redo2 className="h-3.5 w-3.5" />
                     <span>ทำซ้ำ</span>
@@ -1445,7 +2003,7 @@ export default function HomeVillageGisPage() {
                     type="button"
                     disabled={!hasEditPermission || selectedPlot.points.length <= 3}
                     onClick={handleRemoveLastPin}
-                    className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-200 bg-rose-50 py-1.5 font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
+                    className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1 rounded-md border border-rose-200 bg-rose-50 py-2 sm:py-1.5 font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>ลบจุดล่าสุด</span>
@@ -1462,7 +2020,7 @@ export default function HomeVillageGisPage() {
                       type="button"
                       disabled={!hasEditPermission}
                       onClick={() => handleShiftFrame(0.00015, 0, 'ทิศเหนือ')}
-                      className="rounded border border-stone-300 bg-white px-2 py-0.5 font-bold hover:bg-stone-100 disabled:opacity-40"
+                      className="min-h-[40px] sm:min-h-0 rounded border border-stone-300 bg-white px-3 py-1.5 sm:px-2 sm:py-0.5 font-bold hover:bg-stone-100 disabled:opacity-40"
                     >
                       เหนือ
                     </button>
@@ -1470,7 +2028,7 @@ export default function HomeVillageGisPage() {
                       type="button"
                       disabled={!hasEditPermission}
                       onClick={() => handleShiftFrame(-0.00015, 0, 'ทิศใต้')}
-                      className="rounded border border-stone-300 bg-white px-2 py-0.5 font-bold hover:bg-stone-100 disabled:opacity-40"
+                      className="min-h-[40px] sm:min-h-0 rounded border border-stone-300 bg-white px-3 py-1.5 sm:px-2 sm:py-0.5 font-bold hover:bg-stone-100 disabled:opacity-40"
                     >
                       ใต้
                     </button>
@@ -1478,7 +2036,7 @@ export default function HomeVillageGisPage() {
                       type="button"
                       disabled={!hasEditPermission}
                       onClick={() => handleShiftFrame(0, -0.00015, 'ทิศตะวันตก')}
-                      className="rounded border border-stone-300 bg-white px-2 py-0.5 font-bold hover:bg-stone-100 disabled:opacity-40"
+                      className="min-h-[40px] sm:min-h-0 rounded border border-stone-300 bg-white px-3 py-1.5 sm:px-2 sm:py-0.5 font-bold hover:bg-stone-100 disabled:opacity-40"
                     >
                       ตก
                     </button>
@@ -1486,7 +2044,7 @@ export default function HomeVillageGisPage() {
                       type="button"
                       disabled={!hasEditPermission}
                       onClick={() => handleShiftFrame(0, 0.00015, 'ทิศตะวันออก')}
-                      className="rounded border border-stone-300 bg-white px-2 py-0.5 font-bold hover:bg-stone-100 disabled:opacity-40"
+                      className="min-h-[40px] sm:min-h-0 rounded border border-stone-300 bg-white px-3 py-1.5 sm:px-2 sm:py-0.5 font-bold hover:bg-stone-100 disabled:opacity-40"
                     >
                       ออก
                     </button>
@@ -1514,7 +2072,7 @@ export default function HomeVillageGisPage() {
                   <div className="grid grid-cols-3 gap-2">
                     <div>
                       <label className="block font-semibold text-stone-700">ไร่</label>
-                      <input
+                      <Input density="compact"
                         type="number"
                         min={0}
                         disabled={!hasEditPermission}
@@ -1525,7 +2083,7 @@ export default function HomeVillageGisPage() {
                     </div>
                     <div>
                       <label className="block font-semibold text-stone-700">งาน</label>
-                      <input
+                      <Input density="compact"
                         type="number"
                         min={0}
                         max={3}
@@ -1537,7 +2095,7 @@ export default function HomeVillageGisPage() {
                     </div>
                     <div>
                       <label className="block font-semibold text-stone-700">ตร.ว.</label>
-                      <input
+                      <Input density="compact"
                         type="number"
                         min={0}
                         max={99}
@@ -1554,7 +2112,7 @@ export default function HomeVillageGisPage() {
                       type="button"
                       disabled={!hasEditPermission}
                       onClick={() => adjustQuickRaiNgan(-1, 0)}
-                      className="rounded border border-stone-300 bg-white px-2 py-1 font-bold hover:bg-stone-100 disabled:opacity-40"
+                      className="min-h-[44px] sm:min-h-0 rounded border border-stone-300 bg-white px-3 py-2 sm:px-2 sm:py-1 font-bold hover:bg-stone-100 disabled:opacity-40"
                     >
                       -1 ไร่
                     </button>
@@ -1562,7 +2120,7 @@ export default function HomeVillageGisPage() {
                       type="button"
                       disabled={!hasEditPermission}
                       onClick={() => adjustQuickRaiNgan(1, 0)}
-                      className="rounded border border-emerald-300 bg-emerald-50 px-2 py-1 font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-40"
+                      className="min-h-[44px] sm:min-h-0 rounded border border-emerald-300 bg-emerald-50 px-3 py-2 sm:px-2 sm:py-1 font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-40"
                     >
                       +1 ไร่
                     </button>
@@ -1570,7 +2128,7 @@ export default function HomeVillageGisPage() {
                       type="button"
                       disabled={!hasEditPermission}
                       onClick={() => adjustQuickRaiNgan(0, -1)}
-                      className="rounded border border-stone-300 bg-white px-2 py-1 font-bold hover:bg-stone-100 disabled:opacity-40"
+                      className="min-h-[44px] sm:min-h-0 rounded border border-stone-300 bg-white px-3 py-2 sm:px-2 sm:py-1 font-bold hover:bg-stone-100 disabled:opacity-40"
                     >
                       -1 งาน
                     </button>
@@ -1578,7 +2136,7 @@ export default function HomeVillageGisPage() {
                       type="button"
                       disabled={!hasEditPermission}
                       onClick={() => adjustQuickRaiNgan(0, 1)}
-                      className="rounded border border-emerald-300 bg-emerald-50 px-2 py-1 font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-40"
+                      className="min-h-[44px] sm:min-h-0 rounded border border-emerald-300 bg-emerald-50 px-3 py-2 sm:px-2 sm:py-1 font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-40"
                     >
                       +1 งาน
                     </button>
@@ -1631,14 +2189,73 @@ export default function HomeVillageGisPage() {
                     </span>
                   </label>
 
-                  <button
+                  <Button
                     type="submit"
+                    size="lg"
                     disabled={!hasEditPermission}
-                    className="w-full rounded-lg bg-emerald-800 py-2 font-bold text-white hover:bg-emerald-900 disabled:opacity-40"
+                    className="w-full"
                   >
                     บันทึกขนาดพื้นที่เพาะปลูก
-                  </button>
+                  </Button>
                 </form>
+
+                {/* ประวัติการแก้ไขแปลงนา & ปุ่มย้อนกลับ */}
+                <div className="mt-4 border-t border-stone-200 pt-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-heading text-xs font-bold text-stone-900 inline-flex items-center gap-1.5">
+                      <RotateCcw className="h-3.5 w-3.5 text-emerald-700" />
+                      <span>ประวัติการแก้ไขแปลงนาและย้อนกลับ</span>
+                    </h3>
+                    <span className="text-[11px] font-semibold text-stone-500">
+                      {(plotEditHistoryByPlotId[selectedPlot.id] ?? []).length} รายการ
+                    </span>
+                  </div>
+                  {(plotEditHistoryByPlotId[selectedPlot.id] ?? []).length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-stone-200 bg-stone-50 px-3 py-2.5 text-[11px] text-stone-500">
+                      ยังไม่มีประวัติการแก้ไขแปลงนานี้ (เมื่อมีการแก้ขอบเขต ขนาด หรือสี ระบบจะบันทึกไว้ให้ย้อนกลับอัตโนมัติ)
+                    </div>
+                  ) : (
+                    <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
+                      {(plotEditHistoryByPlotId[selectedPlot.id] ?? []).map((entry) => (
+                        <div
+                          key={entry.historyId}
+                          className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-[11px] space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-stone-900 truncate">
+                              {entry.editedBy}
+                              {entry.editedByRole ? ` (${entry.editedByRole})` : ''}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-stone-500">
+                              {entry.createdAt.slice(0, 16).replace('T', ' ')}
+                            </span>
+                          </div>
+                          <div className="text-stone-700">
+                            {entry.changeSummary || 'แก้ไขข้อมูลแปลงนา'}
+                            {entry.snapshot.rai !== undefined && (
+                              <span className="ml-1.5 font-semibold text-emerald-800">
+                                • {entry.snapshot.rai} ไร่ {entry.snapshot.ngan ?? 0} งาน{' '}
+                                {entry.snapshot.wah ?? 0} ตร.ว.
+                              </span>
+                            )}
+                          </div>
+                          {hasEditPermission && (
+                            <div className="pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleRollbackPlot(selectedPlot.id, entry.historyId)}
+                                className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-900 hover:bg-emerald-50"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                <span>ย้อนกลับเป็นเวอร์ชันนี้</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1792,7 +2409,10 @@ export default function HomeVillageGisPage() {
                 <button
                   key={pin.id}
                   type="button"
-                  onClick={() => setSelectedPinId(pin.id)}
+                  onClick={() => {
+                    setSelectedPinId(pin.id);
+                    setPinDetailModalOpen(true);
+                  }}
                   className={`overflow-hidden rounded-xl border text-left transition ${
                     isSelected
                       ? 'border-emerald-700 bg-emerald-50/40 ring-1 ring-emerald-700'
@@ -1878,7 +2498,7 @@ export default function HomeVillageGisPage() {
                   <label className="block font-bold text-stone-800 mb-1">
                     รายละเอียดเพิ่มเติม (ถ้ามี):
                   </label>
-                  <textarea
+                  <Textarea
                     rows={3}
                     value={pinReportDetail}
                     onChange={(e) => setPinReportDetail(e.target.value)}
@@ -1958,7 +2578,7 @@ export default function HomeVillageGisPage() {
                 </div>
                 <div>
                   <label className="block font-bold text-stone-800 mb-1">ชื่อบริการ / ร้านค้า</label>
-                  <input
+                  <Input
                     type="text"
                     required
                     value={editPinName}
@@ -1969,7 +2589,7 @@ export default function HomeVillageGisPage() {
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block font-bold text-stone-800 mb-1">ค่าบริการ / ราคา</label>
-                    <input
+                    <Input
                       type="text"
                       required
                       value={editPinPriceRate}
@@ -1979,7 +2599,7 @@ export default function HomeVillageGisPage() {
                   </div>
                   <div>
                     <label className="block font-bold text-stone-800 mb-1">เบอร์ติดต่อ</label>
-                    <input
+                    <Input
                       type="text"
                       required
                       value={editPinPhone}
@@ -1990,7 +2610,7 @@ export default function HomeVillageGisPage() {
                 </div>
                 <div>
                   <label className="block font-bold text-stone-800 mb-1">ผู้ให้บริการ</label>
-                  <input
+                  <Input
                     type="text"
                     value={editPinOwner}
                     onChange={(e) => setEditPinOwner(e.target.value)}
@@ -1999,7 +2619,7 @@ export default function HomeVillageGisPage() {
                 </div>
                 <div>
                   <label className="block font-bold text-stone-800 mb-1">รายละเอียดเพิ่มเติม</label>
-                  <textarea
+                  <Textarea
                     rows={2}
                     value={editPinDescription}
                     onChange={(e) => setEditPinDescription(e.target.value)}
@@ -2100,6 +2720,246 @@ export default function HomeVillageGisPage() {
             </div>
           </div>
         )}
+
+        {/* Modal รายงานแปลงนา (ส่งเข้าศูนย์แจ้งปัญหา & หน้าแอดมิน/ประธานตรวจสอบ) */}
+        {reportingPlot && (
+          <div className="fixed inset-0 z-[1350] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+            <div className="w-full max-w-md rounded-2xl border border-amber-300 bg-white p-5 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-heading text-base font-bold text-stone-950">
+                    รายงาน / แจ้งตรวจสอบแปลงนา
+                  </h3>
+                  <p className="text-xs text-stone-600 mt-0.5">
+                    แปลง: <strong>{reportingPlot.name}</strong> (เจ้าของ: {reportingPlot.ownerName})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReportingPlot(null)}
+                  className="rounded-lg p-1 text-stone-500 hover:bg-stone-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <form onSubmit={handleSubmitPlotReport} className="space-y-3 text-xs">
+                <div>
+                  <label className="block font-bold text-stone-800 mb-1">สาเหตุที่รายงานแปลงนา</label>
+                  <select
+                    value={plotReportReason}
+                    onChange={(e) => setPlotReportReason(e.target.value)}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-stone-900"
+                  >
+                    <option value="ขนาดพื้นที่/แนวเขตแปลงนาไม่ตรงความจริง">
+                      ขนาดพื้นที่/แนวเขตแปลงนาไม่ตรงความจริง
+                    </option>
+                    <option value="พิกัดแปลงนาซ้อนทับกับแปลงอื่น">
+                      พิกัดแปลงนาซ้อนทับกับแปลงอื่น
+                    </option>
+                    <option value="ชื่อพันธุ์ข้าวหรือข้อมูลเจ้าของไม่ถูกต้อง">
+                      ชื่อพันธุ์ข้าวหรือข้อมูลเจ้าของไม่ถูกต้อง
+                    </option>
+                    <option value="ขอให้คณะกรรมการลงพื้นที่ตรวจสอบแปลงนา">
+                      ขอให้คณะกรรมการลงพื้นที่ตรวจสอบแปลงนา
+                    </option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-stone-800 mb-1">รายละเอียดเพิ่มเติม</label>
+                  <Textarea
+                    rows={3}
+                    value={plotReportDetail}
+                    onChange={(e) => setPlotReportDetail(e.target.value)}
+                    placeholder="ระบุรายละเอียดหรือจุดที่ต้องการให้ตรวจสอบ..."
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-stone-900"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setReportingPlot(null)}
+                    className="rounded-lg border border-stone-300 bg-white px-4 py-2 font-bold text-stone-700 hover:bg-stone-100"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-amber-600 px-4 py-2 font-bold text-white hover:bg-amber-700"
+                  >
+                    ส่งรายงานแปลงนา
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Popup แสดงข้อมูลหมุดบริการทันทีเมื่อคลิกบนแผนที่หรือในทะเบียนบริการ (Radix Dialog) */}
+        <Dialog
+          open={pinDetailModalOpen && Boolean(selectedPin)}
+          onOpenChange={(open) => setPinDetailModalOpen(open)}
+        >
+          {selectedPin && (
+            <DialogContent className="space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-stone-100">
+                <div className="flex items-center gap-2">
+                  <Info className="w-4 h-4 text-emerald-700" />
+                  <DialogTitle className="font-heading font-bold text-sm sm:text-base text-stone-900">
+                    ข้อมูลบริการที่เลือกบนแผนที่
+                  </DialogTitle>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`px-2.5 py-0.5 rounded-md border text-[11px] font-bold ${PIN_CATEGORY_META[selectedPin.category].badgeBg} ${PIN_CATEGORY_META[selectedPin.category].badgeText} ${PIN_CATEGORY_META[selectedPin.category].badgeBorder}`}
+                  >
+                    {selectedPin.categoryLabel}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="ปิดหน้าต่างข้อมูลบริการ"
+                    onClick={() => setPinDetailModalOpen(false)}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+                <div className="sm:col-span-5 overflow-hidden rounded-xl border border-stone-200 bg-stone-100">
+                  <img
+                    src={
+                      selectedPin.photoUrl ||
+                      createServicePhotoSvg(
+                        PIN_CATEGORY_META[selectedPin.category].color,
+                        '#1c241e',
+                        selectedPin.categoryLabel,
+                        selectedPin.name,
+                        selectedPin.priceRate
+                      )
+                    }
+                    alt={selectedPin.name}
+                    className="h-44 w-full object-cover"
+                  />
+                </div>
+                <div className="sm:col-span-7 space-y-2.5 text-xs">
+                  <h3 className="font-heading text-base font-bold text-stone-900">
+                    {selectedPin.name}
+                  </h3>
+                  <div className="inline-block rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-bold text-amber-900">
+                    อัตราค่าบริการ / ราคารับซื้อ: {selectedPin.priceRate}
+                  </div>
+                  <p className="text-stone-600 leading-relaxed">{selectedPin.description}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100 text-[11px] text-stone-600">
+                    <div className="space-y-0.5">
+                      <div>
+                        ผู้ให้บริการ: <strong className="text-stone-900">{selectedPin.ownerName}</strong>
+                      </div>
+                      <div>
+                        ผู้ปักหมุด: <strong className="text-stone-900">{selectedPin.createdBy || selectedPin.ownerName}</strong>
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center gap-1 font-bold text-emerald-800">
+                      <Phone className="h-3.5 w-3.5" />
+                      <span>{selectedPin.phone}</span>
+                    </span>
+                  </div>
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                      selectedPin.approvalStatus === 'APPROVED'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : selectedPin.approvalStatus === 'PENDING'
+                        ? 'border-amber-300 bg-amber-50 text-amber-900'
+                        : 'border-rose-200 bg-rose-50 text-rose-900'
+                    }`}
+                  >
+                    <span className="font-bold">
+                      สถานะ: {PIN_APPROVAL_STATUS_LABEL[selectedPin.approvalStatus]}
+                      {selectedPin.approvalStatus === 'APPROVED' && selectedPin.approvedBy
+                        ? ` • ยืนยันโดย ${selectedPin.approvedBy}`
+                        : ''}
+                    </span>
+                    {selectedPin.approvalStatus === 'PENDING' && canApprovePins && (
+                      <button
+                        type="button"
+                        onClick={() => handleApprovePinDecision(selectedPin.id, 'APPROVED')}
+                        className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>ยืนยันหมุดนี้</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <a
+                      href={`tel:${selectedPin.phone.replace(/[^0-9+]/g, '')}`}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-emerald-900"
+                    >
+                      <Phone className="h-4 w-4" />
+                      <span>โทรด่วน {selectedPin.phone}</span>
+                    </a>
+                    <a
+                      href={buildGoogleMapsDirectionsUrl(selectedPin.lat, selectedPin.lng)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-blue-800"
+                    >
+                      <ExternalLink className="h-4 w-4" />
+                      <span>นำทาง GPS ไปยังจุดบริการ</span>
+                    </a>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPinDetailModalOpen(false);
+                        setReportingPin(selectedPin);
+                        setPinReportDetail('');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      <span>รายงานหมุด</span>
+                    </button>
+                    {canEditServicePin(activeActor, selectedPin) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPinDetailModalOpen(false);
+                          setEditingPin(selectedPin);
+                          setEditPinCategory(selectedPin.category);
+                          setEditPinName(selectedPin.name);
+                          setEditPinPriceRate(selectedPin.priceRate);
+                          setEditPinPhone(selectedPin.phone);
+                          setEditPinOwner(selectedPin.ownerName);
+                          setEditPinDescription(selectedPin.description);
+                          setEditPinPhotoUrl(selectedPin.photoUrl ?? '');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        <span>แก้ไขหมุด</span>
+                      </button>
+                    )}
+                    {canDeleteServicePin(activeActor, selectedPin) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPinDetailModalOpen(false);
+                          setConfirmDeletePin(selectedPin);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>ลบหมุดนี้</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </DialogContent>
+          )}
+        </Dialog>
       </div>
     </AppShell>
   );

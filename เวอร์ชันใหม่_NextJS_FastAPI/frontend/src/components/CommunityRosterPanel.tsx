@@ -1,5 +1,6 @@
 'use client';
 
+import { Input, Textarea } from './ui/form-controls';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useThungLom } from '../context/ThungLomContext';
 import {
@@ -1294,7 +1295,7 @@ export default function CommunityRosterPanel({
               </div>
 
               {/* ช่องพิมพ์เนื้อหาโพสต์ */}
-              <textarea
+              <Textarea
                 rows={3}
                 value={newPostContent}
                 onChange={(e) => setNewPostContent(e.target.value)}
@@ -1387,7 +1388,7 @@ export default function CommunityRosterPanel({
               <div className="flex items-center gap-2">
                 <div className="relative w-full md:w-64">
                   <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[#7a847b]" />
-                  <input
+                  <Input density="compact"
                     type="text"
                     value={feedSearchQuery}
                     onChange={(e) => setFeedSearchQuery(e.target.value)}
@@ -1593,7 +1594,7 @@ export default function CommunityRosterPanel({
                           onSubmit={(e) => handleAddComment(e, post.id)}
                           className="flex items-center gap-2"
                         >
-                          <input
+                          <Input
                             type="text"
                             value={commentDrafts[post.id] ?? ''}
                             onChange={(e) =>
@@ -1742,7 +1743,7 @@ export default function CommunityRosterPanel({
                   )}
                   <div className="relative w-full sm:w-64">
                     <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[#7a847b]" />
-                    <input
+                    <Input density="compact"
                       type="text"
                       value={rosterSearchQuery}
                       onChange={(e) => setRosterSearchQuery(e.target.value)}
@@ -1758,7 +1759,7 @@ export default function CommunityRosterPanel({
                   onSubmit={handleAddMemberToRoster}
                   className="grid grid-cols-1 gap-2.5 rounded-lg border border-[#c8dfd0] bg-white p-3.5 text-xs sm:grid-cols-12"
                 >
-                  <input
+                  <Input
                     type="text"
                     required
                     value={newMemberName}
@@ -1766,7 +1767,7 @@ export default function CommunityRosterPanel({
                     placeholder="ชื่อ-นามสกุล เช่น นายสมปอง รักนา"
                     className="rounded-md border border-[#cfd3c9] px-3 py-2 sm:col-span-3"
                   />
-                  <input
+                  <Input
                     type="text"
                     value={newMemberPhone}
                     onChange={(e) => setNewMemberPhone(e.target.value)}
@@ -1783,7 +1784,7 @@ export default function CommunityRosterPanel({
                     <option value="BOARD">ประธาน/รองประธาน</option>
                     <option value="ADMIN">แอดมิน</option>
                   </select>
-                  <input
+                  <Input
                     type="text"
                     value={newMemberPlotName}
                     onChange={(e) => setNewMemberPlotName(e.target.value)}
@@ -1791,7 +1792,7 @@ export default function CommunityRosterPanel({
                     className="rounded-md border border-[#cfd3c9] px-3 py-2 sm:col-span-2"
                   />
                   <div className="grid grid-cols-2 gap-1.5 sm:col-span-2">
-                    <input
+                    <Input
                       type="number"
                       min={0}
                       value={newMemberRai}
@@ -1799,7 +1800,7 @@ export default function CommunityRosterPanel({
                       placeholder="ไร่"
                       className="rounded-md border border-[#cfd3c9] px-2 py-2 font-bold"
                     />
-                    <input
+                    <Input
                       type="number"
                       min={0}
                       max={3}
@@ -2143,7 +2144,7 @@ export default function CommunityRosterPanel({
                 <label className="block font-bold text-[#1c241e] mb-1">
                   รายละเอียดเพิ่มเติม:
                 </label>
-                <textarea
+                <Textarea
                   rows={3}
                   value={postReportDetail}
                   onChange={(e) => setPostReportDetail(e.target.value)}

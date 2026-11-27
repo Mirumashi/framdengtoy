@@ -1,5 +1,6 @@
 "use client";
 
+import { Input, Textarea } from './ui/form-controls';
 import React, { useState } from 'react';
 import {
   CheckCircle2,
@@ -130,7 +131,7 @@ export default function RiceVarietyWorkflowPanel() {
               <label className="block font-bold text-stone-800 mb-1">
                 1. รหัสสายพันธุ์ภาษาอังกฤษ (เช่น RD85, SANPATONG1):
               </label>
-              <input
+              <Input
                 type="text"
                 required
                 disabled={!canSubmit}
@@ -145,7 +146,7 @@ export default function RiceVarietyWorkflowPanel() {
               <label className="block font-bold text-stone-800 mb-1">
                 2. ชื่อพันธุ์ข้าวภาษาไทย:
               </label>
-              <input
+              <Input
                 type="text"
                 required
                 disabled={!canSubmit}
@@ -160,7 +161,7 @@ export default function RiceVarietyWorkflowPanel() {
               <label className="block font-bold text-stone-800 mb-1">
                 3. อายุเก็บเกี่ยวเฉลี่ย (วัน):
               </label>
-              <input
+              <Input
                 type="number"
                 min={60}
                 max={200}
@@ -175,7 +176,7 @@ export default function RiceVarietyWorkflowPanel() {
               <label className="block font-bold text-stone-800 mb-1">
                 4. คุณลักษณะเด่นหรือเหตุผลที่เสนอเพิ่ม:
               </label>
-              <textarea
+              <Textarea
                 rows={3}
                 disabled={!canSubmit}
                 value={description}

@@ -61,7 +61,7 @@ export function toLegacyVisibilityMode(raw?: string | null): HistoryVisibilityMo
 
 export type IssueTargetAudience = 'GROUP_ORG' | 'SYSTEM_ADMIN';
 
-export type EscalationMode = 'AUTO' | 'MANUAL';
+export type EscalationMode = 'AUTO' | 'MANUAL' | 'NONE';
 
 export type MapAlertVisibility = 'FARMER' | 'MEMBERS' | 'LEADERS';
 
@@ -146,6 +146,9 @@ export interface ActorSession {
   name: string;
   role: UserRole;
   roleLabel: string;
+  avatarUrl?: string;
+  phone?: string;
+  email?: string;
 }
 
 export interface ActorContextLike {
@@ -188,6 +191,46 @@ export interface FarmPlot {
   approvedBy?: string | null;
   approvedAt?: string | null;
   pendingEditReason?: string;
+  archived?: boolean;
+}
+
+export interface ActivityLogShareRequest {
+  id: string;
+  logId: string;
+  senderName: string;
+  senderMemberId: string;
+  recipientName: string;
+  recipientMemberId: string;
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+  createdAt: string;
+  respondedAt?: string | null;
+  plotName: string;
+  date: string;
+  stage: string;
+  title: string;
+  note: string;
+  done: boolean;
+  photoUrl?: string;
+  by: string;
+}
+
+export interface PlotEditHistoryEntry {
+  historyId: string;
+  plotId: string;
+  snapshot: Partial<FarmPlot> & {
+    points?: LatLngTuple[];
+    rai?: number;
+    ngan?: number;
+    wah?: number;
+    decimalRai?: number;
+    areaSqm?: number;
+    color?: string;
+    name?: string;
+  };
+  editedBy: string;
+  editedByRole: string;
+  changeSummary: string;
+  createdAt: string;
 }
 
 export interface FarmingActivityLog {
@@ -936,8 +979,10 @@ export const INITIAL_RICE_VARIETY_REQUESTS: RiceVarietyRequest[] = [
 
 export function canManagePlot(actor: ActorContextLike, plot: FarmPlot): boolean {
   if (!actor) return false;
-  if (actor.role === 'ADMIN') return true;
   if (actor.role === 'PUBLIC') return false;
+  if (['MEMBER', 'PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(actor.role)) {
+    return true;
+  }
   const actorCode = actor.memberId ?? actor.memberCode ?? '';
   return Boolean(actorCode) && actorCode === plot.memberId;
 }
@@ -947,7 +992,8 @@ export function canViewActivityLog(
   plot: FarmPlot,
   log?: FarmingActivityLog
 ): boolean {
-  if (canManagePlot(actor, plot)) {
+  const actorCode = actor.memberId ?? actor.memberCode ?? '';
+  if (actor.role === 'ADMIN' || (Boolean(actorCode) && actorCode === plot.memberId)) {
     return true;
   }
   if (log && log.isPublic === false) {
@@ -1001,7 +1047,7 @@ export function canEditServicePin(actor: ActorContextLike, pin: VillageServicePi
 }
 
 export function canReviewIssueAsMember(actor: ActorContextLike): boolean {
-  return actor.role === 'MEMBER';
+  return ['MEMBER', 'PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(actor.role);
 }
 
 export function canEscalateIssue(
@@ -1018,10 +1064,16 @@ export function canUpdateIssueStatus(
   actor: ActorContextLike,
   issue?: IssueOrSystemFeedbackReport
 ): boolean {
+  if (!issue) {
+    return ['PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(actor.role);
+  }
+  if (!issue.memberReviewed) return false;
+  if (issue.escalationMode === 'NONE' && !issue.escalatedToPresident) {
+    return ['MEMBER', 'PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(actor.role);
+  }
   const roleOk = ['PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(actor.role);
   if (!roleOk) return false;
-  if (!issue) return true;
-  return Boolean(issue.memberReviewed) && Boolean(issue.escalatedToPresident);
+  return Boolean(issue.escalatedToPresident);
 }
 
 export function canViewMapIssueAlert(
@@ -1337,6 +1389,7 @@ export function mapFarmPlotFromApi(raw: Record<string, unknown>): FarmPlot {
     historyVisibility: toLegacyVisibilityMode(canonical),
     visibilityMode: canonical,
     profilePhoto: String(raw.profile_photo ?? raw.profilePhoto ?? ''),
+    archived: Boolean(raw.archived ?? false),
   };
 }
 
@@ -1354,6 +1407,28 @@ export function mapActivityLogFromApi(raw: Record<string, unknown>): FarmingActi
     photoUrl: raw.photo_url ? String(raw.photo_url) : undefined,
     likes: Number(raw.likes ?? 0),
     likedBy: Array.isArray(raw.liked_by) ? (raw.liked_by as string[]) : [],
+  };
+}
+
+export function mapActivityLogShareRequestFromApi(raw: Record<string, unknown>): ActivityLogShareRequest {
+  return {
+    id: String(raw.id ?? ''),
+    logId: String(raw.log_id ?? raw.logId ?? ''),
+    senderName: String(raw.sender_name ?? raw.senderName ?? ''),
+    senderMemberId: String(raw.sender_member_id ?? raw.senderMemberId ?? ''),
+    recipientName: String(raw.recipient_name ?? raw.recipientName ?? ''),
+    recipientMemberId: String(raw.recipient_member_id ?? raw.recipientMemberId ?? ''),
+    status: String(raw.status ?? 'PENDING') as ActivityLogShareRequest['status'],
+    createdAt: String(raw.created_at ?? raw.createdAt ?? ''),
+    respondedAt: (raw.responded_at ?? raw.respondedAt ?? null) as string | null,
+    plotName: String(raw.plot_name ?? raw.plotName ?? ''),
+    date: String(raw.date ?? ''),
+    stage: String(raw.stage ?? ''),
+    title: String(raw.title ?? raw.log_title ?? ''),
+    note: String(raw.note ?? ''),
+    done: Boolean(raw.done ?? false),
+    photoUrl: raw.photo_url ? String(raw.photo_url) : undefined,
+    by: String(raw.log_by ?? raw.by ?? ''),
   };
 }
 
@@ -1465,6 +1540,12 @@ export function mapRiceVarietyRequestFromApi(raw: Record<string, unknown>): Rice
 // FastAPI Hybrid Client
 // =============================================================================
 
+const envApiBase =
+  typeof process !== 'undefined' && process.env ? process.env.NEXT_PUBLIC_API_BASE_URL : undefined;
+
+export const API_BASE_URL =
+  typeof window !== 'undefined' ? envApiBase ?? '' : envApiBase ?? 'http://localhost:8000';
+
 export class ThungLomApiClient {
   private readonly baseUrl: string;
 
@@ -1529,9 +1610,14 @@ export class ThungLomApiClient {
 
   // --- Hydration GETs ---
 
-  async listFarmPlots(memberId?: string): Promise<ApiResult<FarmPlot[]>> {
-    const qs = memberId ? `?member_id=${encodeURIComponent(memberId)}` : '';
-    const res = await this.requestJson<Record<string, unknown>[]>(`/api/v1/plots${qs}`);
+  async listFarmPlots(memberId?: string, options?: { includeArchived?: boolean; actor?: ActorContextLike }): Promise<ApiResult<FarmPlot[]>> {
+    const query = new URLSearchParams();
+    if (memberId) query.set('member_id', memberId);
+    if (options?.includeArchived) query.set('include_archived', 'true');
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    const res = await this.requestJson<Record<string, unknown>[]>(`/api/v1/plots${qs}`, {
+      headers: buildActorHeaders(options?.actor),
+    });
     if (!res.ok || !res.data) {
       return { ...res, data: undefined };
     }
@@ -1539,6 +1625,44 @@ export class ThungLomApiClient {
       ...res,
       data: res.data.map(mapFarmPlotFromApi),
     };
+  }
+
+  async archiveFarmPlot(plotId: string, archived: boolean, actor: ActorContextLike): Promise<ApiResult<FarmPlot>> {
+    const res = await this.requestJson<Record<string, unknown>>(`/api/v1/plots/${encodeURIComponent(plotId)}/archive`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+      body: JSON.stringify({ archived }),
+    });
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    return { ...res, data: mapFarmPlotFromApi(res.data) };
+  }
+
+  async createLogShareRequest(logId: string, recipientIdentifier: string, actor: ActorContextLike): Promise<ApiResult<ActivityLogShareRequest>> {
+    const res = await this.requestJson<Record<string, unknown>>(`/api/v1/logs/${encodeURIComponent(logId)}/share-requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+      body: JSON.stringify({ recipient_identifier: recipientIdentifier }),
+    });
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    return { ...res, data: mapActivityLogShareRequestFromApi(res.data) };
+  }
+
+  async listIncomingLogShareRequests(actor: ActorContextLike): Promise<ApiResult<ActivityLogShareRequest[]>> {
+    const res = await this.requestJson<Record<string, unknown>[]>('/api/v1/log-share-requests/inbox', {
+      headers: buildActorHeaders(actor),
+    });
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    return { ...res, data: res.data.map(mapActivityLogShareRequestFromApi) };
+  }
+
+  async respondToLogShareRequest(requestId: string, decision: 'ACCEPTED' | 'REJECTED', actor: ActorContextLike): Promise<ApiResult<ActivityLogShareRequest>> {
+    const res = await this.requestJson<Record<string, unknown>>(`/api/v1/log-share-requests/${encodeURIComponent(requestId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+      body: JSON.stringify({ decision }),
+    });
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    return { ...res, data: mapActivityLogShareRequestFromApi(res.data) };
   }
 
   async listActivityLogs(
@@ -1858,6 +1982,68 @@ export class ThungLomApiClient {
       statusCode: res.statusCode,
       errorMessage: res.errorMessage,
     };
+  }
+
+  async listPlotEditHistory(plotId: string): Promise<PlotEditHistoryEntry[]> {
+    const res = await this.requestJson<Array<Record<string, unknown>>>(
+      `/api/v1/plots/${encodeURIComponent(plotId)}/history`
+    );
+    if (!res.ok || !Array.isArray(res.data)) return [];
+    return res.data.map((row) => {
+      const snap = (row.snapshot as Record<string, unknown>) ?? {};
+      const points = Array.isArray(snap.points)
+        ? (snap.points as unknown[])
+            .filter((pt): pt is [number, number] => Array.isArray(pt) && pt.length >= 2)
+            .map(([lat, lng]) => [Number(lat), Number(lng)] as LatLngTuple)
+        : undefined;
+      return {
+        historyId: String(row.history_id ?? ''),
+        plotId: String(row.plot_id ?? plotId),
+        snapshot: {
+          name: snap.name !== undefined ? String(snap.name) : undefined,
+          riceVariety: snap.rice_variety !== undefined ? String(snap.rice_variety) : undefined,
+          color: snap.color !== undefined ? String(snap.color) : undefined,
+          strokeColor: snap.stroke_color !== undefined ? String(snap.stroke_color) : undefined,
+          fillOpacity: snap.fill_opacity !== undefined ? Number(snap.fill_opacity) : undefined,
+          points,
+          rai: snap.rai !== undefined ? Number(snap.rai) : undefined,
+          ngan: snap.ngan !== undefined ? Number(snap.ngan) : undefined,
+          wah: snap.wah !== undefined ? Number(snap.wah) : undefined,
+          decimalRai: snap.decimal_rai !== undefined ? Number(snap.decimal_rai) : undefined,
+          areaSqm: snap.area_sqm !== undefined ? Number(snap.area_sqm) : undefined,
+          lockFrameOnManualSize:
+            snap.lock_frame_on_manual_size !== undefined
+              ? Boolean(snap.lock_frame_on_manual_size)
+              : undefined,
+          manualSizeNote:
+            snap.manual_size_note !== undefined ? String(snap.manual_size_note) : undefined,
+        },
+        editedBy: String(row.edited_by ?? 'ระบบ'),
+        editedByRole: String(row.edited_by_role ?? ''),
+        changeSummary: String(row.change_summary ?? ''),
+        createdAt: String(row.created_at ?? ''),
+      };
+    });
+  }
+
+  async rollbackFarmPlot(
+    plotId: string,
+    historyId: string,
+    actor: ActorContextLike
+  ): Promise<ApiResult<FarmPlot>> {
+    const res = await this.requestJson<Record<string, unknown>>(
+      `/api/v1/plots/${encodeURIComponent(plotId)}/rollback/${encodeURIComponent(historyId)}`,
+      {
+        method: 'POST',
+        headers: {
+          ...buildActorHeaders(actor),
+        },
+      }
+    );
+    if (!res.ok || !res.data) {
+      return { ok: false, syncedWithBackend: false, statusCode: res.statusCode, errorMessage: res.errorMessage };
+    }
+    return { ...res, data: mapFarmPlotFromApi(res.data) };
   }
 
   // --- Activity Logs Mutations (R4) ---

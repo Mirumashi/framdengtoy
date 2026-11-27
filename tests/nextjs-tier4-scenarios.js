@@ -217,13 +217,15 @@ describeNext('Next.js + FastAPI Tier 4: Real-World Multi-Role Scenarios', () => 
       assert.strictEqual(pubDash.status, 403);
       assert.strictEqual(pubSize.status, 403);
 
-      // Non-owners blocked
-      for (const [r, c] of [['FARMER', 'M-102'], ['MEMBER', 'M-104']]) {
-        const res = await nh.apiRequest('PATCH', '/api/v1/plots/PLOT-101-A/manual-size', {
-          actorRole: r, actorMemberCode: c, body: { rai: 2, ngan: 0, wah: 0 }
-        });
-        assert.strictEqual(res.status, 403);
-      }
+      // Non-owner FARMER blocked, MEMBER+ allowed
+      const farmerRes = await nh.apiRequest('PATCH', '/api/v1/plots/PLOT-101-A/manual-size', {
+        actorRole: 'FARMER', actorMemberCode: 'M-102', body: { rai: 2, ngan: 0, wah: 0 }
+      });
+      assert.strictEqual(farmerRes.status, 403);
+      const memberRes = await nh.apiRequest('PATCH', '/api/v1/plots/PLOT-101-A/manual-size', {
+        actorRole: 'MEMBER', actorMemberCode: 'M-104', body: { rai: 14, ngan: 2, wah: 50, lock_frame_on_manual_size: true }
+      });
+      assert.strictEqual(memberRes.status, 200);
 
       // Owner updates manual size preserving points
       const before = (await nh.apiRequest('GET', '/api/v1/plots')).data.find((p) => p.id === 'PLOT-101-A');
@@ -238,7 +240,7 @@ describeNext('Next.js + FastAPI Tier 4: Real-World Multi-Role Scenarios', () => 
     } else {
       const mainPy = nh.readRel('backend/main.py');
       assert.ok(/Header\(\s*default\s*=\s*["']PUBLIC["']/.test(mainPy), 'Default caller role must be PUBLIC');
-      assert.ok(/verify_plot_ownership_or_admin/.test(mainPy.slice(mainPy.indexOf('def update_plot_manual_size'), mainPy.indexOf('def update_plot_history_privacy'))));
+      assert.ok(/verify_plot_edit_permission/.test(mainPy.slice(mainPy.indexOf('def update_plot_manual_size'), mainPy.indexOf('def get_plot_edit_history'))));
     }
   }, { tier: 4, feature: 'NX-F1,NX-F2,NX-F3,NX-F11', milestone: 'NX-M1,NX-M5', req: 'R4,R5' });
 

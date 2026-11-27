@@ -3,8 +3,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { Toaster, toast } from 'sonner';
 import {
   AlertTriangle,
+  Bell,
+  BellOff,
   CheckCircle2,
   ClipboardList,
   HelpCircle,
@@ -16,10 +19,17 @@ import {
   Sprout,
   Sun,
   TrendingUp,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
 import { useThungLom } from '../context/ThungLomContext';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from './ui/dropdown-menu';
 
 const NAV_ITEMS = [
   {
@@ -61,9 +71,15 @@ const NAV_ITEMS = [
   },
   {
     href: '/admin',
-    label: 'ตรวจสอบ/แอดมิน',
-    mobileLabel: 'แอดมิน',
+    label: 'ศูนย์ตรวจสอบ',
+    mobileLabel: 'ตรวจงาน',
     icon: Shield,
+  },
+  {
+    href: '/profile',
+    label: 'โปรไฟล์',
+    mobileLabel: 'โปรไฟล์',
+    icon: UserCheck,
   },
 ];
 
@@ -71,8 +87,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [guideOpen, setGuideOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
-  const [roleBarOpenOnMobile, setRoleBarOpenOnMobile] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastEnabled, setToastEnabled] = useState(true);
   const isFirstBannerRef = useRef(true);
 
   const {
@@ -96,10 +111,31 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         (!saved && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
       setIsDarkMode(Boolean(prefersDark));
       document.documentElement.classList.toggle('dark', Boolean(prefersDark));
+      const savedToast = window.localStorage.getItem('thunglom_toast_enabled');
+      if (savedToast === 'false') {
+        setToastEnabled(false);
+      }
     } catch {
       // ignore
     }
   }, []);
+
+  const toggleToastEnabled = () => {
+    setToastEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('thunglom_toast_enabled', next ? 'true' : 'false');
+      } catch {
+        // ignore
+      }
+      if (!next) {
+        toast.dismiss();
+      } else {
+        toast.success('เปิดการแจ้งเตือนมุมจอแล้ว', { duration: 2200 });
+      }
+      return next;
+    });
+  };
 
   const toggleDarkMode = () => {
     setIsDarkMode((prev) => {
@@ -113,24 +149,28 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       return next;
     });
   };
+  const canAccessInspectionCenter = ['MEMBER', 'PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(
+    activeActor.role
+  );
+  const isMapSurface = pathname === '/' || pathname.startsWith('/gis') || pathname.startsWith('/pins');
+  const canReceiveIssueAlert = canAccessInspectionCenter;
   const pendingIssues = issueReports.filter((i) => i.status === 'รอดำเนินการ');
   const pendingIssueCount = pendingIssues.length;
   const latestPendingIssue = pendingIssues[0] ?? null;
   const showNewIssueAlertBanner =
-    pendingIssueCount > 0 && pendingIssueCount !== dismissedAlertCount && pathname !== '/reports';
+    canReceiveIssueAlert &&
+    pendingIssueCount > 0 &&
+    pendingIssueCount !== dismissedAlertCount &&
+    pathname !== '/reports';
 
   useEffect(() => {
     if (isFirstBannerRef.current) {
       isFirstBannerRef.current = false;
       return;
     }
-    if (!statusBanner) return;
-    setToastMessage(statusBanner);
-    const timer = window.setTimeout(() => {
-      setToastMessage(null);
-    }, 3600);
-    return () => window.clearTimeout(timer);
-  }, [statusBanner]);
+    if (!statusBanner || !toastEnabled) return;
+    toast.success(statusBanner, { duration: 3600 });
+  }, [statusBanner, toastEnabled]);
 
   const actorInitials = activeActor.name
     .replace(/^(นาย|นางสาว|นาง|น\.ส\.)/, '')
@@ -140,28 +180,30 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen flex flex-col bg-[#faf9f5] dark:bg-[#0f1411] text-stone-800">
       {/* ======================================================== */}
-      {/* TOP APP NAVIGATION BAR (ตรงตามแบบต้นฉบับของระบบเดิม)     */}
+      {/* TOP APP NAVIGATION BAR                                   */}
       {/* ======================================================== */}
-      <header className="sticky top-0 z-[1100] bg-white/95 backdrop-blur-md border-b border-stone-200 print:hidden">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
+      <header className="sticky top-0 z-[1100] bg-[#faf9f5]/[0.92] dark:bg-[#0f1411]/[0.92] backdrop-blur-md border-b border-stone-200/80 print:hidden">
+        <div className="max-w-screen-2xl mx-auto px-3 sm:px-5 lg:px-6 h-16 flex items-center justify-between gap-3">
           {/* Brand Identity */}
-          <Link href="/" className="flex items-center space-x-2 min-w-0 flex-1 xl:flex-initial">
-            <div className="w-9 h-9 rounded-lg bg-emerald-900 flex items-center justify-center text-white shadow-xs shrink-0">
+          <Link href="/" className="flex items-center gap-2.5 min-w-[40px] flex-1 overflow-hidden">
+            <div className="w-9 h-9 rounded-xl bg-emerald-900 flex items-center justify-center text-emerald-50 shrink-0">
               <Sprout className="w-5 h-5" />
             </div>
-            <div className="min-w-0">
-              <span className="font-heading font-bold text-xs sm:text-sm tracking-tight text-stone-900 block leading-tight truncate max-w-[165px] sm:max-w-none">
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <span className="font-heading font-bold text-xs sm:text-sm tracking-tight text-stone-900 block leading-tight truncate">
                 กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9
               </span>
-              <span className="hidden 2xl:block text-[11px] text-stone-500 font-medium whitespace-nowrap">
-                ระบบสารสนเทศตรวจสอบพื้นที่เพาะปลูกและบริการชุมชน
+              <span className="hidden xl:block text-[11px] text-stone-500 font-medium truncate">
+                ระบบสารสนเทศพื้นที่เพาะปลูกและบริการชุมชน
               </span>
             </div>
           </Link>
 
-          {/* Desktop Navigation Links */}
-          <nav className="hidden xl:flex items-center space-x-0.5 2xl:space-x-1 text-xs 2xl:text-sm font-semibold shrink-0">
-            {NAV_ITEMS.map((item) => {
+          {/* Desktop Navigation Links (4 ปุ่มหลัก + เมนูเพิ่มเติมแบบชี้เมาส์/คลิก เฉพาะบนคอม) */}
+          <nav className="hidden xl:flex items-center space-x-1 text-xs 2xl:text-sm font-semibold shrink-0">
+            {NAV_ITEMS.filter((item) =>
+              ['/', '/checklists', '/reports', '/community'].includes(item.href)
+            ).map((item) => {
               const Icon = item.icon;
               const isActive = item.matchPaths
                 ? item.matchPaths.includes(pathname)
@@ -170,17 +212,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`px-2 py-1.5 2xl:px-3 2xl:py-2 rounded-lg flex items-center space-x-1 2xl:space-x-1.5 whitespace-nowrap shrink-0 transition ${
+                  className={`px-2.5 py-1.5 2xl:px-3 2xl:py-2 rounded-lg flex items-center space-x-1.5 whitespace-nowrap shrink-0 transition ${
                     isActive
                       ? 'bg-emerald-900 text-white shadow-xs'
                       : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
                   }`}
                 >
                   <Icon
-                    className={`w-3.5 h-3.5 2xl:w-4 2xl:h-4 shrink-0 ${isActive ? 'text-emerald-200' : 'text-stone-600'}`}
+                    className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-200' : 'text-stone-600'}`}
                   />
                   <span>{item.label}</span>
-                  {item.href === '/reports' && pendingIssueCount > 0 && (
+                  {item.href === '/reports' && canReceiveIssueAlert && pendingIssueCount > 0 && (
                     <span
                       title="มีเรื่องแจ้งปัญหาใหม่รอดำเนินการ"
                       className="ml-0.5 inline-flex h-4 min-w-4 2xl:h-5 2xl:min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-extrabold text-white"
@@ -191,119 +233,167 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 </Link>
               );
             })}
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className={`px-2.5 py-1.5 2xl:px-3 2xl:py-2 rounded-lg flex items-center space-x-1.5 whitespace-nowrap shrink-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 ${
+                    ['/varieties', '/weather', '/admin', '/profile'].includes(pathname)
+                      ? 'bg-emerald-900 text-white shadow-xs'
+                      : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                  }`}
+                >
+                  <MoreHorizontal className="w-4 h-4 shrink-0" />
+                  <span>เพิ่มเติม</span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                {NAV_ITEMS.filter((item) =>
+                  ['/varieties', '/weather', '/admin', '/profile'].includes(item.href) &&
+                  (item.href !== '/admin' || canAccessInspectionCenter)
+                ).map((item) => {
+                  const Icon = item.icon;
+                  const isActive = pathname === item.href;
+                  const displayLabel =
+                    item.href === '/admin' && activeActor.role === 'ADMIN'
+                      ? 'ตรวจสอบ/แอดมิน'
+                      : item.label;
+                  return (
+                    <DropdownMenuItem key={item.href} asChild>
+                      <Link
+                        href={item.href}
+                        className={
+                          isActive
+                            ? 'bg-emerald-900 text-white focus:bg-emerald-900 focus:text-white'
+                            : 'text-stone-700'
+                        }
+                      >
+                        <Icon
+                          className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-200' : 'text-stone-600'}`}
+                        />
+                        <span>{displayLabel}</span>
+                      </Link>
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </nav>
 
           {/* User Profile, Theme Toggle, Guide & Logout */}
-          <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleToastEnabled}
+              aria-pressed={toastEnabled}
+              aria-label={toastEnabled ? 'ปิดป๊อปอัปแจ้งเตือนมุมจอ' : 'เปิดป๊อปอัปแจ้งเตือนมุมจอ'}
+              title={toastEnabled ? 'แจ้งเตือนมุมจอ: เปิด (คลิกเพื่อปิด)' : 'แจ้งเตือนมุมจอ: ปิด (คลิกเพื่อเปิด)'}
+              className={`hidden min-h-[44px] min-w-[44px] xl:min-h-0 xl:min-w-0 xl:h-9 xl:w-9 justify-center rounded-lg text-xs font-semibold shrink-0 transition sm:flex items-center border ${
+                toastEnabled
+                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-200'
+                  : 'bg-stone-100 hover:bg-stone-200 text-stone-500 border-stone-200'
+              }`}
+            >
+              {toastEnabled ? (
+                <Bell className="w-4 h-4 shrink-0 text-emerald-700" />
+              ) : (
+                <BellOff className="w-4 h-4 shrink-0 text-stone-500" />
+              )}
+            </button>
+
             <button
               type="button"
               onClick={toggleDarkMode}
+              aria-label={isDarkMode ? 'สลับเป็นโหมดสว่าง' : 'สลับเป็นโหมดมืด'}
               title={isDarkMode ? 'สลับเป็นโหมดสว่าง' : 'สลับเป็นโหมดมืด'}
-              className="px-2 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold whitespace-nowrap shrink-0 transition flex items-center space-x-1 border border-stone-200"
+              className="hidden min-h-[44px] min-w-[44px] xl:min-h-0 xl:min-w-0 xl:h-9 xl:w-9 justify-center rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold shrink-0 transition sm:flex items-center border border-stone-200"
             >
               {isDarkMode ? (
-                <Sun className="w-3.5 h-3.5 shrink-0 text-amber-500" />
+                <Sun className="w-4 h-4 shrink-0 text-amber-500" />
               ) : (
-                <Moon className="w-3.5 h-3.5 shrink-0 text-stone-700" />
+                <Moon className="w-4 h-4 shrink-0 text-stone-700" />
               )}
-              <span className="hidden 2xl:inline">{isDarkMode ? 'โหมดสว่าง' : 'โหมดมืด'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setGuideOpen(true)}
+              aria-label="คู่มือการใช้งาน"
               title="คู่มือการใช้งาน"
-              className="px-2 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold whitespace-nowrap shrink-0 transition flex items-center space-x-1 border border-stone-200"
+              className="hidden min-h-[44px] min-w-[44px] xl:min-h-0 xl:min-w-0 xl:h-9 xl:w-9 justify-center rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold shrink-0 transition sm:flex items-center border border-stone-200"
             >
-              <HelpCircle className="w-3.5 h-3.5 shrink-0 text-emerald-800" />
-              <span className="hidden 2xl:inline">คู่มือ</span>
+              <HelpCircle className="w-4 h-4 shrink-0 text-emerald-800" />
             </button>
 
-            <div className="flex items-center space-x-1.5 pl-1.5 sm:pl-2 border-l border-stone-200">
-              <div
-                title={`${activeActor.name} (${activeActor.roleLabel})`}
-                className="w-8 h-8 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-900 flex items-center justify-center font-bold text-xs shrink-0"
-              >
-                {actorInitials}
-              </div>
-              <div className="hidden md:block xl:hidden 2xl:block text-left">
-                <span className="block text-xs font-bold text-stone-900 leading-tight max-w-[115px] truncate">
+            <Link
+              href="/profile"
+              title={`แก้ไขโปรไฟล์ • ${activeActor.name} (${activeActor.roleLabel})`}
+              className="flex items-center gap-2 pl-2 ml-0.5 border-l border-stone-200 rounded-lg py-1 pr-2 hover:bg-stone-100 transition"
+            >
+              {activeActor.avatarUrl ? (
+                <img
+                  src={activeActor.avatarUrl}
+                  alt={activeActor.name}
+                  className="w-8 h-8 rounded-full object-cover border border-emerald-300 shrink-0"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-900 flex items-center justify-center font-bold text-xs shrink-0">
+                  {actorInitials}
+                </div>
+              )}
+              <div className="hidden md:block text-left">
+                <span className="block text-xs font-bold text-stone-900 leading-tight max-w-[140px] truncate">
                   {activeActor.name}
                 </span>
-                <span className="text-[10px] text-emerald-700 font-semibold block max-w-[115px] truncate">
+                <span className="text-[10px] text-emerald-700 font-semibold block max-w-[140px] truncate">
                   {activeActor.roleLabel}
                 </span>
               </div>
-            </div>
+            </Link>
 
             <button
               type="button"
               onClick={handleLogout}
+              aria-label="ออกจากระบบ / สลับบัญชี"
               title="ออกจากระบบ / สลับบัญชี"
-              className="px-2 py-1.5 rounded-lg text-stone-600 hover:text-rose-700 hover:bg-rose-50 transition border border-stone-200 inline-flex items-center gap-1 text-xs font-semibold whitespace-nowrap shrink-0"
+              className="min-h-[44px] min-w-[44px] xl:min-h-0 xl:min-w-0 xl:h-9 xl:px-2.5 justify-center rounded-lg text-stone-600 hover:text-rose-700 hover:bg-rose-50 transition border border-stone-200 inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0"
             >
-              <LogOut className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden 2xl:inline">สลับบัญชี / ออก</span>
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span className="hidden xl:inline">สลับบัญชี</span>
             </button>
           </div>
         </div>
 
-        {/* Tablet Navigation Bar (มือถือ < md ใช้ Bottom Tab Bar ด้านล่างแทน) */}
-        <div className="hidden md:flex xl:hidden items-center space-x-1.5 overflow-x-auto px-4 py-2 bg-stone-50 border-t border-stone-200 text-xs font-semibold">
-          {NAV_ITEMS.map((item) => {
-            const isActive = item.matchPaths
-              ? item.matchPaths.includes(pathname)
-              : pathname === item.href;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition ${
-                  isActive
-                    ? 'bg-emerald-900 text-white'
-                    : 'bg-white text-stone-700 border border-stone-200 hover:bg-stone-100'
-                }`}
-              >
-                {item.mobileLabel}
-                {item.href === '/reports' && pendingIssueCount > 0 && (
-                  <span className="ml-1.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
-                    {pendingIssueCount}
-                  </span>
-                )}
-              </Link>
-            );
-          })}
-        </div>
       </header>
 
       {/* ======================================================== */}
       {/* MAIN CONTENT (max-w-7xl ตรงตามแบบต้นฉบับ)                */}
       {/* ======================================================== */}
-      <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-6 space-y-5 w-full">
-        {/* Quick Role Switcher & Permission Status Bar (พับได้บนมือถือ) */}
-        <div className="rounded-xl px-3.5 py-2.5 bg-white border border-stone-200 shadow-2xs space-y-2 md:space-y-0 md:flex md:flex-wrap md:items-center md:justify-between gap-2 text-xs print:hidden">
-          <div className="flex items-center justify-between gap-2 md:hidden">
-            <span className="text-stone-700 font-bold flex items-center gap-1.5 truncate">
-              <Shield className="w-3.5 h-3.5 text-emerald-800 shrink-0" />
-              <span className="truncate">สิทธิ์: {activeActor.name}</span>
+      <main
+        data-page-kind={isMapSurface ? 'map' : 'content'}
+        className={`flex-1 ${isMapSurface ? 'max-w-7xl' : 'max-w-screen-2xl'} mx-auto px-4 sm:px-6 lg:px-8 ${isMapSurface ? 'pt-4 sm:pt-5 space-y-4' : 'py-2 xl:py-3 space-y-2 xl:space-y-3'} pb-24 xl:pb-8 w-full`}
+      >
+        {/* Quick Role Switcher & Permission Status Bar (แถบทดสอบสิทธิ์แบบกะทัดรัด) */}
+        <details className="hidden xl:block rounded-lg border border-stone-200/80 bg-stone-100/80 px-3 py-1 text-[11px] print:hidden">
+          <summary className="flex cursor-pointer list-none items-center gap-2 text-stone-700 font-semibold">
+            <Shield className="h-3 w-3 text-emerald-800" />
+            <span>จำลองสิทธิ์: {activeActor.roleLabel}</span>
+            <span className="ml-auto text-stone-700">
+              {activeActor.role === 'FARMER'
+                ? hasEditPermission
+                  ? 'แก้ไขแปลงของตนเองได้'
+                  : 'ดูข้อมูลและแจ้งปัญหาได้'
+                : hasEditPermission
+                ? 'แก้ไขแปลงและอนุมัติได้'
+                : 'ดูข้อมูลตามสิทธิ์'}
             </span>
-            <button
-              type="button"
-              onClick={() => setRoleBarOpenOnMobile((prev) => !prev)}
-              className="rounded-md border border-stone-300 bg-stone-50 px-2.5 py-1 text-[11px] font-bold text-stone-800 shrink-0"
-            >
-              {roleBarOpenOnMobile ? 'พับแถบสิทธิ์' : 'สลับสิทธิ์ทดสอบ'}
-            </button>
-          </div>
-
-          <div
-            className={`${
-              roleBarOpenOnMobile ? 'flex' : 'hidden md:flex'
-            } flex-wrap items-center gap-1.5`}
-          >
-            <span className="hidden md:flex text-stone-500 font-semibold items-center gap-1.5 mr-1">
-              <Shield className="w-3.5 h-3.5 text-emerald-800" />
-              <span>จำลองสิทธิ์ผู้ใช้งาน:</span>
+          </summary>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200/80 pt-1.5 mt-1.5">
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="hidden md:flex text-stone-700 font-semibold items-center gap-1 mr-1">
+              <Shield className="w-3 h-3 text-emerald-800" />
+              <span>จำลองสิทธิ์:</span>
             </span>
             {availableSessions.slice(0, 5).map((session) => {
               const isCurrent = session.userId === activeActor.userId;
@@ -313,19 +403,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   : session.role === 'VICE_PRESIDENT'
                   ? 'รองประธาน (วัชรา)'
                   : session.role === 'MEMBER'
-                  ? 'สมาชิกองค์กร (org_member)'
+                  ? 'สมาชิกองค์กร'
                   : session.role === 'FARMER'
-                  ? 'เกษตรกร (farmer)'
-                  : 'แอดมินระบบ (admin)';
+                  ? 'เกษตรกร'
+                  : 'แอดมินระบบ';
               return (
                 <button
                   key={session.userId}
                   type="button"
                   onClick={() => switchActor(session)}
-                  className={`px-2.5 py-1 rounded-md border font-semibold transition ${
+                  className={`px-2.5 py-0.5 rounded-md font-semibold transition ${
                     isCurrent
-                      ? 'bg-emerald-900 text-white border-emerald-900 shadow-2xs'
-                      : 'bg-stone-50 hover:bg-stone-100 text-stone-800 border-stone-200'
+                      ? 'bg-emerald-900 text-white'
+                      : 'text-stone-600 hover:bg-stone-200/70 hover:text-stone-900'
                   }`}
                 >
                   {btnLabel}
@@ -334,77 +424,71 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             })}
           </div>
 
-          <div
-            className={`${
-              roleBarOpenOnMobile ? 'block' : 'hidden md:block'
-            } text-[11px] font-semibold px-2.5 py-1 rounded-md border ${
-              hasEditPermission || ['MEMBER', 'PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(activeActor.role)
-                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                : 'bg-amber-50 text-amber-900 border-amber-200'
-            }`}
-          >
+          <div className="text-[11px] font-medium text-stone-600">
             {activeActor.role === 'ADMIN' ||
             activeActor.role === 'PRESIDENT' ||
             activeActor.role === 'VICE_PRESIDENT' ||
             activeActor.role === 'MEMBER'
-              ? `สิทธิ์ปัจจุบัน: ${activeActor.roleLabel}${
-                  hasEditPermission ? ' (แก้ไขแปลงและอนุมัติได้)' : ' (ตรวจสอบและอนุมัติได้)'
+              ? `${activeActor.roleLabel}${
+                  hasEditPermission ? ' • แก้ไขแปลงและอนุมัติได้' : ' • ตรวจสอบและอนุมัติได้'
                 }`
               : activeActor.role === 'FARMER'
-              ? `สิทธิ์ปัจจุบัน: ${activeActor.roleLabel}${
-                  hasEditPermission ? ' (แก้ไขแปลงของตนเองได้)' : ' (ดูข้อมูลและแจ้งปัญหาได้)'
+              ? `${activeActor.roleLabel}${
+                  hasEditPermission ? ' • แก้ไขแปลงของตนเองได้' : ' • ดูข้อมูลและแจ้งปัญหาได้'
                 }`
-              : 'สิทธิ์ปัจจุบัน: ผู้เข้าชม (อ่านข้อมูลที่เปิดเผยและแจ้งปัญหาได้)'}
+              : 'ผู้เข้าชม • อ่านข้อมูลที่เปิดเผยและแจ้งปัญหาได้'}
           </div>
         </div>
+        </details>
 
         {/* แถบแจ้งเตือนเมื่อมีปัญหาใหม่รอดำเนินการ */}
         {showNewIssueAlertBanner && latestPendingIssue && (
           <div
             role="alert"
-            className="rounded-xl border-2 border-rose-300 bg-rose-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs shadow-2xs print:hidden"
+            className="rounded-lg border border-stone-200 border-l-4 border-l-rose-600 bg-white px-3.5 py-1 xl:py-0 flex flex-wrap items-center justify-between gap-2 xl:gap-3 text-xs print:hidden"
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-rose-600 text-white">
-                <AlertTriangle className="h-4 w-4" />
-              </span>
-              <div className="min-w-0">
-                <div className="font-bold text-rose-950">
-                  แจ้งเตือน: มีปัญหาใหม่รอดำเนินการ {pendingIssueCount} รายการ
-                </div>
-                <div className="text-rose-800 truncate">
-                  ล่าสุด: {latestPendingIssue.issueType} • {latestPendingIssue.plotName} (ผู้แจ้ง:{' '}
-                  {latestPendingIssue.ownerName})
-                </div>
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+              <div className="min-w-0 flex flex-wrap items-baseline gap-x-2">
+                <span className="hidden font-bold text-stone-900 xl:inline">
+                  ปัญหาใหม่รอดำเนินการ {pendingIssueCount} รายการ
+                </span>
+                <span className="font-bold text-stone-900 xl:hidden">
+                  มีปัญหาใหม่ {pendingIssueCount} รายการ
+                </span>
+                <span className="hidden text-stone-600 truncate xl:inline">
+                  {latestPendingIssue.issueType} • {latestPendingIssue.plotName} (ผู้แจ้ง: {latestPendingIssue.ownerName})
+                </span>
               </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
               <Link
                 href="/reports"
-                className="rounded-lg bg-rose-700 px-3.5 py-1.5 font-bold text-white hover:bg-rose-800"
+                className="inline-flex min-h-11 items-center rounded-md bg-rose-700 px-3 font-bold text-white hover:bg-rose-800 transition"
               >
-                เปิดดูหน้าแจ้งปัญหา
+                <span className="xl:hidden">ดู</span>
+                <span className="hidden xl:inline">ดูเรื่องแจ้งปัญหา</span>
               </Link>
               <button
                 type="button"
                 onClick={() => setDismissedAlertCount(pendingIssueCount)}
-                className="rounded-lg border border-rose-300 bg-white px-2.5 py-1.5 font-bold text-rose-800 hover:bg-rose-100"
+                className="inline-flex min-h-11 items-center rounded-md border border-stone-200 bg-stone-50 px-3 font-semibold text-stone-700 hover:bg-stone-100 transition"
                 aria-label="ซ่อนแจ้งเตือนปัญหาใหม่"
               >
-                ปิดชั่วคราว
+                ซ่อน
               </button>
             </div>
           </div>
         )}
 
-        {children}
+        {isMapSurface ? children : <div className="app-content">{children}</div>}
       </main>
 
       {/* โมดอลคู่มือการใช้งานระบบ */}
       {guideOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 print:hidden"
+          className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/55 p-4 print:hidden"
           onClick={() => setGuideOpen(false)}
         >
           <div
@@ -454,35 +538,18 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* Toast Notification ลอยมุมขวาล่าง */}
-      {toastMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="animate-toast-in fixed bottom-20 md:bottom-5 right-4 md:right-5 z-50 flex max-w-md items-center gap-2.5 rounded-xl border border-emerald-300 bg-white px-4 py-3 text-xs font-semibold text-emerald-950 shadow-lg print:hidden"
-        >
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
-          <span className="leading-snug">{toastMessage}</span>
-          <button
-            type="button"
-            onClick={() => setToastMessage(null)}
-            className="ml-1 rounded p-0.5 text-stone-500 hover:bg-stone-100"
-            aria-label="ปิดการแจ้งเตือน"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
+      {/* Toast Notification (Sonner) */}
+      <Toaster position="bottom-right" offset={{ bottom: 88, right: 24 }} mobileOffset={{ bottom: 80, right: 16, left: 16 }} richColors closeButton />
 
       {/* เมนูลอย "เพิ่มเติม" สำหรับมือถือ */}
       {mobileMoreOpen && (
         <div
           onClick={() => setMobileMoreOpen(false)}
-          className="md:hidden fixed inset-0 z-[1040] bg-black/40 backdrop-blur-xs print:hidden"
+        className="xl:hidden fixed inset-0 z-[1040] bg-black/40 backdrop-blur-xs print:hidden"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-16 right-3 left-3 rounded-2xl border border-stone-200 bg-white p-3 shadow-2xl space-y-1.5"
+            className="absolute bottom-16 right-3 left-3 max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-2xl border border-stone-200 bg-white p-3 shadow-2xl space-y-1.5"
           >
             <div className="flex items-center justify-between px-2 pb-1.5 border-b border-stone-100">
               <span className="text-xs font-bold text-stone-700">เมนูเพิ่มเติม</span>
@@ -497,7 +564,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </div>
             <div className="grid grid-cols-3 gap-2 pt-1">
               {NAV_ITEMS.filter((item) =>
-                ['/varieties', '/weather', '/admin'].includes(item.href)
+                ['/varieties', '/weather', '/admin'].includes(item.href) &&
+                (item.href !== '/admin' || canAccessInspectionCenter)
               ).map((item) => {
                 const Icon = item.icon;
                 const isActive = pathname === item.href;
@@ -518,6 +586,56 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 );
               })}
             </div>
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              <button type="button" onClick={toggleToastEnabled} aria-pressed={toastEnabled} className="min-h-11 rounded-xl border border-stone-200 bg-stone-50 px-2 text-xs font-bold text-stone-800">
+                {toastEnabled ? 'ปิดแจ้งเตือน' : 'เปิดแจ้งเตือน'}
+              </button>
+              <button type="button" onClick={toggleDarkMode} className="min-h-11 rounded-xl border border-stone-200 bg-stone-50 px-2 text-xs font-bold text-stone-800">
+                {isDarkMode ? 'โหมดสว่าง' : 'โหมดมืด'}
+              </button>
+              <button type="button" onClick={() => { setGuideOpen(true); setMobileMoreOpen(false); }} className="min-h-11 rounded-xl border border-stone-200 bg-stone-50 px-2 text-xs font-bold text-stone-800">
+                คู่มือ
+              </button>
+            </div>
+            {availableSessions.length > 0 && (
+              <details className="mt-2 rounded-xl border border-stone-200 bg-white">
+                <summary className="cursor-pointer rounded-xl px-3 py-2.5 text-xs font-bold text-stone-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800">
+                  สลับบัญชีทดสอบ · {activeActor.roleLabel}
+                </summary>
+                <div className="grid grid-cols-2 gap-1.5 border-t border-stone-100 p-2">
+                  {availableSessions.slice(0, 5).map((session) => {
+                    const isCurrent = session.userId === activeActor.userId;
+                    const label = session.role === 'PRESIDENT'
+                      ? 'ประธาน'
+                      : session.role === 'VICE_PRESIDENT'
+                      ? 'รองประธาน'
+                      : session.role === 'MEMBER'
+                      ? 'สมาชิกองค์กร'
+                      : session.role === 'FARMER'
+                      ? 'เกษตรกร'
+                      : 'แอดมินระบบ';
+                    return (
+                      <button
+                        key={session.userId}
+                        type="button"
+                        onClick={() => {
+                          switchActor(session);
+                          setMobileMoreOpen(false);
+                        }}
+                        aria-pressed={isCurrent}
+                        className={`min-h-10 rounded-lg px-2.5 py-2 text-left text-xs font-semibold ${
+                          isCurrent
+                            ? 'bg-emerald-900 text-white'
+                            : 'bg-stone-50 text-stone-800 hover:bg-stone-100'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </details>
+            )}
           </div>
         </div>
       )}
@@ -525,7 +643,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Bottom Tab Bar (กดด้วยนิ้วโป้งง่ายบนมือถือ < md) */}
       <nav
         aria-label="แถบเมนูหลักบนมือถือ"
-        className="md:hidden fixed bottom-0 inset-x-0 z-[1050] border-t border-stone-200 bg-white/95 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.06)] print:hidden"
+        className="xl:hidden fixed bottom-0 inset-x-0 z-[1050] border-t border-stone-200 bg-white/95 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.06)] print:hidden"
       >
         <div className="grid grid-cols-5 h-16">
           {NAV_ITEMS.filter((item) =>
@@ -552,7 +670,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   }`}
                 >
                   <Icon className="h-4 w-4" />
-                  {item.href === '/reports' && pendingIssueCount > 0 && (
+                  {item.href === '/reports' && canReceiveIssueAlert && pendingIssueCount > 0 && (
                     <span className="absolute -top-0.5 right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-extrabold text-white">
                       {pendingIssueCount}
                     </span>

@@ -82,6 +82,7 @@ class FarmPlotUpdate(BaseModel):
     lock_frame_on_manual_size: Optional[bool] = None
     manual_size_note: Optional[str] = Field(default=None, max_length=500)
     history_visibility: Optional[CanonicalVisibilityMode] = None
+    archived: Optional[bool] = None
 
     @field_validator("history_visibility", mode="before")
     @classmethod
@@ -91,6 +92,20 @@ class FarmPlotUpdate(BaseModel):
         if value is None:
             return None
         return normalize_visibility_mode(value)
+
+
+class FarmPlotArchiveUpdate(BaseModel):
+    archived: bool
+
+
+class PlotEditHistoryEntry(BaseModel):
+    history_id: str
+    plot_id: str
+    snapshot: dict
+    edited_by: str
+    edited_by_role: str = ""
+    change_summary: str = ""
+    created_at: str
 
 
 class FarmPlotSizeManualUpdate(BaseModel):
@@ -112,6 +127,7 @@ class FarmPlotPrivacyUpdate(BaseModel):
 
 class FarmPlotResponse(FarmPlotBase):
     id: str
+    archived: bool = False
 
 
 class ActivityLogCreate(BaseModel):
@@ -163,7 +179,7 @@ class ActivityLogDeleteResponse(BaseModel):
     message: str
 
 
-EscalationMode = Literal["AUTO", "MANUAL"]
+EscalationMode = Literal["AUTO", "MANUAL", "NONE"]
 IssueWorkflowStage = Literal[
     "SUBMITTED",
     "MEMBER_REVIEWED",
@@ -366,3 +382,85 @@ class GoogleMapsResolveResponse(BaseModel):
     resolved_url: str = ""
     google_maps_url: str = ""
     message: str = ""
+
+
+class ActivityLogShareRequestCreate(BaseModel):
+    recipient_identifier: str = Field(..., min_length=3, max_length=255)
+
+
+class ActivityLogShareDecision(BaseModel):
+    decision: Literal["ACCEPTED", "REJECTED"]
+
+
+class UserAccountResponse(BaseModel):
+    user_id: str
+    member_id: str
+    name: str
+    email: str = ""
+    phone: str = ""
+    phone_verified: bool = False
+    role: str
+    role_label: str = ""
+    avatar_url: str = ""
+    pending_name: str = ""
+    pending_avatar_url: str = ""
+    profile_approval_status: Literal["APPROVED", "PENDING", "REJECTED"] = "APPROVED"
+    profile_approved_by: str = ""
+    auth_provider: str = "STANDARD"
+    created_at: str
+    updated_at: str
+
+
+class AuthRegisterRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=150)
+    phone: str = Field(..., min_length=9, max_length=30)
+    email: Optional[str] = Field(default="", max_length=150)
+    password: str = Field(..., min_length=6, max_length=128)
+    role: Literal["FARMER", "MEMBER"] = "FARMER"
+    auth_provider: Literal["STANDARD", "EMAIL"] = "STANDARD"
+
+
+class AuthLoginRequest(BaseModel):
+    identifier: str = Field(..., min_length=2, max_length=150)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class ForgotPasswordOtpRequest(BaseModel):
+    identifier: str = Field(..., min_length=3, max_length=150)
+
+
+class ForgotPasswordResetRequest(BaseModel):
+    identifier: str = Field(..., min_length=3, max_length=150)
+    otp_code: str = Field(..., min_length=4, max_length=10)
+    new_password: str = Field(..., min_length=6, max_length=128)
+
+
+class ProfileUpdateRequest(BaseModel):
+    pending_name: Optional[str] = Field(default=None, max_length=150)
+    pending_avatar_url: Optional[str] = Field(default=None, max_length=2_000_000)
+
+
+class ProfileApprovalRequest(BaseModel):
+    decision: Literal["APPROVED", "REJECTED"]
+
+
+class AdminUserRoleUpdateRequest(BaseModel):
+    role: Literal["FARMER", "MEMBER", "VICE_PRESIDENT", "PRESIDENT", "ADMIN"]
+    role_label: Optional[str] = Field(default=None, max_length=150)
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=6, max_length=128)
+
+
+class ContactUpdateRequest(BaseModel):
+    phone: Optional[str] = Field(default=None, max_length=30)
+    email: Optional[str] = Field(default=None, max_length=150)
+
+
+class GoogleAuthRequest(BaseModel):
+    id_token: Optional[str] = Field(default=None, max_length=4000)
+    email: Optional[str] = Field(default=None, max_length=150)
+    name: Optional[str] = Field(default=None, max_length=150)
+    avatar_url: Optional[str] = Field(default="", max_length=2000)

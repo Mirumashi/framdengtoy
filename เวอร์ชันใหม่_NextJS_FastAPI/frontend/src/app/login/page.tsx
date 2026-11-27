@@ -7,12 +7,16 @@ import {
   CheckCircle2,
   KeyRound,
   LogIn,
+  Mail,
+  Phone,
   ShieldCheck,
   Sprout,
   UserPlus,
   Users,
 } from 'lucide-react';
-import { ActorSession, INITIAL_SESSIONS, UserRole } from '@/types/thunglom';
+import { API_BASE_URL, ActorSession, INITIAL_SESSIONS, UserRole } from '@/types/thunglom';
+import { Input, FieldLabel } from '../../components/ui/form-controls';
+import { Button } from '../../components/ui/button';
 
 const SESSION_STORAGE_KEY = 'thunglom_nextjs_active_session_v1';
 const REGISTERED_USERS_KEY = 'thunglom_nextjs_registered_users_v1';
@@ -91,11 +95,11 @@ const ROLE_LABELS: Record<UserRole, string> = {
 
 export default function LoginPage() {
   const router = useRouter();
-  const [authView, setAuthView] = useState<'login' | 'register' | 'verify'>('login');
+  const [authView, setAuthView] = useState<'login' | 'register' | 'verify' | 'forgot'>('login');
   const [notice, setNotice] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
 
   // Login Form
-  const [loginEmail, setLoginEmail] = useState<string>('anuk@thunglom.org');
+  const [loginEmail, setLoginEmail] = useState<string>('081-234-5601');
   const [loginPassword, setLoginPassword] = useState<string>('password123');
 
   // Register Form
@@ -105,6 +109,17 @@ export default function LoginPage() {
   const [regRole, setRegRole] = useState<UserRole>('FARMER');
   const [regPassword, setRegPassword] = useState<string>('password123');
   const [regConfirmPassword, setRegConfirmPassword] = useState<string>('password123');
+
+  // Forgot Password via Verified Phone / Linked Email
+  const [forgotIdentifier, setForgotIdentifier] = useState<string>('');
+  const [forgotOtp, setForgotOtp] = useState<string>('');
+  const [forgotNewPassword, setForgotNewPassword] = useState<string>('');
+  const [forgotDemoOtp, setForgotDemoOtp] = useState<string>('');
+
+  // Google Login
+  const [googlePickerOpen, setGooglePickerOpen] = useState<boolean>(false);
+  const [googleEmailInput, setGoogleEmailInput] = useState<string>('anuk@thunglom.org');
+  const [googleNameInput, setGoogleNameInput] = useState<string>('');
 
   // OTP Verification
   const [pendingAccount, setPendingAccount] = useState<StoredAccount | null>(null);
@@ -149,18 +164,57 @@ export default function LoginPage() {
     saveSessionAndEnter(session);
   }
 
-  function handleLoginSubmit(e: React.FormEvent) {
+  async function handleLoginSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setNotice(null);
+    const identifier = loginEmail.trim();
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier, password: loginPassword }),
+      });
+      if (res.ok) {
+        const acc = await res.json();
+        saveSessionAndEnter({
+          userId: acc.user_id,
+          memberId: acc.member_id,
+          name: acc.name,
+          role: acc.role as UserRole,
+          roleLabel: acc.role_label,
+          avatarUrl: acc.avatar_url || undefined,
+          phone: acc.phone || undefined,
+          email: acc.email || undefined,
+        });
+        return;
+      }
+      if (res.status === 401) {
+        const err = await res.json().catch(() => ({}));
+        setNotice({
+          type: 'error',
+          text: err?.detail || 'ชื่อ / เบอร์มือถือ / อีเมล หรือรหัสผ่านไม่ถูกต้อง',
+        });
+        return;
+      }
+    } catch {
+      // Fallback to localStorage if FastAPI is offline
+    }
+
     const accounts = getAccounts();
-    const found = accounts.find(
-      (a) =>
-        a.email.toLowerCase() === loginEmail.trim().toLowerCase() &&
-        a.password === loginPassword
-    );
+    const digits = identifier.replace(/\D+/g, '');
+    const found = accounts.find((a) => {
+      const aDigits = a.phone.replace(/\D+/g, '');
+      const idMatch =
+        a.email.toLowerCase() === identifier.toLowerCase() ||
+        a.memberId.toLowerCase() === identifier.toLowerCase() ||
+        a.name.toLowerCase().includes(identifier.toLowerCase()) ||
+        (digits.length >= 9 && aDigits === digits);
+      return idMatch && a.password === loginPassword;
+    });
     if (!found) {
       setNotice({
         type: 'error',
-        text: 'อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง หรือเลือกปุ่มเข้าสู่ระบบตามบทบาทด้านซ้าย',
+        text: 'ชื่อ / เบอร์มือถือ / อีเมล หรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง',
       });
       return;
     }
@@ -170,46 +224,179 @@ export default function LoginPage() {
       name: found.name,
       role: found.role,
       roleLabel: found.roleLabel,
+      phone: found.phone,
+      email: found.email,
     });
   }
 
-  function handleRegisterSubmit(e: React.FormEvent) {
+  async function handleRegisterSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!regName.trim() || !regEmail.trim()) {
-      setNotice({ type: 'error', text: 'กรุณากรอกชื่อ-นามสกุลและอีเมลให้ครบถ้วน' });
+    setNotice(null);
+    if (!regName.trim() || !regPhone.trim()) {
+      setNotice({ type: 'error', text: 'กรุณากรอกชื่อ-นามสกุลและเบอร์มือถือให้ครบถ้วน' });
+      return;
+    }
+    if (regPassword.length < 6) {
+      setNotice({ type: 'error', text: 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร' });
       return;
     }
     if (regPassword !== regConfirmPassword) {
       setNotice({ type: 'error', text: 'รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน' });
       return;
     }
-    const accounts = getAccounts();
-    if (accounts.some((a) => a.email.toLowerCase() === regEmail.trim().toLowerCase())) {
-      setNotice({ type: 'error', text: 'อีเมลนี้ถูกลงทะเบียนในระบบแล้ว' });
-      return;
+
+    let createdAccount: StoredAccount | null = null;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: regName.trim(),
+          phone: regPhone.trim(),
+          email: regEmail.trim(),
+          password: regPassword,
+          role: regRole === 'MEMBER' ? 'MEMBER' : 'FARMER',
+          auth_provider: regEmail.trim() ? 'EMAIL' : 'STANDARD',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'error', text: data?.detail || 'ลงทะเบียนไม่สำเร็จ' });
+        return;
+      }
+      createdAccount = {
+        userId: data.user_id,
+        memberId: data.member_id,
+        email: data.email || '',
+        password: regPassword,
+        name: data.name,
+        phone: data.phone,
+        role: (data.role as UserRole) || 'FARMER',
+        roleLabel: data.role_label || ROLE_LABELS[regRole],
+      };
+    } catch {
+      const accounts = getAccounts();
+      if (regEmail.trim() && accounts.some((a) => a.email.toLowerCase() === regEmail.trim().toLowerCase())) {
+        setNotice({ type: 'error', text: 'อีเมลนี้ถูกลงทะเบียนในระบบแล้ว' });
+        return;
+      }
+      createdAccount = {
+        userId: `U-${Date.now().toString().slice(-4)}`,
+        memberId: `M-${Date.now().toString().slice(-3)}`,
+        email: regEmail.trim(),
+        password: regPassword,
+        name: regName.trim(),
+        phone: regPhone.trim(),
+        role: regRole,
+        roleLabel: ROLE_LABELS[regRole],
+      };
     }
 
-    const newAcc: StoredAccount = {
-      userId: `U-${Date.now().toString().slice(-4)}`,
-      memberId: `M-${Date.now().toString().slice(-3)}`,
-      email: regEmail.trim(),
-      password: regPassword,
-      name: regName.trim(),
-      phone: regPhone.trim() || '08X-XXX-XXXX',
-      role: regRole,
-      roleLabel: ROLE_LABELS[regRole],
-    };
-
-    const nextAccounts = [...accounts, newAcc];
+    const accounts = getAccounts();
+    const nextAccounts = [...accounts, createdAccount];
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(nextAccounts));
     }
-    setPendingAccount(newAcc);
+    setPendingAccount(createdAccount);
     setNotice({
       type: 'info',
-      text: `ส่งรหัสยืนยัน 6 หลักไปยัง ${newAcc.email} เรียบร้อยแล้ว (รหัสทดสอบ: 439201)`,
+      text: `ส่งรหัสยืนยัน 6 หลักไปยัง ${createdAccount.phone || createdAccount.email} เรียบร้อยแล้ว (รหัสทดสอบ: 439201)`,
     });
     setAuthView('verify');
+  }
+
+  async function handleRequestForgotOtp() {
+    setNotice(null);
+    if (!forgotIdentifier.trim()) {
+      setNotice({ type: 'error', text: 'กรุณากรอกอีเมลที่เชื่อมกับบัญชี' });
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/auth/forgot-password/request-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: forgotIdentifier.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'error', text: data?.detail || 'ไม่พบบัญชีที่ยืนยันเบอร์/อีเมลไว้' });
+        return;
+      }
+      setForgotDemoOtp(data.demo_otp || '');
+      setNotice({ type: 'info', text: data.message || 'ส่งรหัส OTP กู้คืนรหัสผ่านแล้ว' });
+    } catch {
+      setNotice({ type: 'error', text: 'ไม่สามารถเชื่อมต่อ Backend ได้ กรุณาเปิด FastAPI :8000' });
+    }
+  }
+
+  async function handleResetForgotPassword(e: React.FormEvent) {
+    e.preventDefault();
+    setNotice(null);
+    if (forgotNewPassword.length < 6) {
+      setNotice({ type: 'error', text: 'รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร' });
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/auth/forgot-password/reset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: forgotIdentifier.trim(),
+          otp_code: forgotOtp.trim(),
+          new_password: forgotNewPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'error', text: data?.detail || 'รหัส OTP ไม่ถูกต้อง' });
+        return;
+      }
+      setForgotOtp('');
+      setForgotNewPassword('');
+      setForgotDemoOtp('');
+      setLoginEmail(forgotIdentifier.trim());
+      setAuthView('login');
+      setNotice({ type: 'info', text: 'ตั้งรหัสผ่านใหม่สำเร็จแล้ว กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่' });
+    } catch {
+      setNotice({ type: 'error', text: 'ไม่สามารถเชื่อมต่อ Backend ได้' });
+    }
+  }
+
+  async function handleGoogleLoginSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setNotice(null);
+    const email = googleEmailInput.trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      setNotice({ type: 'error', text: 'กรุณากรอกอีเมลบัญชี Google ที่ถูกต้อง' });
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email,
+          name: googleNameInput.trim() || email.split('@')[0],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice({ type: 'error', text: data?.detail || 'เข้าสู่ระบบด้วย Google ไม่สำเร็จ' });
+        return;
+      }
+      saveSessionAndEnter({
+        userId: data.user_id,
+        memberId: data.member_id,
+        name: data.name,
+        role: (data.role as UserRole) || 'FARMER',
+        roleLabel: data.role_label || 'เกษตรกรเครือข่าย',
+        avatarUrl: data.avatar_url || undefined,
+        phone: data.phone || undefined,
+        email: data.email || undefined,
+      });
+    } catch {
+      setNotice({ type: 'error', text: 'ไม่สามารถเชื่อมต่อ Backend ได้ กรุณาเปิด FastAPI :8000' });
+    }
   }
 
   function handleVerifyOtpSubmit(e: React.FormEvent) {
@@ -232,7 +419,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f6f5f0] text-[#1c241e] flex items-center justify-center p-4 py-10">
+    <div className="app-auth-page min-h-screen bg-[#f6f5f0] text-[#1c241e] flex items-center justify-center p-4 py-10">
       <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Left Column: Organization Identity & Quick Role Entry */}
         <div className="lg:col-span-6 rounded-xl bg-[#064e3b] text-white p-6 sm:p-8 flex flex-col justify-between border border-emerald-900 shadow-sm">
@@ -358,18 +545,34 @@ export default function LoginPage() {
 
                 <form onSubmit={handleLoginSubmit} className="space-y-4 text-xs">
                   <div>
-                    <label className="block font-bold text-stone-700 mb-1.5">อีเมลผู้ใช้งาน:</label>
-                    <input
-                      type="email"
+                    <label className="block font-bold text-stone-700 mb-1.5">
+                      ชื่อ / เบอร์มือถือ / อีเมลที่เชื่อมไว้:
+                    </label>
+                    <Input
+                      type="text"
                       required
                       value={loginEmail}
                       onChange={(e) => setLoginEmail(e.target.value)}
+                      placeholder="เช่น 081-234-5601, นายอานุก หรือ anuk@thunglom.org"
                       className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 bg-stone-50 focus:bg-white focus:border-emerald-700 focus:outline-none font-medium"
                     />
                   </div>
                   <div>
-                    <label className="block font-bold text-stone-700 mb-1.5">รหัสผ่าน:</label>
-                    <input
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block font-bold text-stone-700">รหัสผ่าน:</label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotice(null);
+                          setForgotIdentifier(loginEmail);
+                          setAuthView('forgot');
+                        }}
+                        className="text-[11px] font-bold text-amber-700 hover:underline"
+                      >
+                        ลืมรหัสผ่าน? กู้คืนด้วยเบอร์มือถือ
+                      </button>
+                    </div>
+                    <Input
                       type="password"
                       required
                       value={loginPassword}
@@ -377,14 +580,57 @@ export default function LoginPage() {
                       className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 bg-stone-50 focus:bg-white focus:border-emerald-700 focus:outline-none font-medium"
                     />
                   </div>
-                  <button
+                  <Button
                     type="submit"
-                    className="w-full py-2.5 px-4 rounded-lg bg-[#1b5e20] hover:bg-[#144718] text-white font-bold transition flex items-center justify-center gap-2"
+                    className="w-full"
                   >
                     <LogIn className="w-4 h-4" />
                     <span>เข้าสู่ระบบ</span>
-                  </button>
+                  </Button>
                 </form>
+
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => setGooglePickerOpen((p) => !p)}
+                    className="w-full py-2.5 px-4 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 font-bold text-xs transition flex items-center justify-center gap-2"
+                  >
+                    <Mail className="w-4 h-4 text-rose-600" />
+                    <span>เข้าสู่ระบบด้วยบัญชี Google</span>
+                  </button>
+
+                  {googlePickerOpen && (
+                    <form
+                      onSubmit={handleGoogleLoginSubmit}
+                      className="rounded-lg border border-stone-200 bg-stone-50 p-3 space-y-2.5 text-xs"
+                    >
+                      <div className="font-bold text-stone-800">
+                        เลือก/กรอกอีเมล Google ที่เชื่อมไว้ (สร้างบัญชีให้อัตโนมัติหากเป็นผู้ใช้ใหม่)
+                      </div>
+                      <Input
+                        type="email"
+                        required
+                        value={googleEmailInput}
+                        onChange={(e) => setGoogleEmailInput(e.target.value)}
+                        placeholder="yourname@gmail.com"
+                        className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white"
+                      />
+                      <Input
+                        type="text"
+                        value={googleNameInput}
+                        onChange={(e) => setGoogleNameInput(e.target.value)}
+                        placeholder="ชื่อแสดงผล (สำหรับบัญชีใหม่ ไม่บังคับ)"
+                        className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white"
+                      />
+                      <button
+                        type="submit"
+                        className="w-full py-2 rounded-lg bg-stone-900 hover:bg-stone-800 text-white font-bold"
+                      >
+                        ดำเนินการต่อด้วย Google
+                      </button>
+                    </form>
+                  )}
+                </div>
 
                 <div className="pt-4 border-t border-stone-200 flex items-center justify-between text-xs">
                   <span className="text-stone-500">ยังไม่มีบัญชีในระบบ?</span>
@@ -417,8 +663,8 @@ export default function LoginPage() {
 
                 <form onSubmit={handleRegisterSubmit} className="space-y-3 text-xs">
                   <div>
-                    <label className="block font-bold text-stone-700 mb-1">ชื่อ-นามสกุล:</label>
-                    <input
+                    <FieldLabel>ชื่อ-นามสกุล:</FieldLabel>
+                    <Input
                       type="text"
                       required
                       value={regName}
@@ -429,19 +675,8 @@ export default function LoginPage() {
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-bold text-stone-700 mb-1">อีเมล:</label>
-                      <input
-                        type="email"
-                        required
-                        value={regEmail}
-                        onChange={(e) => setRegEmail(e.target.value)}
-                        placeholder="name@thunglom.org"
-                        className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-stone-700 mb-1">เบอร์โทรศัพท์:</label>
-                      <input
+                      <FieldLabel>เบอร์โทรศัพท์:</FieldLabel>
+                      <Input
                         type="tel"
                         required
                         value={regPhone}
@@ -450,9 +685,21 @@ export default function LoginPage() {
                         className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white"
                       />
                     </div>
+                    <div>
+                      <FieldLabel>
+                        อีเมลที่เชื่อม (ไม่บังคับ — ใส่เพื่อล็อกอินผ่านอีเมลได้):
+                      </FieldLabel>
+                      <Input
+                        type="email"
+                        value={regEmail}
+                        onChange={(e) => setRegEmail(e.target.value)}
+                        placeholder="name@thunglom.org"
+                        className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white"
+                      />
+                    </div>
                   </div>
                   <div>
-                    <label className="block font-bold text-stone-700 mb-1">ตำแหน่งในกลุ่ม:</label>
+                    <FieldLabel>ตำแหน่งในกลุ่ม:</FieldLabel>
                     <select
                       value={regRole}
                       onChange={(e) => setRegRole(e.target.value as UserRole)}
@@ -467,8 +714,8 @@ export default function LoginPage() {
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-bold text-stone-700 mb-1">รหัสผ่าน:</label>
-                      <input
+                      <FieldLabel>รหัสผ่าน:</FieldLabel>
+                      <Input
                         type="password"
                         required
                         value={regPassword}
@@ -477,8 +724,8 @@ export default function LoginPage() {
                       />
                     </div>
                     <div>
-                      <label className="block font-bold text-stone-700 mb-1">ยืนยันรหัสผ่าน:</label>
-                      <input
+                      <FieldLabel>ยืนยันรหัสผ่าน:</FieldLabel>
+                      <Input
                         type="password"
                         required
                         value={regConfirmPassword}
@@ -487,12 +734,12 @@ export default function LoginPage() {
                       />
                     </div>
                   </div>
-                  <button
+                  <Button
                     type="submit"
-                    className="w-full py-2.5 px-4 rounded-lg bg-[#1b5e20] hover:bg-[#144718] text-white font-bold transition"
+                    className="w-full"
                   >
                     บันทึกข้อมูลและรับรหัสยืนยัน 6 หลัก
-                  </button>
+                  </Button>
                 </form>
 
                 <div className="pt-3 border-t border-stone-200 text-center text-xs">
@@ -523,7 +770,7 @@ export default function LoginPage() {
                   (รหัสทดสอบ: <strong>439201</strong>)
                 </p>
                 <form onSubmit={handleVerifyOtpSubmit} className="space-y-4 text-xs">
-                  <input
+                  <Input
                     type="text"
                     maxLength={6}
                     required
@@ -531,14 +778,85 @@ export default function LoginPage() {
                     onChange={(e) => setOtpCode(e.target.value)}
                     className="w-full text-center text-xl font-bold tracking-[0.35em] py-2.5 rounded-lg border border-stone-300 bg-stone-50"
                   />
-                  <button
+                  <Button
                     type="submit"
-                    className="w-full py-2.5 rounded-lg bg-[#1b5e20] hover:bg-[#144718] text-white font-bold flex items-center justify-center gap-1.5"
+                    className="w-full"
                   >
                     <ShieldCheck className="w-4 h-4" />
                     <span>ยืนยันตัวตนและเข้าสู่ระบบ</span>
-                  </button>
+                  </Button>
                 </form>
+              </div>
+            )}
+
+            {/* VIEW 4: FORGOT PASSWORD VIA VERIFIED PHONE / LINKED EMAIL */}
+            {authView === 'forgot' && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 text-amber-700">
+                  <KeyRound className="w-5 h-5" />
+                  <h2 className="text-lg font-bold text-stone-900">กู้คืนรหัสผ่านด้วยอีเมล</h2>
+                </div>
+                <p className="text-xs text-stone-600">
+                  กรอกอีเมลที่เชื่อมกับบัญชีเพื่อรับรหัส OTP ตั้งรหัสผ่านใหม่
+                </p>
+                <div className="flex gap-2 text-xs">
+                  <Input
+                    type="text"
+                    value={forgotIdentifier}
+                    onChange={(e) => setForgotIdentifier(e.target.value)}
+                    placeholder="อีเมลที่เชื่อมกับบัญชี"
+                    className="flex-1 px-3 py-2 rounded-lg border border-stone-300 bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleRequestForgotOtp}
+                    className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold whitespace-nowrap"
+                  >
+                    ขอรหัส OTP
+                  </button>
+                </div>
+                {forgotDemoOtp && (
+                  <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900">
+                    รหัส OTP ทดสอบสำหรับกู้รหัสผ่าน: <span className="font-mono">{forgotDemoOtp}</span>
+                  </div>
+                )}
+                <form onSubmit={handleResetForgotPassword} className="space-y-3 text-xs">
+                  <Input
+                    type="text"
+                    required
+                    value={forgotOtp}
+                    onChange={(e) => setForgotOtp(e.target.value)}
+                    placeholder="กรอกรหัส OTP 6 หลัก"
+                    className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white font-mono"
+                  />
+                  <Input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={forgotNewPassword}
+                    onChange={(e) => setForgotNewPassword(e.target.value)}
+                    placeholder="ตั้งรหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)"
+                    className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white"
+                  />
+                  <Button
+                    type="submit"
+                    className="w-full"
+                  >
+                    ยืนยัน OTP และตั้งรหัสผ่านใหม่
+                  </Button>
+                </form>
+                <div className="pt-2 border-t border-stone-200 text-center text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotice(null);
+                      setAuthView('login');
+                    }}
+                    className="text-stone-600 hover:text-stone-900 font-semibold"
+                  >
+                    ← กลับไปหน้าลงชื่อเข้าใช้งาน
+                  </button>
+                </div>
               </div>
             )}
           </div>

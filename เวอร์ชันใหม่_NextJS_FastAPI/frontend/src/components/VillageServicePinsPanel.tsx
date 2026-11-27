@@ -1,5 +1,6 @@
 'use client';
 
+import { Input, Textarea } from './ui/form-controls';
 import React, { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
@@ -401,7 +402,7 @@ export default function VillageServicePinsPanel({
 
           <div>
             <label className="block font-semibold text-stone-700 mb-1">ชื่อโรงสีข้าว หรือ ชื่อบริการชุมชน:</label>
-            <input
+            <Input
               type="text"
               required
               value={name}
@@ -414,7 +415,7 @@ export default function VillageServicePinsPanel({
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="block font-semibold text-stone-700 mb-1">อัตราค่าบริการ / ราคารับซื้อ:</label>
-              <input
+              <Input
                 type="text"
                 required
                 value={priceRate}
@@ -425,7 +426,7 @@ export default function VillageServicePinsPanel({
             </div>
             <div>
               <label className="block font-semibold text-stone-700 mb-1">เบอร์โทรศัพท์ติดต่อ:</label>
-              <input
+              <Input
                 type="text"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
@@ -451,7 +452,7 @@ export default function VillageServicePinsPanel({
 
           <div>
             <label className="block font-semibold text-stone-700 mb-1">ชื่อเจ้าของ / ผู้ให้บริการ:</label>
-            <input
+            <Input
               type="text"
               value={ownerName}
               onChange={(e) => setOwnerName(e.target.value)}
@@ -479,7 +480,7 @@ export default function VillageServicePinsPanel({
 
           <div>
             <label className="block font-semibold text-stone-700 mb-1">รายละเอียดและขอบเขตบริการ:</label>
-            <textarea
+            <Textarea
               rows={2}
               required
               value={description}

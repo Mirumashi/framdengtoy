@@ -1,5 +1,6 @@
 'use client';
 
+import { Input } from './ui/form-controls';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -391,7 +392,10 @@ export default function WeatherMarketPanel({
   onNavigateTab,
   onNotify,
 }: WeatherMarketPanelProps) {
-  const { riceVarieties } = useThungLom();
+  const { riceVarieties, activeActor } = useThungLom();
+  const canEditPrices = ['MEMBER', 'PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(
+    activeActor.role
+  );
   // --- Section 1 State: Rice Market Prices & In-App Edit Modal ---
   const [ricePrices, setRicePrices] = useState<RiceMarketVariety[]>(INITIAL_RICE_MARKET);
 
@@ -506,6 +510,7 @@ export default function WeatherMarketPanel({
 
   // --- Section 1 Handlers ---
   const openEditModal = (variety: RiceMarketVariety) => {
+    if (!canEditPrices) return;
     setEditingVariety(variety);
     setEditPriceToday(String(variety.priceToday));
     setEditPriceTomorrow(String(variety.priceTomorrow));
@@ -519,7 +524,7 @@ export default function WeatherMarketPanel({
 
   const handleSavePriceEdit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingVariety) return;
+    if (!canEditPrices || !editingVariety) return;
 
     const todayNum = Number.parseInt(editPriceToday, 10);
     const tomorrowNum = Number.parseInt(editPriceTomorrow, 10);
@@ -773,14 +778,16 @@ export default function WeatherMarketPanel({
                     ช่วงตลาด: ฿{variety.priceMin.toLocaleString()} - ฿
                     {variety.priceMax.toLocaleString()}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(variety)}
-                    className="inline-flex items-center gap-1 rounded px-2 py-1 font-semibold text-[#1b5e20] transition hover:bg-[#edf5ef]"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    <span>แก้ไขราคาวันนี้/พรุ่งนี้</span>
-                  </button>
+                  {canEditPrices && (
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(variety)}
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 font-semibold text-[#1b5e20] transition hover:bg-[#edf5ef]"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>แก้ไขราคาวันนี้/พรุ่งนี้</span>
+                    </button>
+                  )}
                 </div>
               </article>
             );
@@ -1176,7 +1183,7 @@ export default function WeatherMarketPanel({
                 >
                   ราคาประจำวันนี้ (บาท/ตัน)
                 </label>
-                <input
+                <Input
                   id="edit-price-today-input"
                   type="number"
                   required
@@ -1199,7 +1206,7 @@ export default function WeatherMarketPanel({
                 >
                   ราคาคาดการณ์วันพรุ่งนี้ (บาท/ตัน)
                 </label>
-                <input
+                <Input
                   id="edit-price-tomorrow-input"
                   type="number"
                   required

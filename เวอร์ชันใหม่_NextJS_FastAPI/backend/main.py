@@ -6,11 +6,16 @@ Run with: uvicorn backend.main:app --reload --port 8000
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import secrets
+import smtplib
 import time
 import urllib.parse
 import urllib.request
 import uuid
+from email.message import EmailMessage
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from typing import Dict, List, Optional, Tuple
@@ -25,13 +30,24 @@ from backend.schemas import (
     ActivityLogResponse,
     ActivityLogUpdate,
     ActivityLogVisibilityUpdate,
+    ActivityLogShareDecision,
+    ActivityLogShareRequestCreate,
+    AdminUserRoleUpdateRequest,
+    AuthLoginRequest,
+    AuthRegisterRequest,
+    ContactUpdateRequest,
     ExecutiveDashboardResponse,
     FarmPlotCreate,
+    FarmPlotArchiveUpdate,
     FarmPlotPrivacyUpdate,
     FarmPlotResponse,
     FarmPlotSizeManualUpdate,
     FarmPlotUpdate,
+    ForgotPasswordOtpRequest,
+    ForgotPasswordResetRequest,
+    GoogleAuthRequest,
     GoogleMapsResolveRequest,
+    PlotEditHistoryEntry,
     GoogleMapsResolveResponse,
     IssueEscalateUpdate,
     IssueMemberReviewUpdate,
@@ -39,10 +55,14 @@ from backend.schemas import (
     IssueReportResponse,
     IssueReplyCreate,
     IssueStatusUpdate,
+    PasswordChangeRequest,
+    ProfileApprovalRequest,
+    ProfileUpdateRequest,
     RiceVarietyApprovalUpdate,
     RiceVarietyRequestCreate,
     RiceVarietyRequestResponse,
     RiceVarietyResponse,
+    UserAccountResponse,
     ServicePinApprovalUpdate,
     ServicePinCreate,
     ServicePinResponse,
@@ -81,10 +101,30 @@ def normalize_role_tier(role: Optional[str]) -> str:
     return "public"
 
 
+ROLE_LABELS_TH: Dict[str, str] = {
+    "ADMIN": "แอดมินดูแลระบบ",
+    "PRESIDENT": "ประธานกลุ่มเมล็ดพันธุ์ข้าว",
+    "VICE_PRESIDENT": "รองประธานกลุ่มเมล็ดพันธุ์ข้าว",
+    "MEMBER": "สมาชิกองค์กร",
+    "FARMER": "เกษตรกรเครือข่าย",
+    "PUBLIC": "บุคคลทั่วไป",
+}
+
+
 class ActorContext:
     def __init__(self, role: str, member_code: str, name: str) -> None:
+        canonical_map = {
+            "admin": "ADMIN",
+            "president": "PRESIDENT",
+            "vice_president": "VICE_PRESIDENT",
+            "org_member": "MEMBER",
+            "farmer": "FARMER",
+            "public": "PUBLIC",
+        }
         self.role_raw = role
         self.role_tier = normalize_role_tier(role)
+        self.role = canonical_map.get(self.role_tier, (role or "PUBLIC").upper())
+        self.role_label = ROLE_LABELS_TH.get(self.role, self.role)
         self.member_code = member_code
         self.name = name
 
@@ -139,7 +179,7 @@ app.add_middleware(
 
 def verify_plot_ownership_or_admin(plot: dict, actor: ActorContext) -> None:
     """
-    ป้องกันไม่ให้เกษตรกรหรือสมาชิกท่านอื่นแก้ไขบันทึกนาหรือแปลงนาของผู้อื่น
+    ป้องกันไม่ให้เกษตรกรหรือสมาชิกท่านอื่นแก้ไขบันทึกนาหรือการตั้งค่าความเป็นส่วนตัวของผู้อื่น
     อนุญาตเฉพาะเจ้าของแปลงนา (member_id ตรงกับ actor.member_code) หรือ ADMIN เท่านั้น
     """
     if actor.role_tier == "admin":
@@ -149,6 +189,58 @@ def verify_plot_ownership_or_admin(plot: dict, actor: ActorContext) -> None:
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail="ปฏิเสธการเข้าถึง: ห้ามแก้ไขบันทึกการทำนาหรือการตั้งค่าแปลงนาของเกษตรกรท่านอื่น (อนุญาตเฉพาะเจ้าของแปลงและแอดมิน)",
+    )
+
+
+def verify_plot_edit_permission(plot: dict, actor: ActorContext) -> None:
+    """
+    อนุญาตให้ระดับสมาชิกกลุ่มขึ้นไป (MEMBER, PRESIDENT, VICE_PRESIDENT, ADMIN)
+    หรือเกษตรกรเจ้าของแปลงนา สามารถแก้ไขขอบเขต/ขนาดแปลงนาและย้อนกลับประวัติได้
+    """
+    if actor.role_tier in {"org_member", "president", "vice_president", "admin"}:
+        return
+    if actor.role_tier != "public" and actor.member_code and plot.get("member_id") == actor.member_code:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="ปฏิเสธการเข้าถึง: เฉพาะเจ้าของแปลงนา หรือสมาชิกกลุ่มขึ้นไปเท่านั้นที่แก้ไขแปลงนาได้",
+    )
+
+
+def _record_plot_history_before_edit(plot: dict, actor: ActorContext, change_summary: str) -> dict:
+    snapshot = {
+        "name": plot.get("name"),
+        "rice_variety": plot.get("rice_variety"),
+        "color": plot.get("color"),
+        "stroke_color": plot.get("stroke_color"),
+        "fill_opacity": plot.get("fill_opacity"),
+        "points": plot.get("points") or [],
+        "rai": plot.get("rai", 0),
+        "ngan": plot.get("ngan", 0),
+        "wah": plot.get("wah", 0),
+        "decimal_rai": plot.get("decimal_rai", 0.0),
+        "area_sqm": plot.get("area_sqm", 0.0),
+        "lock_frame_on_manual_size": bool(plot.get("lock_frame_on_manual_size", False)),
+        "manual_size_note": plot.get("manual_size_note", ""),
+    }
+    role_labels = {
+        "ADMIN": "แอดมินระบบ",
+        "PRESIDENT": "ประธานกลุ่ม",
+        "VICE_PRESIDENT": "รองประธานกลุ่ม",
+        "MEMBER": "สมาชิกกลุ่ม",
+        "FARMER": "เกษตรกร",
+        "PUBLIC": "บุคคลทั่วไป",
+    }
+    role_th = role_labels.get(actor.role, actor.role)
+    actor_display = actor.name.split(" (")[0].strip() or role_th
+    return storage.insert_plot_edit_history(
+        history_id=_new_id("HIST"),
+        plot_id=plot["id"],
+        snapshot=snapshot,
+        edited_by=actor_display,
+        edited_by_role=role_th,
+        change_summary=change_summary,
+        created_at=_now_iso(),
     )
 
 
@@ -201,8 +293,38 @@ def health_live() -> dict:
 # =============================================================================
 
 @app.get("/api/v1/plots", response_model=List[FarmPlotResponse], tags=["Farm Plots (Multi-Plot & GIS)"])
-def list_farm_plots(member_id: Optional[str] = Query(default=None)) -> List[dict]:
-    return storage.list_plots(member_id=member_id)
+def list_farm_plots(
+    member_id: Optional[str] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    actor: ActorContext = Depends(get_actor_context),
+) -> List[dict]:
+    plots = storage.list_plots(member_id=member_id, include_archived=include_archived)
+    if include_archived:
+        if actor.role_tier != "admin":
+            plots = [p for p in plots if p["archived"] and p["member_id"] == actor.member_code]
+        else:
+            plots = [p for p in plots if p["archived"]]
+    return plots
+
+
+@app.patch(
+    "/api/v1/plots/{plot_id}/archive",
+    response_model=FarmPlotResponse,
+    tags=["Farm Plots (Multi-Plot & GIS)"],
+)
+def set_plot_archived(
+    plot_id: str,
+    payload: FarmPlotArchiveUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    plot = storage.get_plot(plot_id)
+    if not plot:
+        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนา")
+    verify_plot_ownership_or_admin(plot, actor)
+    updated = storage.update_plot(plot_id, {"archived": payload.archived})
+    if not updated:
+        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนา")
+    return updated
 
 
 @app.post(
@@ -247,11 +369,27 @@ def update_farm_plot(
     plot = storage.get_plot(plot_id)
     if not plot:
         raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนา")
-    verify_plot_ownership_or_admin(plot, actor)
+    verify_plot_edit_permission(plot, actor)
 
     updates = payload.model_dump(exclude_unset=True)
     if "history_visibility" in updates and updates["history_visibility"] is not None:
         updates["history_visibility"] = normalize_visibility_mode(updates["history_visibility"])
+
+    summary_parts = []
+    if "points" in updates:
+        summary_parts.append("ปรับขอบเขต/หมุดแปลง")
+    if any(k in updates for k in ("rai", "ngan", "wah", "area_sqm")):
+        summary_parts.append("ปรับขนาดพื้นที่")
+    if "color" in updates:
+        summary_parts.append("เปลี่ยนสีแปลง")
+    if "name" in updates or "rice_variety" in updates:
+        summary_parts.append("แก้ไขชื่อ/พันธุ์ข้าว")
+    _record_plot_history_before_edit(
+        plot,
+        actor,
+        " · ".join(summary_parts) if summary_parts else "แก้ไขข้อมูลแปลงนา",
+    )
+
     updated = storage.update_plot(plot_id, updates)
     if not updated:
         raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนา")
@@ -270,13 +408,18 @@ def update_plot_manual_size(
 ) -> dict:
     """
     ปรับแก้ตัวเลขไร่-งาน-ตารางวา โดยสามารถล็อกกรอบหมุดบนแผนที่ไว้ตามเดิม (lock_frame_on_manual_size=True)
-    อนุญาตเฉพาะเจ้าของแปลงนาหรือแอดมินเท่านั้น
+    อนุญาตเจ้าของแปลงนา หรือสมาชิกกลุ่มขึ้นไป
     """
     plot = storage.get_plot(plot_id)
     if not plot:
         raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนา")
 
-    verify_plot_ownership_or_admin(plot, actor)
+    verify_plot_edit_permission(plot, actor)
+    _record_plot_history_before_edit(
+        plot,
+        actor,
+        f"ปรับขนาดพื้นที่เป็น {payload.rai} ไร่ {payload.ngan} งาน {payload.wah} ตร.ว.",
+    )
 
     area_sqm = (payload.rai * 1600) + (payload.ngan * 400) + (payload.wah * 4)
     decimal_rai = round(area_sqm / 1600.0, 2)
@@ -293,6 +436,67 @@ def update_plot_manual_size(
             "manual_size_note": payload.manual_size_note or "",
         },
     )
+    assert updated is not None
+    return updated
+
+
+@app.get(
+    "/api/v1/plots/{plot_id}/history",
+    response_model=List[PlotEditHistoryEntry],
+    tags=["Farm Plots (Multi-Plot & GIS)"],
+)
+def get_plot_edit_history(plot_id: str) -> List[dict]:
+    plot = storage.get_plot(plot_id)
+    if not plot:
+        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนา")
+    return storage.list_plot_edit_history(plot_id)
+
+
+@app.post(
+    "/api/v1/plots/{plot_id}/rollback/{history_id}",
+    response_model=FarmPlotResponse,
+    tags=["Farm Plots (Multi-Plot & GIS)"],
+)
+def rollback_farm_plot(
+    plot_id: str,
+    history_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    plot = storage.get_plot(plot_id)
+    if not plot:
+        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนา")
+    verify_plot_edit_permission(plot, actor)
+
+    entry = storage.get_plot_edit_history_entry(plot_id, history_id)
+    if not entry:
+        raise HTTPException(status_code=404, detail="ไม่พบประวัติการแก้ไขที่ต้องการย้อนกลับ")
+
+    _record_plot_history_before_edit(
+        plot,
+        actor,
+        f"สำรองก่อนย้อนกลับไปยังเวอร์ชัน ({entry.get('edited_by', 'ระบบ')})",
+    )
+    snap = entry.get("snapshot") or {}
+    restore_fields = {
+        k: snap[k]
+        for k in (
+            "name",
+            "rice_variety",
+            "color",
+            "stroke_color",
+            "fill_opacity",
+            "points",
+            "rai",
+            "ngan",
+            "wah",
+            "decimal_rai",
+            "area_sqm",
+            "lock_frame_on_manual_size",
+            "manual_size_note",
+        )
+        if k in snap and snap[k] is not None
+    }
+    updated = storage.update_plot(plot_id, restore_fields)
     assert updated is not None
     return updated
 
@@ -439,6 +643,70 @@ def delete_activity_log(
     }
 
 
+@app.post("/api/v1/logs/{log_id}/share-requests", tags=["Activity Logs & Privacy"])
+def create_log_share_request(
+    log_id: str,
+    payload: ActivityLogShareRequestCreate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    log_item = storage.get_activity_log(log_id)
+    if not log_item:
+        raise HTTPException(status_code=404, detail="ไม่พบรายการบันทึก")
+    plot = storage.get_plot(log_item["plot_id"]) or {}
+    verify_plot_ownership_or_admin(plot, actor)
+    if not actor.member_code:
+        raise HTTPException(status_code=401, detail="ต้องเข้าสู่ระบบด้วยบัญชีสมาชิกก่อนแชร์บันทึก")
+    recipient = storage.find_share_recipient(payload.recipient_identifier)
+    if not recipient:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้รับ ระบุชื่อผู้ใช้ รหัสสมาชิก หรืออีเมลที่ลงทะเบียนไว้")
+    if recipient["member_id"] == actor.member_code:
+        raise HTTPException(status_code=400, detail="ไม่สามารถส่งคำขอแชร์ให้บัญชีตัวเองได้")
+    request = storage.create_activity_log_share_request({
+        "id": _new_id("SHARE"), "log_id": log_id,
+        "sender_member_id": actor.member_code, "sender_name": actor.name.split(" (")[0],
+        "recipient_member_id": recipient["member_id"], "recipient_name": recipient["name"].split(" (")[0],
+        "created_at": _now_iso(),
+    })
+    return {
+        **request,
+        "plot_name": plot.get("name", ""),
+        "title": log_item["title"],
+        "log_title": log_item["title"],
+        "date": log_item.get("date", ""),
+        "stage": log_item.get("stage", ""),
+        "note": log_item.get("note", ""),
+        "done": bool(log_item.get("done", False)),
+        "photo_url": log_item.get("photo_url", ""),
+        "log_by": log_item.get("by", ""),
+    }
+
+
+@app.get("/api/v1/log-share-requests/inbox", tags=["Activity Logs & Privacy"])
+def list_incoming_log_share_requests(actor: ActorContext = Depends(get_actor_context)) -> List[dict]:
+    if not actor.member_code:
+        raise HTTPException(status_code=401, detail="ต้องเข้าสู่ระบบก่อนดูคำขอแชร์")
+    return storage.list_activity_log_share_requests(actor.member_code)
+
+
+@app.patch("/api/v1/log-share-requests/{request_id}", tags=["Activity Logs & Privacy"])
+def respond_to_log_share_request(
+    request_id: str,
+    payload: ActivityLogShareDecision,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    request = storage.get_activity_log_share_request(request_id)
+    if not request:
+        raise HTTPException(status_code=404, detail="ไม่พบคำขอแชร์")
+    if not actor.member_code or request["recipient_member_id"] != actor.member_code:
+        raise HTTPException(status_code=403, detail="คำขอนี้ส่งถึงบัญชีสมาชิกอื่น")
+    if request["status"] != "PENDING":
+        raise HTTPException(status_code=409, detail="คำขอนี้ได้รับการตอบแล้ว")
+    updated = storage.respond_activity_log_share_request(request_id, payload.decision, _now_iso())
+    if not updated:
+        raise HTTPException(status_code=404, detail="ไม่พบคำขอแชร์")
+    return updated
+
+
 # =============================================================================
 # Issue Reports (R2: 5-Stage Workflow, Mandatory Member Review, Auto/Manual Escalation)
 # =============================================================================
@@ -491,6 +759,9 @@ def create_issue_or_system_feedback(
         else "แจ้งกลุ่มผู้ผลิตเมล็ดพันธุ์ / คณะกรรมการตรวจแปลง"
     )
     record = payload.model_dump()
+    if actor.role_tier == "farmer":
+        # เกษตรกรมีหน้าที่แจ้งปัญหา/ถามคำถามเท่านั้น ไม่มีสิทธิ์กำหนดการส่งต่อถึงผู้บริหาร
+        record["escalation_mode"] = "MANUAL"
     record.update(
         {
             "id": issue_id,
@@ -528,14 +799,14 @@ def member_review_issue(
     actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
     """
-    ขั้นตอนที่ 2: การตรวจสอบเบื้องต้นโดยสมาชิกกลุ่ม (MEMBER เท่านั้น)
+    ขั้นตอนที่ 2: การตรวจสอบเบื้องต้น (อนุญาต MEMBER, PRESIDENT, VICE_PRESIDENT, ADMIN)
     - โหมด AUTO: ส่งต่อถึงประธานและรองประธานอัตโนมัติ (ESCALATED_TO_EXECUTIVES)
-    - โหมด MANUAL: พักไว้ที่ขั้น MEMBER_REVIEWED เพื่อรอการกดยืนยันส่งต่อ
+    - โหมด MANUAL / NONE: พักไว้ที่ขั้น MEMBER_REVIEWED (NONE = ไม่ต้องส่งต่อประธาน)
     """
-    if actor.role_tier != "org_member":
+    if actor.role not in {"MEMBER", "PRESIDENT", "VICE_PRESIDENT", "ADMIN"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="ขั้นตอนการตรวจสอบเบื้องต้นสงวนสิทธิ์เฉพาะสมาชิกกลุ่ม (MEMBER) เท่านั้น",
+            detail="ขั้นตอนการตรวจสอบเบื้องต้นสงวนสิทธิ์เฉพาะสมาชิกกลุ่ม ประธาน รองประธาน หรือแอดมิน",
         )
     issue = storage.get_issue_report(issue_id)
     if not issue:
@@ -660,11 +931,6 @@ def update_issue_status(
     ขั้นตอนที่ 4-5: ประธาน รองประธาน และแอดมิน อัปเดตความคืบหน้าการแก้ไขและปิดงาน
     ต้องผ่านการตรวจสอบจากสมาชิกกลุ่มและการส่งต่อถึงผู้บริหารแล้ว (มิฉะนั้น 409 Conflict)
     """
-    if actor.role_tier not in {"president", "vice_president", "admin"}:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="เฉพาะประธาน รองประธาน และแอดมินเท่านั้นที่อัปเดตสถานะความคืบหน้าในขั้นผู้บริหารได้",
-        )
     issue = storage.get_issue_report(issue_id)
     if not issue:
         raise HTTPException(status_code=404, detail="ไม่พบรายการแจ้งปัญหาที่ระบุ")
@@ -674,11 +940,24 @@ def update_issue_status(
             status_code=status.HTTP_409_CONFLICT,
             detail="เรื่องร้องเรียนต้องผ่านการตรวจสอบจากสมาชิกกลุ่มก่อนอัปเดตสถานะความคืบหน้า",
         )
-    if not issue.get("escalated_to_president"):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="เรื่องร้องเรียนยังไม่ได้รับการยืนยันส่งต่อถึงประธานและรองประธาน",
-        )
+    is_group_level_only = issue.get("escalation_mode") == "NONE" and not issue.get("escalated_to_president")
+    if is_group_level_only:
+        if actor.role_tier not in {"org_member", "president", "vice_president", "admin"}:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="เฉพาะสมาชิกกลุ่ม ประธาน รองประธาน และแอดมินเท่านั้นที่ปิดงานระดับสมาชิกกลุ่มได้",
+            )
+    else:
+        if actor.role_tier not in {"president", "vice_president", "admin"}:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="เฉพาะประธาน รองประธาน และแอดมินเท่านั้นที่อัปเดตสถานะความคืบหน้าในขั้นผู้บริหารได้",
+            )
+        if not issue.get("escalated_to_president"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="เรื่องร้องเรียนยังไม่ได้รับการยืนยันส่งต่อถึงประธานและรองประธาน",
+            )
 
     next_stage = payload.workflow_stage
     if not next_stage:
@@ -1243,3 +1522,330 @@ def resolve_google_maps_url(payload: GoogleMapsResolveRequest) -> dict:
         "google_maps_url": "",
         "message": "ไม่พบพิกัดละติจูด/ลองจิจูดในลิงก์นี้ กรุณาวางลิงก์ Google Maps แบบเต็มหรือพิมพ์พิกัด เช่น 18.2288, 100.2433",
     }
+
+
+# =============================================================================
+# Auth, Multi-Method Login, Forgot Password & Profile Approval
+# =============================================================================
+
+@app.post(
+    "/api/v1/auth/register",
+    response_model=UserAccountResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Auth & Profile"],
+)
+def auth_register(payload: AuthRegisterRequest) -> dict:
+    clean_phone = storage.normalize_phone_digits(payload.phone)
+    if len(clean_phone) < 9:
+        raise HTTPException(status_code=400, detail="กรุณากรอกเบอร์มือถือให้ถูกต้อง (อย่างน้อย 9 หลัก)")
+    if storage.find_user_row_by_identifier(clean_phone):
+        raise HTTPException(status_code=409, detail="เบอร์มือถือนี้ถูกลงทะเบียนในระบบแล้ว")
+    if payload.email and storage.find_user_row_by_identifier(payload.email.strip()):
+        raise HTTPException(status_code=409, detail="อีเมลนี้ถูกลงทะเบียนในระบบแล้ว")
+
+    suffix = str(uuid.uuid4())[:4].upper()
+    role_labels = {
+        "FARMER": "เกษตรกรเครือข่าย",
+        "MEMBER": "สมาชิกองค์กร",
+    }
+    return storage.create_user_account(
+        {
+            "user_id": f"U-{suffix}",
+            "member_id": f"M-{suffix}",
+            "name": payload.name.strip(),
+            "email": (payload.email or "").strip().lower(),
+            "phone": payload.phone.strip(),
+            "phone_verified": False,
+            "password": payload.password,
+            "role": payload.role,
+            "role_label": role_labels.get(payload.role, "เกษตรกรเครือข่าย"),
+            "auth_provider": payload.auth_provider,
+        }
+    )
+
+
+@app.post(
+    "/api/v1/auth/login",
+    response_model=UserAccountResponse,
+    tags=["Auth & Profile"],
+)
+def auth_login(payload: AuthLoginRequest) -> dict:
+    row = storage.find_user_row_by_identifier(payload.identifier)
+    if not row or not storage.verify_password(payload.password, row["password_hash"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="ชื่อ / เบอร์มือถือ / อีเมล หรือรหัสผ่านไม่ถูกต้อง",
+        )
+    account = storage.get_user_account(row["user_id"])
+    assert account is not None
+    return account
+
+
+def _send_otp_email_if_configured(to_email: str, otp: str, purpose_label: str) -> bool:
+    smtp_host = os.environ.get("SMTP_HOST", "").strip()
+    smtp_user = os.environ.get("SMTP_USER", "").strip()
+    smtp_pass = os.environ.get("SMTP_PASS", "").strip()
+    smtp_port = int(os.environ.get("SMTP_PORT", "587") or 587)
+    if not (smtp_host and smtp_user and smtp_pass and to_email):
+        return False
+    try:
+        msg = EmailMessage()
+        msg["Subject"] = f"[บ้านทุ่งล้อม ม.9] รหัส OTP {purpose_label}: {otp}"
+        msg["From"] = smtp_user
+        msg["To"] = to_email
+        msg.set_content(
+            f"รหัส OTP สำหรับ{purpose_label}ในระบบกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9 คือ: {otp}\n"
+            "กรุณานำรหัสนี้ไปกรอกในหน้าเว็บ (หากไม่ได้ทำรายการนี้ กรุณาเพิกเฉย)"
+        )
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=6) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_pass)
+            server.send_message(msg)
+        return True
+    except Exception:
+        return False
+
+
+@app.post(
+    "/api/v1/auth/google",
+    response_model=UserAccountResponse,
+    tags=["Auth & Profile"],
+)
+def auth_google_login(payload: GoogleAuthRequest) -> dict:
+    email = (payload.email or "").strip().lower()
+    name = (payload.name or "").strip()
+    avatar_url = (payload.avatar_url or "").strip()
+
+    if payload.id_token:
+        try:
+            url = f"https://oauth2.googleapis.com/tokeninfo?id_token={urllib.parse.quote(payload.id_token)}"
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                info = json.loads(resp.read().decode("utf-8"))
+            expected_cid = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+            if expected_cid and info.get("aud") != expected_cid:
+                raise HTTPException(status_code=401, detail="Google Client ID ไม่ตรงกับระบบ")
+            email = (info.get("email") or "").strip().lower()
+            name = (info.get("name") or email.split("@")[0]).strip()
+            avatar_url = (info.get("picture") or "").strip()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail=f"ยืนยัน Google Token ไม่สำเร็จ: {exc}")
+
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="กรุณาระบุอีเมลบัญชี Google ที่ถูกต้อง")
+
+    existing = storage.find_user_row_by_identifier(email)
+    if existing:
+        acc = storage.get_user_account(existing["user_id"])
+        assert acc is not None
+        return acc
+
+    suffix = str(uuid.uuid4())[:4].upper()
+    return storage.create_user_account(
+        {
+            "user_id": f"U-{suffix}",
+            "member_id": f"M-{suffix}",
+            "name": name or email.split("@")[0],
+            "email": email,
+            "phone": "",
+            "phone_verified": False,
+            "password": secrets.token_urlsafe(16),
+            "role": "FARMER",
+            "role_label": "เกษตรกรเครือข่าย",
+            "avatar_url": avatar_url,
+            "auth_provider": "GOOGLE",
+        }
+    )
+
+
+@app.post(
+    "/api/v1/auth/forgot-password/request-otp",
+    tags=["Auth & Profile"],
+)
+def forgot_password_request_otp(payload: ForgotPasswordOtpRequest) -> dict:
+    row = storage.find_user_row_by_identifier(payload.identifier)
+    if not row:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีที่ตรงกับเบอร์มือถือหรืออีเมลนี้")
+    if not row["email"]:
+        raise HTTPException(
+            status_code=400,
+            detail="บัญชีนี้ยังไม่มีอีเมลสำหรับกู้คืนรหัสผ่าน กรุณาติดต่อผู้ดูแลระบบ",
+        )
+    otp = storage.issue_otp_for_user(row["user_id"], "RESET_PASSWORD")
+    assert otp is not None
+    email_sent = _send_otp_email_if_configured(row["email"] or "", otp, "กู้คืนรหัสผ่าน")
+    return {
+        "ok": True,
+        "user_id": row["user_id"],
+        "target": row["email"] if email_sent else (row["phone"] or row["email"]),
+        "email_sent": email_sent,
+        "demo_otp": "" if email_sent else otp,
+        "message": (
+            f"ส่งรหัส OTP ไปยังอีเมล {row['email']} เรียบร้อยแล้ว"
+            if email_sent
+            else f"ส่งรหัส OTP กู้คืนรหัสผ่านแล้ว (รหัสทดสอบ: {otp})"
+        ),
+    }
+
+
+@app.post(
+    "/api/v1/auth/forgot-password/reset",
+    response_model=UserAccountResponse,
+    tags=["Auth & Profile"],
+)
+def forgot_password_reset(payload: ForgotPasswordResetRequest) -> dict:
+    row = storage.find_user_row_by_identifier(payload.identifier)
+    if not row:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้งาน")
+    ok, updated = storage.verify_reset_otp_and_change_password(
+        row["user_id"], payload.otp_code, payload.new_password
+    )
+    if not ok or not updated:
+        raise HTTPException(status_code=400, detail="รหัส OTP ไม่ถูกต้องหรือหมดอายุแล้ว")
+    return updated
+
+
+@app.get(
+    "/api/v1/profile/pending/list",
+    response_model=List[UserAccountResponse],
+    tags=["Auth & Profile"],
+)
+def list_pending_profiles() -> List[dict]:
+    return storage.list_pending_profile_requests()
+
+
+@app.get(
+    "/api/v1/profile/{user_id}",
+    response_model=UserAccountResponse,
+    tags=["Auth & Profile"],
+)
+def get_user_profile(user_id: str) -> dict:
+    account = storage.get_user_account(user_id)
+    if not account:
+        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลบัญชีผู้ใช้")
+    return account
+
+
+@app.patch(
+    "/api/v1/profile/{user_id}/request-update",
+    response_model=UserAccountResponse,
+    tags=["Auth & Profile"],
+)
+def request_profile_name_avatar_update(
+    user_id: str,
+    payload: ProfileUpdateRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role == "PUBLIC":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนแก้ไขโปรไฟล์")
+    updated = storage.request_profile_change(
+        user_id, payload.pending_name, payload.pending_avatar_url
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้")
+    return updated
+
+
+@app.patch(
+    "/api/v1/profile/{user_id}/approval",
+    response_model=UserAccountResponse,
+    tags=["Auth & Profile"],
+)
+def approve_profile_name_avatar_update(
+    user_id: str,
+    payload: ProfileApprovalRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role not in {"MEMBER", "PRESIDENT", "VICE_PRESIDENT", "ADMIN"}:
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะสมาชิกองค์กร ประธาน รองประธาน หรือแอดมินเท่านั้นที่อนุมัติโปรไฟล์ได้",
+        )
+    updated = storage.approve_profile_change(user_id, payload.decision, actor.name)
+    if not updated:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้")
+    return updated
+
+
+@app.patch(
+    "/api/v1/profile/{user_id}/password",
+    response_model=UserAccountResponse,
+    tags=["Auth & Profile"],
+)
+def change_password_immediately(
+    user_id: str,
+    payload: PasswordChangeRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role == "PUBLIC":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนเปลี่ยนรหัสผ่าน")
+    account = storage.get_user_account(user_id)
+    if not account:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้")
+    row = storage.find_user_row_by_identifier(account["email"] or account["phone"] or account["member_id"])
+    if not row or not storage.verify_password(payload.current_password, row["password_hash"]):
+        raise HTTPException(status_code=400, detail="รหัสผ่านเดิมไม่ถูกต้อง")
+    updated = storage.update_user_password(user_id, payload.new_password)
+    assert updated is not None
+    return updated
+
+
+@app.patch(
+    "/api/v1/profile/{user_id}/contact",
+    response_model=UserAccountResponse,
+    tags=["Auth & Profile"],
+)
+def update_profile_contact(
+    user_id: str,
+    payload: ContactUpdateRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role == "PUBLIC":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนแก้ไขเบอร์มือถือหรืออีเมล")
+    updated = storage.update_user_contact(user_id, payload.phone, payload.email)
+    if not updated:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้")
+    return updated
+
+
+@app.get(
+    "/api/v1/admin/users",
+    response_model=List[UserAccountResponse],
+    tags=["Admin & User Management"],
+)
+def admin_list_users(actor: ActorContext = Depends(get_actor_context)) -> List[dict]:
+    if actor.role_tier not in {"org_member", "president", "vice_president", "admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะสมาชิกองค์กร ประธาน รองประธาน หรือแอดมินเท่านั้นที่ตรวจสอบรายชื่อบัญชีผู้ใช้ได้",
+        )
+    return storage.list_user_accounts()
+
+
+@app.patch(
+    "/api/v1/admin/users/{user_id}/role",
+    response_model=UserAccountResponse,
+    tags=["Admin & User Management"],
+)
+def admin_update_user_role(
+    user_id: str,
+    payload: AdminUserRoleUpdateRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier not in {"president", "vice_president", "admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะแอดมิน ประธาน หรือรองประธานเท่านั้นที่ปรับระดับสิทธิ์บัญชีผู้ใช้ได้",
+        )
+    if payload.role == "ADMIN" and actor.role_tier != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะแอดมินดูแลระบบเท่านั้นที่แต่งตั้งสิทธิ์แอดมินได้",
+        )
+    default_label = ROLE_LABELS_TH.get(payload.role, "สมาชิกองค์กร")
+    role_label = (payload.role_label or "").strip() or default_label
+    updated = storage.update_user_role(user_id, payload.role, role_label)
+    if not updated:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้ที่ต้องการแก้ไขสิทธิ์")
+    return updated

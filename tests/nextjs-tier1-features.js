@@ -253,8 +253,8 @@ describeNext('Next.js + FastAPI Tier 1: Feature Coverage (NX-F1..NX-F12)', () =>
       const plot104 = mod.INITIAL_FARM_PLOTS.find((p) => p.id === 'PLOT-104-A');
       assert.ok(mod.canManagePlot(member, plot104), 'MEMBER M-104 must manage own plot PLOT-104-A');
       const mainPy = nh.readRel('backend/main.py');
-      const manualSizeFn = mainPy.slice(mainPy.indexOf('def update_plot_manual_size'), mainPy.indexOf('def update_plot_history_privacy'));
-      assert.ok(manualSizeFn.includes('verify_plot_ownership_or_admin'), 'update_plot_manual_size must enforce verify_plot_ownership_or_admin for ALL non-owners, not only FARMER');
+      const manualSizeFn = mainPy.slice(mainPy.indexOf('def update_plot_manual_size'), mainPy.indexOf('def get_plot_edit_history'));
+      assert.ok(manualSizeFn.includes('verify_plot_edit_permission'), 'update_plot_manual_size must enforce verify_plot_edit_permission (owner or MEMBER+)');
     }
   }, { tier: 1, feature: 'NX-F2', milestone: 'NX-M1', req: 'R5' });
 

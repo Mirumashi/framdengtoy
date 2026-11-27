@@ -21,7 +21,7 @@ html {
 }
 
 body {
-  font-family: 'Sarabun', 'IBM Plex Sans Thai', sans-serif;
+  font-family: var(--font-sarabun), 'Sarabun', var(--font-ibm-thai), 'IBM Plex Sans Thai', sans-serif;
   background-color: var(--surface-paper);
   color: #111827;
   font-size: 15px;
@@ -34,7 +34,7 @@ h2,
 h3,
 h4,
 .font-heading {
-  font-family: 'IBM Plex Sans Thai', 'Sarabun', sans-serif;
+  font-family: var(--font-ibm-thai), 'IBM Plex Sans Thai', var(--font-sarabun), 'Sarabun', sans-serif;
   letter-spacing: -0.01em;
 }
 
@@ -118,6 +118,21 @@ path.leaflet-interactive:focus {
   }
 }
 
+@keyframes modalPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-pop-in {
+  animation: modalPopIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 .animate-toast-in {
   animation: toastSlideIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -140,13 +155,13 @@ path.leaflet-interactive:focus {
 /* Dark Mode Theme (สลับด้วยคลาส .dark บน <html>) */
 html.dark {
   color-scheme: dark;
-  --surface-paper: #0f1411;
-  --surface-card: #18201b;
-  --surface-subtle: #1f2923;
+  --surface-paper: #0d120f;
+  --surface-card: #151c18;
+  --surface-subtle: #1b241f;
   --ink-primary: #f0f4f1;
   --ink-secondary: #cbd5ce;
   --ink-muted: #94a399;
-  --border-hairline: #2b3730;
+  --border-hairline: #27332b;
   --accent-paddy: #22c55e;
   --accent-paddy-hover: #16a34a;
 }
@@ -156,9 +171,17 @@ html.dark body {
   color: var(--ink-primary);
 }
 
-html.dark header,
+html.dark header {
+  background-color: rgba(13, 18, 15, 0.9) !important;
+  border-color: var(--border-hairline) !important;
+}
+
 html.dark [class*="bg-white"] {
   background-color: var(--surface-card) !important;
+}
+
+html.dark [class*="bg-\[#faf9f5\]"] {
+  background-color: var(--surface-paper) !important;
 }
 
 html.dark [class*="bg-\[#f"],
@@ -449,4 +472,49 @@ html.dark .leaflet-popup-tip {
   background-color: #ffffff !important;
   color: #1c241e !important;
   border-color: #d8dcd3 !important;
+}
+
+/* Shared content-page ergonomics. Map workspaces stay outside this wrapper. */
+:is(.app-content, .app-auth-page) {
+  min-width: 0;
+}
+
+:is(.app-content, .app-auth-page) :where(h1, h2, h3) {
+  text-wrap: balance;
+}
+
+:is(.app-content, .app-auth-page) :where(form, fieldset) {
+  min-width: 0;
+}
+
+:where(.app-content, .app-auth-page)
+  :where(
+    input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([type='submit']):not([type='button']):not([type='reset']),
+    select,
+    textarea
+  ) {
+  min-width: 0;
+  max-width: 100%;
+  border-color: var(--border-hairline);
+  background-color: var(--surface-card);
+  color: var(--ink-primary);
+}
+
+:is(.app-content, .app-auth-page) :where(input, textarea)::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+
+:is(.app-content, .app-auth-page) :where(textarea) {
+  resize: vertical;
+}
+
+:where(.app-content, .app-auth-page)
+  :where(
+    input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([type='submit']):not([type='button']):not([type='reset']),
+    select,
+    textarea
+  ):focus-visible {
+  outline: 2px solid var(--accent-paddy);
+  outline-offset: 2px;
 }

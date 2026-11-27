@@ -151,22 +151,26 @@ describeNext('Next.js + FastAPI Tier 2: Boundaries, Corner Cases & RBAC (NX-F1..
     }
   }, { tier: 2, feature: 'NX-F2', milestone: 'NX-M1', req: 'R4,R5' });
 
-  itNext('NX-T2-F02-02: Non-owner MEMBER (M-104) & PRESIDENT (M-101) get 403 on PLOT-102-A manual-size', async () => {
+  itNext('NX-T2-F02-02: Non-owner FARMER (M-102) gets 403 while MEMBER (M-104) & PRESIDENT (M-101) can edit PLOT-102-A manual-size', async () => {
     if (runtime.liveFastApi) {
+      const farmerRes = await nh.apiRequest('PATCH', '/api/v1/plots/PLOT-102-A/manual-size', {
+        actorRole: 'FARMER',
+        actorMemberCode: 'M-105',
+        body: { rai: 99, ngan: 0, wah: 0, lock_frame_on_manual_size: true }
+      });
+      assert.strictEqual(farmerRes.status, 403, 'Non-owner FARMER must receive 403 on PLOT-102-A manual-size');
       for (const [role, code] of [['MEMBER', 'M-104'], ['PRESIDENT', 'M-101']]) {
         const res = await nh.apiRequest('PATCH', '/api/v1/plots/PLOT-102-A/manual-size', {
           actorRole: role,
           actorMemberCode: code,
-          body: { rai: 99, ngan: 0, wah: 0, lock_frame_on_manual_size: true }
+          body: { rai: 12, ngan: 0, wah: 0, lock_frame_on_manual_size: true }
         });
-        assert.strictEqual(res.status, 403, `Non-owner ${role} (${code}) must receive 403 on PLOT-102-A manual-size`);
+        assert.strictEqual(res.status, 200, `${role} (${code}) must be allowed to edit PLOT-102-A manual-size`);
       }
     } else {
       const mainPy = nh.readRel('backend/main.py');
-      const fn = mainPy.slice(mainPy.indexOf('def update_plot_manual_size'), mainPy.indexOf('def update_plot_history_privacy'));
-      assert.ok(!/if\s+role_upper\s*==\s*["']FARMER["']\s+and/.test(fn),
-        'manual-size bug: must NOT only block FARMER; must call verify_plot_ownership_or_admin');
-      assert.ok(fn.includes('verify_plot_ownership_or_admin'), 'manual-size must call verify_plot_ownership_or_admin');
+      const fn = mainPy.slice(mainPy.indexOf('def update_plot_manual_size'), mainPy.indexOf('def get_plot_edit_history'));
+      assert.ok(fn.includes('verify_plot_edit_permission'), 'manual-size must call verify_plot_edit_permission');
     }
   }, { tier: 2, feature: 'NX-F2', milestone: 'NX-M1', req: 'R5' });
 
@@ -788,7 +792,7 @@ describeNext('Next.js + FastAPI Tier 2: Boundaries, Corner Cases & RBAC (NX-F1..
       }
     } else {
       const mainPy = nh.readRel('backend/main.py');
-      assert.ok(/verify_plot_ownership_or_admin/.test(mainPy.slice(mainPy.indexOf('def update_plot_history_privacy'))));
+      assert.ok(/verify_plot_ownership_or_admin/.test(mainPy.slice(mainPy.indexOf('def get_plot_edit_history'))));
     }
   }, { tier: 2, feature: 'NX-F11', milestone: 'NX-M1,NX-M5', req: 'R4' });
 
