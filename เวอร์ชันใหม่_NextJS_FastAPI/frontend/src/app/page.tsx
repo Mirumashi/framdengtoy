@@ -1289,31 +1289,9 @@ export default function HomeVillageGisPage() {
 
                       {mapMode === 'MEASURE_PLOT' ? (
                         <div className="space-y-2">
-                          <div className="grid grid-cols-3 gap-1">
-                            <button
-                              type="button"
-                              disabled={!hasEditPermission}
-                              onClick={handleAddVertexPin}
-                              className="rounded-md bg-emerald-800 px-2 py-1.5 text-[10.5px] font-bold text-white hover:bg-emerald-900 disabled:opacity-40"
-                            >
-                              + จุดมุม
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!hasEditPermission || undoCount === 0}
-                              onClick={handleUndoPin}
-                              className="rounded-md border border-stone-300 bg-white px-2 py-1.5 text-[10.5px] font-bold text-stone-800 hover:bg-stone-50 disabled:opacity-40"
-                            >
-                              เลิกทำ
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!hasEditPermission || selectedPlot.points.length <= 3}
-                              onClick={handleRemoveLastPin}
-                              className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5 text-[10.5px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
-                            >
-                              ลบจุด
-                            </button>
+                          <div className="rounded-lg border border-emerald-200 bg-emerald-50/80 px-2.5 py-1.5 text-[10.5px] font-medium text-emerald-950 flex items-center gap-1.5">
+                            <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-600 shrink-0" />
+                            <span>คลิกปักหมุด • ลากเลขมุม • กด + เพิ่มจุดกลางเส้น</span>
                           </div>
                           <div className="flex flex-wrap items-center justify-between gap-1 rounded-lg border border-stone-200 bg-stone-50 p-1.5">
                             <span className="text-[10.5px] font-bold text-stone-700">ขยับกรอบ:</span>
