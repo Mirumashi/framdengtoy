@@ -4,7 +4,11 @@ import * as React from 'react';
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { cn } from '../../lib/utils';
 
-export const DropdownMenu = DropdownMenuPrimitive.Root;
+export const DropdownMenu: React.FC<
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Root>
+> = ({ modal = false, ...props }) => (
+  <DropdownMenuPrimitive.Root modal={modal} {...props} />
+);
 export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
 export const DropdownMenuGroup = DropdownMenuPrimitive.Group;
 export const DropdownMenuSeparator = React.forwardRef<

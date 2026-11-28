@@ -234,7 +234,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               );
             })}
 
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
