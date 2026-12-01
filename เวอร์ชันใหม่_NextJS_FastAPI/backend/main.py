@@ -758,8 +758,22 @@ def respond_to_log_share_request(
     response_model=List[IssueReportResponse],
     tags=["Dual Issue & System Feedback Routing"],
 )
-def list_issues(target_audience: Optional[str] = Query(default=None)) -> List[dict]:
-    return storage.list_issue_reports(target_audience=target_audience)
+def list_issues(
+    target_audience: Optional[str] = Query(default=None),
+    actor: ActorContext = Depends(get_actor_context),
+) -> List[dict]:
+    items = storage.list_issue_reports(target_audience=target_audience)
+    if actor.role_tier == "public":
+        return []
+    if actor.role_tier == "farmer":
+        actor_name = actor.name.split(" (")[0].strip()
+        return [
+            item
+            for item in items
+            if (actor.member_code and item.get("owner_member_id") == actor.member_code)
+            or (not item.get("owner_member_id") and actor_name and item.get("owner_name") == actor_name)
+        ]
+    return items
 
 
 @app.post(

@@ -36,6 +36,7 @@ import {
   canEscalateIssue,
   canReviewIssueAsMember,
   canUpdateIssueStatus,
+  canViewIssueReport,
   normalizeIssueWorkflowStage,
 } from '../../types/thunglom';
 
@@ -216,20 +217,25 @@ export default function IssueReportsPage() {
     [plots, issuePlotId, selectedPlot]
   );
 
+  const visibleIssueReports = useMemo(
+    () => issueReports.filter((item) => canViewIssueReport(activeActor, item)),
+    [issueReports, activeActor]
+  );
+
   const summary = useMemo(() => {
     return {
-      pending: issueReports.filter((i) => i.status === 'รอดำเนินการ').length,
-      reviewing: issueReports.filter(
+      pending: visibleIssueReports.filter((i) => i.status === 'รอดำเนินการ').length,
+      reviewing: visibleIssueReports.filter(
         (i) => i.status === 'กำลังตรวจสอบ' || i.status === 'กำลังติดตาม'
       ).length,
-      resolved: issueReports.filter((i) => i.status === 'แก้ไขแล้ว').length,
-      escalated: issueReports.filter((i) => Boolean(i.escalatedToPresident)).length,
-      starred: issueReports.filter((i) => starredIds.includes(i.id)).length,
+      resolved: visibleIssueReports.filter((i) => i.status === 'แก้ไขแล้ว').length,
+      escalated: visibleIssueReports.filter((i) => Boolean(i.escalatedToPresident)).length,
+      starred: visibleIssueReports.filter((i) => starredIds.includes(i.id)).length,
     };
-  }, [issueReports, starredIds]);
+  }, [visibleIssueReports, starredIds]);
 
   const filteredIssues = useMemo(() => {
-    return issueReports.filter((item) => {
+    return visibleIssueReports.filter((item) => {
       if (categoryTab !== 'ALL' && classifyReportCategory(item.issueType).key !== categoryTab) {
         return false;
       }
@@ -246,7 +252,7 @@ export default function IssueReportsPage() {
       if (statusFilter === 'ESCALATED' && !item.escalatedToPresident) return false;
       return true;
     });
-  }, [issueReports, categoryTab, audienceFilter, statusFilter, starredIds]);
+  }, [visibleIssueReports, categoryTab, audienceFilter, statusFilter, starredIds]);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

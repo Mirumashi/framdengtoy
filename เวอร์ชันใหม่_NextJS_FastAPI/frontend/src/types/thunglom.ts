@@ -1076,6 +1076,20 @@ export function canUpdateIssueStatus(
   return Boolean(issue.escalatedToPresident);
 }
 
+export function canViewIssueReport(
+  actor: ActorContextLike,
+  issue: IssueOrSystemFeedbackReport
+): boolean {
+  if (!actor || actor.role === 'PUBLIC') return false;
+  if (actor.role !== 'FARMER') return true;
+  const actorCode = actor.memberId ?? actor.memberCode ?? '';
+  const actorName = (actor.name ?? '').split(' (')[0].trim();
+  if (actorCode && issue.ownerMemberId) {
+    return issue.ownerMemberId === actorCode;
+  }
+  return Boolean(actorName) && issue.ownerName === actorName;
+}
+
 export function canViewMapIssueAlert(
   actor: ActorContextLike,
   issue: IssueOrSystemFeedbackReport,
