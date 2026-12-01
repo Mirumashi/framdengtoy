@@ -34,6 +34,8 @@ from backend.schemas import (
     ActivityLogShareDecision,
     ActivityLogShareRequestCreate,
     AdminAccountApprovalRequest,
+    AdminCreateUserRequest,
+    AdminUpdateUserRequest,
     AdminUserRoleUpdateRequest,
     AdminUserSuspendRequest,
     EmailOtpConfirmRequest,
@@ -2083,6 +2085,171 @@ def admin_approve_user_account(
         raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้ที่ต้องการอนุมัติ")
     storage.append_system_audit_log(actor.name.split(" (")[0], actor.role, f"ACCOUNT_{payload.decision}", "USER", user_id, f"{payload.decision} บัญชี {updated.get('name', user_id)}")
     return updated
+
+
+@app.post(
+    "/api/v1/admin/users",
+    response_model=UserAccountResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Admin & User Management"],
+)
+def admin_create_user(
+    payload: AdminCreateUserRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะแอดมินดูแลระบบเท่านั้นที่เพิ่มบัญชีผู้ใช้ใหม่ได้",
+        )
+    email = (payload.email or "").strip().lower()
+    phone = (payload.phone or "").strip()
+    if not email and not phone:
+        raise HTTPException(status_code=400, detail="กรุณาระบุอีเมลหรือเบอร์โทรศัพท์อย่างน้อย 1 ช่อง")
+    if email and storage.find_user_row_by_identifier(email):
+        raise HTTPException(status_code=409, detail="อีเมลนี้ถูกใช้งานในระบบแล้ว")
+    if phone and storage.find_user_row_by_identifier(phone):
+        raise HTTPException(status_code=409, detail="เบอร์โทรศัพท์นี้ถูกใช้งานในระบบแล้ว")
+
+    member_id = (payload.member_id or "").strip().upper() or f"M-{uuid.uuid4().hex[:4].upper()}"
+    if storage.find_user_row_by_identifier(member_id):
+        raise HTTPException(status_code=409, detail=f"รหัสสมาชิก {member_id} มีอยู่ในระบบแล้ว")
+
+    now = _now_iso()
+    user_id = f"U-{uuid.uuid4().hex[:6].upper()}"
+    role_label = ROLE_LABELS_TH.get(payload.role, "เกษตรกรเครือข่าย")
+    created = storage.create_user_account(
+        {
+            "user_id": user_id,
+            "member_id": member_id,
+            "name": payload.name.strip(),
+            "email": email,
+            "phone": phone,
+            "phone_verified": False,
+            "role": payload.role,
+            "role_label": role_label,
+            "password_hash": storage.hash_password(payload.password),
+            "avatar_url": "",
+            "pending_name": "",
+            "pending_avatar_url": "",
+            "profile_approval_status": "APPROVED",
+            "profile_approved_by": actor.name.split(" (")[0],
+            "account_status": "APPROVED",
+            "account_approved_by": actor.name.split(" (")[0],
+            "account_approved_at": now,
+            "account_rejection_reason": "",
+            "is_suspended": False,
+            "auth_provider": "STANDARD",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    storage.append_system_audit_log(
+        actor.name.split(" (")[0],
+        actor.role,
+        "CREATE_USER",
+        "USER",
+        user_id,
+        f"เพิ่มผู้ใช้ {created.get('name', user_id)} ({payload.role})",
+    )
+    return created
+
+
+@app.patch(
+    "/api/v1/admin/users/{user_id}",
+    response_model=UserAccountResponse,
+    tags=["Admin & User Management"],
+)
+def admin_update_user(
+    user_id: str,
+    payload: AdminUpdateUserRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะแอดมินดูแลระบบเท่านั้นที่แก้ไขข้อมูลบัญชีผู้ใช้ได้",
+        )
+    existing = storage.get_user_account(user_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้ที่ต้องการแก้ไข")
+
+    updates: Dict[str, Any] = {}
+    if payload.name is not None:
+        updates["name"] = payload.name.strip()
+    if payload.member_id is not None:
+        next_mid = payload.member_id.strip().upper()
+        if next_mid != existing.get("member_id"):
+            dup = storage.find_user_row_by_identifier(next_mid)
+            if dup and dup["user_id"] != user_id:
+                raise HTTPException(status_code=409, detail=f"รหัสสมาชิก {next_mid} ถูกใช้งานแล้ว")
+        updates["member_id"] = next_mid
+    if payload.phone is not None:
+        next_phone = payload.phone.strip()
+        if next_phone and next_phone != existing.get("phone"):
+            dup = storage.find_user_row_by_identifier(next_phone)
+            if dup and dup["user_id"] != user_id:
+                raise HTTPException(status_code=409, detail="เบอร์โทรศัพท์นี้ถูกใช้งานในระบบแล้ว")
+        updates["phone"] = next_phone
+    if payload.email is not None:
+        next_email = payload.email.strip().lower()
+        if next_email and next_email != existing.get("email"):
+            dup = storage.find_user_row_by_identifier(next_email)
+            if dup and dup["user_id"] != user_id:
+                raise HTTPException(status_code=409, detail="อีเมลนี้ถูกใช้งานในระบบแล้ว")
+        updates["email"] = next_email
+    if payload.role is not None:
+        updates["role"] = payload.role
+        updates["role_label"] = ROLE_LABELS_TH.get(payload.role, "เกษตรกรเครือข่าย")
+    if payload.password:
+        updates["password"] = payload.password
+    if payload.account_status is not None:
+        updates["account_status"] = payload.account_status
+
+    updated = storage.admin_update_user_account(user_id, updates)
+    if not updated:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้ที่ต้องการแก้ไข")
+    storage.append_system_audit_log(
+        actor.name.split(" (")[0],
+        actor.role,
+        "UPDATE_USER",
+        "USER",
+        user_id,
+        f"แก้ไขข้อมูลผู้ใช้ {updated.get('name', user_id)}",
+    )
+    return updated
+
+
+@app.delete(
+    "/api/v1/admin/users/{user_id}",
+    tags=["Admin & User Management"],
+)
+def admin_delete_user(
+    user_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะแอดมินดูแลระบบเท่านั้นที่ลบบัญชีผู้ใช้ได้",
+        )
+    target_acc = storage.get_user_account(user_id)
+    if not target_acc:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้ที่ต้องการลบ")
+    if actor.member_code and target_acc.get("member_id") == actor.member_code:
+        raise HTTPException(status_code=400, detail="ไม่สามารถลบบัญชีของตนเองได้")
+    deleted = storage.delete_user_account(user_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้ที่ต้องการลบ")
+    storage.append_system_audit_log(
+        actor.name.split(" (")[0],
+        actor.role,
+        "DELETE_USER",
+        "USER",
+        user_id,
+        f"ลบบัญชีผู้ใช้ {target_acc.get('name', user_id)} ({target_acc.get('member_id', '')})",
+    )
+    return {"deleted": True, "user_id": user_id}
 
 
 DEFAULT_RICE_MARKET_ITEMS = [

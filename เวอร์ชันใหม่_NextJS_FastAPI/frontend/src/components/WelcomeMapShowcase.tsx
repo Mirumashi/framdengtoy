@@ -110,7 +110,6 @@ export default function WelcomeMapShowcase() {
     return INITIAL_FARM_PLOTS.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
-        p.ownerName.toLowerCase().includes(q) ||
         p.riceVariety.toLowerCase().includes(q)
     );
   }, [searchText]);
@@ -122,7 +121,6 @@ export default function WelcomeMapShowcase() {
       if (!q) return true;
       return (
         pin.name.toLowerCase().includes(q) ||
-        pin.ownerName.toLowerCase().includes(q) ||
         pin.description.toLowerCase().includes(q)
       );
     });
@@ -193,7 +191,7 @@ export default function WelcomeMapShowcase() {
       });
 
       polygon.bindTooltip(
-        `<div style="font-family:sans-serif;font-size:12px;"><strong>${plot.name}</strong><br/>${plot.ownerName} • ${plot.rai} ไร่ ${plot.ngan} งาน</div>`,
+        `<div style="font-family:sans-serif;font-size:12px;"><strong>${plot.name}</strong><br/>${plot.riceVariety} • ${plot.rai} ไร่ ${plot.ngan} งาน</div>`,
         { sticky: true }
       );
 
@@ -423,10 +421,6 @@ export default function WelcomeMapShowcase() {
 
               <div className="mt-2.5 space-y-1 text-xs text-stone-600">
                 <p>
-                  เจ้าของแปลง:{' '}
-                  <strong className="text-stone-900">{selectedPlot.ownerName}</strong>
-                </p>
-                <p>
                   พันธุ์ข้าว: <strong className="text-stone-900">{selectedPlot.riceVariety}</strong> •{' '}
                   {selectedPlot.rai} ไร่ {selectedPlot.ngan} งาน {selectedPlot.wah} ตร.ว.
                 </p>
@@ -453,12 +447,8 @@ export default function WelcomeMapShowcase() {
                 <span className="text-[11px] text-stone-500">คลิกเพื่อเลื่อนแผนที่</span>
               </div>
               <div className="max-h-[215px] space-y-2 overflow-y-auto pr-1">
-                {filteredPlots.map((plot) => {
+                {filteredPlots.map((plot, idx) => {
                   const active = plot.id === selectedPlot.id;
-                  const initials = plot.ownerName
-                    .replace(/^(นาย|นางสาว|นาง|น\.ส\.)/, '')
-                    .trim()
-                    .slice(0, 2);
                   return (
                     <button
                       key={plot.id}
@@ -474,14 +464,14 @@ export default function WelcomeMapShowcase() {
                         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
                         style={{ backgroundColor: plot.color || '#15803d' }}
                       >
-                        {initials}
+                        #{idx + 1}
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-bold text-stone-900">
                           {plot.name}
                         </div>
                         <div className="truncate text-[11px] text-stone-500">
-                          {plot.ownerName} • {plot.rai} ไร่ {plot.ngan} งาน • {plot.riceVariety}
+                          {plot.rai} ไร่ {plot.ngan} งาน • {plot.riceVariety}
                         </div>
                       </div>
                     </button>

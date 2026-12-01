@@ -980,7 +980,7 @@ export const INITIAL_RICE_VARIETY_REQUESTS: RiceVarietyRequest[] = [
 export function canManagePlot(actor: ActorContextLike, plot: FarmPlot): boolean {
   if (!actor) return false;
   if (actor.role === 'PUBLIC') return false;
-  if (['MEMBER', 'PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(actor.role)) {
+  if (actor.role === 'ADMIN') {
     return true;
   }
   const actorCode = actor.memberId ?? actor.memberCode ?? '';

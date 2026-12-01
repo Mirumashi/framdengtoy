@@ -473,6 +473,25 @@ class AdminUserSuspendRequest(BaseModel):
     reason: Optional[str] = Field(default="", max_length=300)
 
 
+class AdminCreateUserRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=150)
+    member_id: Optional[str] = Field(default=None, max_length=40)
+    phone: str = Field(default="", max_length=30)
+    email: str = Field(default="", max_length=150)
+    password: str = Field(..., min_length=6, max_length=128)
+    role: Literal["FARMER", "MEMBER", "VICE_PRESIDENT", "PRESIDENT", "ADMIN"] = "FARMER"
+
+
+class AdminUpdateUserRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=150)
+    member_id: Optional[str] = Field(default=None, min_length=2, max_length=40)
+    phone: Optional[str] = Field(default=None, max_length=30)
+    email: Optional[str] = Field(default=None, max_length=150)
+    role: Optional[Literal["FARMER", "MEMBER", "VICE_PRESIDENT", "PRESIDENT", "ADMIN"]] = None
+    password: Optional[str] = Field(default=None, min_length=6, max_length=128)
+    account_status: Optional[Literal["PENDING_APPROVAL", "APPROVED", "REJECTED"]] = None
+
+
 class RiceMarketItem(BaseModel):
     key: str = Field(..., min_length=1, max_length=32)
     name: str = Field(..., min_length=1, max_length=120)

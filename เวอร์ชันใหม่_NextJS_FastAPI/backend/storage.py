@@ -2435,6 +2435,68 @@ def set_user_suspended(
         return _row_to_user_account(updated) if updated else None
 
 
+def admin_update_user_account(
+    user_id: str,
+    updates: Dict[str, Any],
+    db_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    now = _utc_now_iso()
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            return None
+        next_name = (updates.get("name") if updates.get("name") is not None else row["name"]).strip()
+        next_member_id = (
+            updates.get("member_id") if updates.get("member_id") is not None else row["member_id"]
+        ).strip()
+        next_phone = (updates.get("phone") if updates.get("phone") is not None else row["phone"]).strip()
+        next_email = (
+            updates.get("email") if updates.get("email") is not None else row["email"]
+        ).strip().lower()
+        next_role = updates.get("role") if updates.get("role") is not None else row["role"]
+        next_role_label = (
+            updates.get("role_label") if updates.get("role_label") is not None else row["role_label"]
+        )
+        next_status = (
+            updates.get("account_status")
+            if updates.get("account_status") is not None
+            else row["account_status"]
+        )
+        next_pw_hash = (
+            hash_password(updates["password"])
+            if updates.get("password")
+            else row["password_hash"]
+        )
+        conn.execute(
+            """
+            UPDATE user_accounts
+            SET name = ?, member_id = ?, phone = ?, email = ?, role = ?, role_label = ?,
+                account_status = ?, password_hash = ?, updated_at = ?
+            WHERE user_id = ?
+            """,
+            (
+                next_name,
+                next_member_id,
+                next_phone,
+                next_email,
+                next_role,
+                next_role_label,
+                next_status,
+                next_pw_hash,
+                now,
+                user_id,
+            ),
+        )
+        updated = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        return _row_to_user_account(updated) if updated else None
+
+
+def delete_user_account(user_id: str, db_path: Optional[Path] = None) -> bool:
+    with get_conn(db_path) as conn:
+        cur = conn.execute("DELETE FROM user_accounts WHERE user_id = ?", (user_id,))
+        return cur.rowcount > 0
+
+
 def append_system_audit_log(
     actor_name: str,
     actor_role: str,

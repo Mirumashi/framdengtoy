@@ -191,7 +191,7 @@ export default function FarmingChecklistsPage() {
   const [viewMode, setViewMode] = useState<'FOLDERS' | 'CALENDAR'>('FOLDERS');
   const [confirmDeletePlot, setConfirmDeletePlot] = useState<FarmPlot | null>(null);
   const [isDeletingPlot, setIsDeletingPlot] = useState<boolean>(false);
-  const canDeletePlotPerm = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role);
+  const canDeletePlotPerm = activeActor.role === 'ADMIN';
   const [starredPlotIds, setStarredPlotIds] = useState<string[]>([]);
   const [starredHydrated, setStarredHydrated] = useState<boolean>(false);
   const [archivedPlots, setArchivedPlots] = useState<FarmPlot[]>([]);

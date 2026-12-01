@@ -11,16 +11,21 @@ import {
   ClipboardList,
   Layers,
   MapPin,
+  Pencil,
+  Plus,
   RefreshCw,
   Search,
   Shield,
   ShieldCheck,
   Sprout,
   Trash2,
+  UserPlus,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import AppShell from '../../components/AppShell';
+import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/form-controls';
 import { useThungLom } from '../../context/ThungLomContext';
 import {
@@ -135,6 +140,43 @@ export default function AdminAuditDashboardPage() {
   const [isSyncingSupabase, setIsSyncingSupabase] = useState<boolean>(false);
   const [supabaseSyncMessage, setSupabaseSyncMessage] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
   const [isExportingBackup, setIsExportingBackup] = useState<boolean>(false);
+  const [isCreateUserOpen, setIsCreateUserOpen] = useState<boolean>(false);
+  const [createUserForm, setCreateUserForm] = useState<{
+    name: string;
+    member_id: string;
+    phone: string;
+    email: string;
+    password: string;
+    role: UserRole;
+  }>({
+    name: '',
+    member_id: '',
+    phone: '',
+    email: '',
+    password: '',
+    role: 'FARMER',
+  });
+  const [editingUser, setEditingUser] = useState<AdminUserAccount | null>(null);
+  const [editUserForm, setEditUserForm] = useState<{
+    name: string;
+    member_id: string;
+    phone: string;
+    email: string;
+    role: UserRole;
+    account_status: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
+    password: string;
+  }>({
+    name: '',
+    member_id: '',
+    phone: '',
+    email: '',
+    role: 'FARMER',
+    account_status: 'APPROVED',
+    password: '',
+  });
+  const [confirmDeleteUser, setConfirmDeleteUser] = useState<AdminUserAccount | null>(null);
+  const [userModalError, setUserModalError] = useState<string>('');
+  const [isSavingUser, setIsSavingUser] = useState<boolean>(false);
 
   const isAdmin = activeActor.role === 'ADMIN';
   const isExecutiveOrAdmin = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role);
@@ -333,6 +375,153 @@ export default function AdminAuditDashboardPage() {
       void loadAdminBackendData();
     } catch {
       setStatusBanner('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อระงับบัญชีได้');
+    }
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUserModalError('');
+    if (!createUserForm.name.trim()) {
+      setUserModalError('กรุณากรอกชื่อ - นามสกุล');
+      return;
+    }
+    if (!createUserForm.phone.trim() && !createUserForm.email.trim()) {
+      setUserModalError('กรุณากรอกเบอร์โทรศัพท์หรืออีเมลอย่างน้อย 1 ช่อง');
+      return;
+    }
+    if (createUserForm.password.length < 6) {
+      setUserModalError('รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร');
+      return;
+    }
+    setIsSavingUser(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/admin/users`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...buildActorHeaders(activeActor),
+        },
+        body: JSON.stringify({
+          name: createUserForm.name.trim(),
+          member_id: createUserForm.member_id.trim() || undefined,
+          phone: createUserForm.phone.trim(),
+          email: createUserForm.email.trim(),
+          password: createUserForm.password,
+          role: createUserForm.role,
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
+        setUserModalError(err.detail || `เพิ่มผู้ใช้ไม่สำเร็จ (HTTP ${res.status})`);
+        return;
+      }
+      const created = (await res.json()) as AdminUserAccount;
+      setUserAccounts((prev) => [...prev, created]);
+      setIsCreateUserOpen(false);
+      setCreateUserForm({ name: '', member_id: '', phone: '', email: '', password: '', role: 'FARMER' });
+      setStatusBanner(`เพิ่มบัญชีผู้ใช้ "${created.name}" (${created.member_id}) เรียบร้อยแล้ว`);
+      void loadAdminBackendData();
+    } catch {
+      setUserModalError('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อเพิ่มผู้ใช้ได้');
+    } finally {
+      setIsSavingUser(false);
+    }
+  };
+
+  const openEditUserModal = (user: AdminUserAccount) => {
+    setUserModalError('');
+    setEditingUser(user);
+    setEditUserForm({
+      name: user.name,
+      member_id: user.member_id,
+      phone: user.phone || '',
+      email: user.email || '',
+      role: user.role,
+      account_status: user.account_status || 'APPROVED',
+      password: '',
+    });
+  };
+
+  const handleSaveEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    setUserModalError('');
+    if (!editUserForm.name.trim()) {
+      setUserModalError('กรุณากรอกชื่อ - นามสกุล');
+      return;
+    }
+    if (editUserForm.password && editUserForm.password.length < 6) {
+      setUserModalError('รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร');
+      return;
+    }
+    setIsSavingUser(true);
+    try {
+      const payload: Record<string, string> = {
+        name: editUserForm.name.trim(),
+        member_id: editUserForm.member_id.trim(),
+        phone: editUserForm.phone.trim(),
+        email: editUserForm.email.trim(),
+        role: editUserForm.role,
+        account_status: editUserForm.account_status,
+      };
+      if (editUserForm.password) {
+        payload.password = editUserForm.password;
+      }
+      const res = await fetch(
+        `${API_BASE_URL}/api/v1/admin/users/${encodeURIComponent(editingUser.user_id)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildActorHeaders(activeActor),
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
+        setUserModalError(err.detail || `แก้ไขข้อมูลผู้ใช้ไม่สำเร็จ (HTTP ${res.status})`);
+        return;
+      }
+      const updated = (await res.json()) as AdminUserAccount;
+      setUserAccounts((prev) =>
+        prev.map((u) => (u.user_id === editingUser.user_id ? { ...u, ...updated } : u))
+      );
+      setEditingUser(null);
+      setStatusBanner(`บันทึกข้อมูลผู้ใช้ "${updated.name}" เรียบร้อยแล้ว`);
+      void loadAdminBackendData();
+    } catch {
+      setUserModalError('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อแก้ไขผู้ใช้ได้');
+    } finally {
+      setIsSavingUser(false);
+    }
+  };
+
+  const handleDeleteUser = async () => {
+    if (!confirmDeleteUser) return;
+    setIsSavingUser(true);
+    setUserModalError('');
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/v1/admin/users/${encodeURIComponent(confirmDeleteUser.user_id)}`,
+        {
+          method: 'DELETE',
+          headers: { ...buildActorHeaders(activeActor) },
+        }
+      );
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
+        setUserModalError(err.detail || `ลบผู้ใช้ไม่สำเร็จ (HTTP ${res.status})`);
+        return;
+      }
+      setUserAccounts((prev) => prev.filter((u) => u.user_id !== confirmDeleteUser.user_id));
+      setStatusBanner(`ลบบัญชีผู้ใช้ "${confirmDeleteUser.name}" เรียบร้อยแล้ว`);
+      setConfirmDeleteUser(null);
+      void loadAdminBackendData();
+    } catch {
+      setUserModalError('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อลบผู้ใช้ได้');
+    } finally {
+      setIsSavingUser(false);
     }
   };
 
@@ -1779,17 +1968,32 @@ export default function AdminAuditDashboardPage() {
                   ตรวจสอบข้อมูลติดต่อ สถานะการอนุมัติโปรไฟล์ และปรับบทบาทสมาชิกในกลุ่มเมล็ดพันธุ์ข้าว
                 </p>
               </div>
-              <label className="relative block w-full sm:w-72">
-                <span className="sr-only">ค้นหาสมาชิก</span>
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-500" />
-                <Input
-                  type="search"
-                  value={userSearch}
-                  onChange={(e) => setUserSearch(e.target.value)}
-                  placeholder="ค้นหาชื่อ รหัสสมาชิก อีเมล เบอร์โทร..."
-                  className="w-full bg-stone-50 pl-9 pr-3 text-xs"
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="relative block w-full sm:w-64">
+                  <span className="sr-only">ค้นหาสมาชิก</span>
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-500" />
+                  <Input
+                    type="search"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="ค้นหาชื่อ รหัสสมาชิก อีเมล เบอร์โทร..."
+                    className="w-full bg-stone-50 pl-9 pr-3 text-xs"
+                  />
+                </label>
+                {isAdmin && (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      setUserModalError('');
+                      setIsCreateUserOpen(true);
+                    }}
+                    className="min-h-10 rounded-lg px-3 text-xs"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    <span>เพิ่มผู้ใช้ใหม่</span>
+                  </Button>
+                )}
+              </div>
             </div>
 
             <div className="overflow-x-auto rounded-xl border border-stone-200">
@@ -1910,6 +2114,30 @@ export default function AdminAuditDashboardPage() {
                                 {user.is_suspended ? 'ปลดระงับ' : 'ระงับ'}
                               </button>
                             )}
+                            {isAdmin && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditUserModal(user)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  <span>แก้ไข</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={user.user_id === activeActor.userId}
+                                  onClick={() => {
+                                    setUserModalError('');
+                                    setConfirmDeleteUser(user);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  <span>ลบ</span>
+                                </button>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1921,6 +2149,251 @@ export default function AdminAuditDashboardPage() {
           </section>
         )}
       </div>
+
+      {/* Modal: เพิ่มผู้ใช้ใหม่ (แอดมินเท่านั้น) */}
+      {isCreateUserOpen && (
+        <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <h3 className="font-heading text-base font-bold text-stone-950">เพิ่มบัญชีผู้ใช้ใหม่</h3>
+              <button
+                type="button"
+                aria-label="ปิดหน้าต่าง"
+                onClick={() => setIsCreateUserOpen(false)}
+                className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleCreateUser(e)} className="mt-4 space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block font-bold text-stone-700">ชื่อ - นามสกุล *</label>
+                <Input
+                  required
+                  value={createUserForm.name}
+                  onChange={(e) => setCreateUserForm((p) => ({ ...p, name: e.target.value }))}
+                  placeholder="เช่น นายสมชาย ใจดี"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">รหัสสมาชิก (ถ้ามี)</label>
+                  <Input
+                    value={createUserForm.member_id}
+                    onChange={(e) => setCreateUserForm((p) => ({ ...p, member_id: e.target.value }))}
+                    placeholder="เว้นว่างเพื่อสร้างอัตโนมัติ"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">บทบาท</label>
+                  <select
+                    value={createUserForm.role}
+                    onChange={(e) =>
+                      setCreateUserForm((p) => ({ ...p, role: e.target.value as UserRole }))
+                    }
+                    className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                  >
+                    <option value="FARMER">เกษตรกรเครือข่าย</option>
+                    <option value="MEMBER">สมาชิกองค์กร</option>
+                    <option value="VICE_PRESIDENT">รองประธานกลุ่ม</option>
+                    <option value="PRESIDENT">ประธานกลุ่ม</option>
+                    <option value="ADMIN">แอดมินระบบ</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">เบอร์โทรศัพท์</label>
+                  <Input
+                    value={createUserForm.phone}
+                    onChange={(e) => setCreateUserForm((p) => ({ ...p, phone: e.target.value }))}
+                    placeholder="08xxxxxxxx"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">อีเมล</label>
+                  <Input
+                    type="email"
+                    value={createUserForm.email}
+                    onChange={(e) => setCreateUserForm((p) => ({ ...p, email: e.target.value }))}
+                    placeholder="name@example.com"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block font-bold text-stone-700">รหัสผ่านเริ่มต้น *</label>
+                <Input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={createUserForm.password}
+                  onChange={(e) => setCreateUserForm((p) => ({ ...p, password: e.target.value }))}
+                  placeholder="อย่างน้อย 6 ตัวอักษร"
+                />
+              </div>
+              {userModalError && (
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 font-semibold text-rose-700">
+                  {userModalError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setIsCreateUserOpen(false)}>
+                  ยกเลิก
+                </Button>
+                <Button type="submit" disabled={isSavingUser}>
+                  {isSavingUser ? 'กำลังบันทึก...' : 'เพิ่มผู้ใช้'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: แก้ไขข้อมูลผู้ใช้ (แอดมินเท่านั้น) */}
+      {editingUser && (
+        <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl">
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <h3 className="font-heading text-base font-bold text-stone-950">
+                แก้ไขข้อมูลผู้ใช้: {editingUser.name}
+              </h3>
+              <button
+                type="button"
+                aria-label="ปิดหน้าต่าง"
+                onClick={() => setEditingUser(null)}
+                className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleSaveEditUser(e)} className="mt-4 space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block font-bold text-stone-700">ชื่อ - นามสกุล *</label>
+                <Input
+                  required
+                  value={editUserForm.name}
+                  onChange={(e) => setEditUserForm((p) => ({ ...p, name: e.target.value }))}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">รหัสสมาชิก *</label>
+                  <Input
+                    required
+                    value={editUserForm.member_id}
+                    onChange={(e) => setEditUserForm((p) => ({ ...p, member_id: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">บทบาท</label>
+                  <select
+                    value={editUserForm.role}
+                    onChange={(e) =>
+                      setEditUserForm((p) => ({ ...p, role: e.target.value as UserRole }))
+                    }
+                    className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                  >
+                    <option value="FARMER">เกษตรกรเครือข่าย</option>
+                    <option value="MEMBER">สมาชิกองค์กร</option>
+                    <option value="VICE_PRESIDENT">รองประธานกลุ่ม</option>
+                    <option value="PRESIDENT">ประธานกลุ่ม</option>
+                    <option value="ADMIN">แอดมินระบบ</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">เบอร์โทรศัพท์</label>
+                  <Input
+                    value={editUserForm.phone}
+                    onChange={(e) => setEditUserForm((p) => ({ ...p, phone: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">อีเมล</label>
+                  <Input
+                    type="email"
+                    value={editUserForm.email}
+                    onChange={(e) => setEditUserForm((p) => ({ ...p, email: e.target.value }))}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">สถานะบัญชี</label>
+                  <select
+                    value={editUserForm.account_status}
+                    onChange={(e) =>
+                      setEditUserForm((p) => ({
+                        ...p,
+                        account_status: e.target.value as 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED',
+                      }))
+                    }
+                    className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                  >
+                    <option value="APPROVED">อนุมัติแล้ว (APPROVED)</option>
+                    <option value="PENDING_APPROVAL">รออนุมัติ (PENDING)</option>
+                    <option value="REJECTED">ไม่อนุมัติ (REJECTED)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">รหัสผ่านใหม่ (ไม่เปลี่ยนเว้นว่าง)</label>
+                  <Input
+                    type="password"
+                    minLength={6}
+                    value={editUserForm.password}
+                    onChange={(e) => setEditUserForm((p) => ({ ...p, password: e.target.value }))}
+                    placeholder="เว้นว่างหากไม่เปลี่ยน"
+                  />
+                </div>
+              </div>
+              {userModalError && (
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 font-semibold text-rose-700">
+                  {userModalError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setEditingUser(null)}>
+                  ยกเลิก
+                </Button>
+                <Button type="submit" disabled={isSavingUser}>
+                  {isSavingUser ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: ยืนยันการลบผู้ใช้ */}
+      {confirmDeleteUser && (
+        <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3">
+            <h3 className="font-heading text-base font-bold text-rose-700">ยืนยันลบบัญชีผู้ใช้</h3>
+            <p className="text-xs text-stone-700 leading-relaxed">
+              ต้องการลบบัญชี <strong>{confirmDeleteUser.name}</strong> ({confirmDeleteUser.member_id}) ถาวรใช่หรือไม่? การลบไม่สามารถกู้คืนได้
+            </p>
+            {userModalError && (
+              <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                {userModalError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" onClick={() => setConfirmDeleteUser(null)}>
+                ยกเลิก
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={isSavingUser}
+                onClick={() => void handleDeleteUser()}
+              >
+                {isSavingUser ? 'กำลังลบ...' : 'ลบบัญชีถาวร'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }
