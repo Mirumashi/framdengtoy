@@ -7,11 +7,11 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: 'bg-emerald-800 text-white shadow-xs hover:bg-emerald-900',
+        default: 'bg-emerald-800 text-white shadow-sm hover:bg-emerald-900',
         secondary: 'border border-stone-200 bg-stone-100 text-stone-900 hover:bg-stone-200/80',
-        outline: 'border border-stone-300 bg-white text-stone-800 shadow-2xs hover:bg-stone-50',
+        outline: 'border border-stone-300 bg-white text-stone-800 shadow-sm hover:bg-stone-50',
         ghost: 'text-stone-700 hover:bg-stone-100 hover:text-stone-900',
-        destructive: 'bg-rose-600 text-white shadow-xs hover:bg-rose-700',
+        destructive: 'bg-rose-600 text-white shadow-sm hover:bg-rose-700',
         amber: 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100',
       },
       size: {

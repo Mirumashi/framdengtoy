@@ -228,8 +228,8 @@ html.dark {
   --ink-muted: #7e9185;
   --border-hairline: rgba(220, 235, 225, 0.12);
   --border-strong: rgba(220, 235, 225, 0.22);
-  --accent-paddy: #4ade80;
-  --accent-paddy-hover: #22c55e;
+  --accent-paddy: #2e7d52;
+  --accent-paddy-hover: #256643;
   --accent-grain: #e2ba88;
   --disabled-bg: #1c2620;
   --disabled-ink: #7e9185;
@@ -254,7 +254,8 @@ html.dark header {
   border-color: var(--border-hairline) !important;
 }
 
-html.dark [class*="bg-white"] {
+html.dark [class^="bg-white"],
+html.dark [class*=" bg-white"] {
   background-color: var(--surface-card) !important;
 }
 
@@ -297,7 +298,8 @@ html.dark [class*="bg-\[#faf5ff\]"] {
   background-color: rgba(168, 85, 247, 0.16) !important;
 }
 
-html.dark [class*="bg-stone-100"],
+html.dark [class^="bg-stone-100"],
+html.dark [class*=" bg-stone-100"],
 html.dark [class*="bg-slate-100"],
 html.dark [class*="bg-gray-100"],
 html.dark [class*="bg-zinc-100"] {

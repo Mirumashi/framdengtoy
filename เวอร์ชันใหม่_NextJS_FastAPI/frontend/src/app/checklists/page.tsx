@@ -18,6 +18,7 @@ import {
   EyeOff,
   Folder,
   FolderOpen,
+  Globe,
   Link2,
   Lock,
   MapPin,
@@ -30,12 +31,20 @@ import {
   Square,
   Star,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import AppShell from '../../components/AppShell';
 import ChecklistCalendarView from '../../components/ChecklistCalendarView';
 import { Input, Textarea, FieldLabel } from '../../components/ui/form-controls';
 import { Button } from '../../components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '../../components/ui/dropdown-menu';
 import { useThungLom } from '../../context/ThungLomContext';
 import {
   ActivityLogShareRequest,
@@ -346,16 +355,15 @@ export default function FarmingChecklistsPage() {
   }, [hiddenPlotIds, hiddenHydrated, activeActor]);
 
   const toggleHidePlotFolder = (plotId: string, plotName?: string) => {
-    setHiddenPlotIds((prev) => {
-      const isHidden = prev.includes(plotId);
-      const next = isHidden ? prev.filter((id) => id !== plotId) : [...prev, plotId];
-      setStatusBanner(
-        isHidden
-          ? `แสดงแฟ้ม "${plotName ?? plotId}" กลับมาแล้ว`
-          : `ซ่อนแฟ้ม "${plotName ?? plotId}" ออกจากหน้าหลักแล้ว (เปิดดูคืนได้ในปุ่ม แฟ้มที่ซ่อน)`
-      );
-      return next;
-    });
+    const isHidden = hiddenPlotIds.includes(plotId);
+    setHiddenPlotIds((prev) =>
+      prev.includes(plotId) ? prev.filter((id) => id !== plotId) : [...prev, plotId]
+    );
+    setStatusBanner(
+      isHidden
+        ? `แสดงแฟ้ม "${plotName ?? plotId}" กลับมาแล้ว`
+        : `ซ่อนแฟ้ม "${plotName ?? plotId}" ออกจากหน้าหลักแล้ว (เปิดดูคืนได้ในปุ่ม แฟ้มที่ซ่อน)`
+    );
   };
 
   const toggleLinkPlots = (sourcePlotId: string, targetPlotId: string) => {
@@ -615,21 +623,15 @@ export default function FarmingChecklistsPage() {
     <AppShell>
       <div className="space-y-2 xl:space-y-3">
         {/* ส่วนหัวและแถบเลือกรายชื่อสมาชิก + ตัวกรองแยกสถานะ/ระยะ */}
-        <section className="rounded-xl border border-stone-200 bg-white p-1.5 space-y-1 xl:p-2 xl:space-y-2 shadow-2xs">
-          <div className="flex items-center justify-between gap-2 lg:flex-row lg:items-center">
-            <div className="min-w-0 flex-1">
-              <span className="hidden text-xs font-bold uppercase tracking-wider text-emerald-800">
-                สมุดบันทึกกิจกรรมการทำนาแยกตามรายบุคคลและแต่ละแปลงนา
-              </span>
-              <h1 className="mt-0 xl:mt-1 whitespace-nowrap font-heading text-lg sm:text-xl xl:text-2xl font-bold text-stone-950">
+        <section className="rounded-xl border border-stone-200 bg-white p-2 space-y-2 shadow-sm">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <h1 className="whitespace-nowrap font-heading text-lg sm:text-xl xl:text-2xl font-bold text-stone-950">
                 บันทึกการทำนา
               </h1>
-              <p className="mt-1 hidden max-w-prose text-sm text-stone-600">
-                ค้นหาแปลงและกิจกรรม แล้วบันทึกความคืบหน้าได้ในแฟ้มของแต่ละแปลง
-              </p>
             </div>
 
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 sm:justify-end">
               <div
                 className="inline-flex rounded-lg border border-stone-300 bg-stone-100 p-1 text-xs font-bold"
                 role="group"
@@ -639,9 +641,9 @@ export default function FarmingChecklistsPage() {
                   type="button"
                   aria-pressed={viewMode === 'FOLDERS'}
                   onClick={() => setViewMode('FOLDERS')}
-                  className={`inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
+                  className={`inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-md px-3 py-1 transition ${
                     viewMode === 'FOLDERS'
-                      ? 'bg-emerald-900 text-white shadow-2xs'
+                      ? 'bg-emerald-900 text-white shadow-sm'
                       : 'text-stone-700 hover:bg-white'
                   }`}
                 >
@@ -652,9 +654,9 @@ export default function FarmingChecklistsPage() {
                   type="button"
                   aria-pressed={viewMode === 'CALENDAR'}
                   onClick={() => setViewMode('CALENDAR')}
-                  className={`inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
+                  className={`inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-md px-3 py-1 transition ${
                     viewMode === 'CALENDAR'
-                      ? 'bg-emerald-900 text-white shadow-2xs'
+                      ? 'bg-emerald-900 text-white shadow-sm'
                       : 'text-stone-700 hover:bg-white'
                   }`}
                 >
@@ -662,78 +664,83 @@ export default function FarmingChecklistsPage() {
                   <span>ปฏิทิน</span>
                 </button>
               </div>
-              {searchablePlots.some((plot) => canManagePlot(activeActor, plot)) && (
-                <Button
-                  type="button"
-                  title="เพิ่มบันทึกใหม่ในแปลงแรกที่แสดง"
-                  aria-label="เพิ่มบันทึกใหม่ในแปลงแรกที่แสดง"
-                  onClick={() => {
-                    const plot = searchablePlots.find((item) => canManagePlot(activeActor, item));
-                    if (!plot) return;
-                    setOpenFolderPlots((previous) => ({ ...previous, [plot.id]: true }));
-                    setOpenAddPlotId(plot.id);
-                    setQuickAddScrollPlotId(plot.id);
-                  }}
-                  className="min-h-11 whitespace-nowrap rounded-lg px-3.5 text-sm"
-                >
-                  <Plus className="h-4 w-4 sm:mr-1.5" />
-                  <span aria-hidden="true" className="sm:hidden">เพิ่มบันทึก</span>
-                  <span className="hidden sm:inline">เพิ่มบันทึกใหม่</span>
-                </Button>
-              )}
-              <details className="relative">
-                <summary aria-label="จัดการแฟ้มและทางลัด" className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-lg border border-stone-300 bg-white px-2 sm:px-3 text-sm font-bold text-stone-800 hover:bg-stone-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800">
-                  <MoreHorizontal className="h-4 w-4 sm:hidden" aria-hidden="true" />
-                  <span className="hidden sm:inline">เพิ่มเติม</span>
-                </summary>
-                <div className="absolute right-0 top-full z-40 mt-2 grid w-64 gap-1 rounded-xl border border-stone-200 bg-white p-2 shadow-lg sm:grid-cols-2">
-                  <button
+              <div className="flex items-center gap-2">
+                {searchablePlots.some((plot) => canManagePlot(activeActor, plot)) && (
+                  <Button
                     type="button"
+                    variant="outline"
+                    title="เพิ่มบันทึกด่วนในแปลงแรกที่แสดง"
+                    aria-label="เพิ่มบันทึกด่วนในแปลงแรกที่แสดง"
                     onClick={() => {
-                      const next: Record<string, boolean> = {};
-                      memberPlots.forEach((plot) => { next[plot.id] = true; });
-                      setOpenFolderPlots(next);
+                      const plot = searchablePlots.find((item) => canManagePlot(activeActor, item));
+                      if (!plot) return;
+                      setOpenFolderPlots((previous) => ({ ...previous, [plot.id]: true }));
+                      setOpenAddPlotId(plot.id);
+                      setQuickAddScrollPlotId(plot.id);
                     }}
-                    className="rounded-lg px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-stone-100"
+                    className="min-h-11 whitespace-nowrap rounded-lg px-3.5 text-sm border-emerald-700 text-emerald-900 hover:bg-emerald-50"
                   >
-                    เปิดทุกแฟ้ม
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next: Record<string, boolean> = {};
-                      memberPlots.forEach((plot) => { next[plot.id] = false; });
-                      setOpenFolderPlots(next);
-                    }}
-                    className="rounded-lg px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-stone-100"
-                  >
-                    พับปิดทุกแฟ้ม
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStarredOnly((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-stone-100"
-                  >
-                    <Star className={`h-4 w-4 ${starredOnly ? 'fill-amber-500 text-amber-600' : 'text-amber-600'}`} />
-                    <span>{starredOnly ? 'แสดงทุกแฟ้ม' : `เฉพาะติดดาว (${starredPlotIds.length})`}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowArchivedModal(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-stone-800 hover:bg-stone-100"
-                  >
-                    <Archive className="h-4 w-4 text-stone-700" />
-                    <span>คลังแฟ้มที่เก็บ ({archivedPlots.length})</span>
-                  </button>
-                  <Link
-                    href="/varieties"
-                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
-                  >
-                    <Sprout className="h-4 w-4 text-emerald-800" />
-                    <span>ขอเพิ่มพันธุ์ข้าวใหม่</span>
-                  </Link>
-                </div>
-              </details>
+                    <Plus className="h-4 w-4 sm:mr-1" />
+                    <span>เพิ่มบันทึกด่วน</span>
+                  </Button>
+                )}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="outline"
+                      aria-label="จัดการแฟ้มและทางลัด"
+                      className="min-h-11 min-w-11 rounded-lg px-2.5 sm:px-3"
+                    >
+                      <MoreHorizontal className="h-4 w-4 sm:mr-1.5" aria-hidden="true" />
+                      <span className="hidden sm:inline">เพิ่มเติม</span>
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56">
+                    {viewMode === 'FOLDERS' && (
+                      <>
+                        <DropdownMenuItem
+                          onClick={() => {
+                            const next: Record<string, boolean> = {};
+                            memberPlots.forEach((plot) => { next[plot.id] = true; });
+                            setOpenFolderPlots(next);
+                          }}
+                        >
+                          <FolderOpen className="h-4 w-4 text-stone-600" />
+                          <span>เปิดทุกแฟ้ม</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => {
+                            const next: Record<string, boolean> = {};
+                            memberPlots.forEach((plot) => { next[plot.id] = false; });
+                            setOpenFolderPlots(next);
+                          }}
+                        >
+                          <Folder className="h-4 w-4 text-stone-600" />
+                          <span>พับปิดทุกแฟ้ม</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                      </>
+                    )}
+                    {Boolean(activeActor.memberId) && (
+                      <DropdownMenuItem onClick={() => setShowArchivedModal(true)}>
+                        <Archive className="h-4 w-4 text-stone-600" />
+                        <span>คลังแฟ้มที่เก็บ ({archivedPlots.length})</span>
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem onClick={() => setShowHiddenModal(true)}>
+                      <EyeOff className="h-4 w-4 text-stone-600" />
+                      <span>แฟ้มที่ซ่อน ({hiddenPlotIds.length})</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem asChild>
+                      <Link href="/varieties">
+                        <Sprout className="h-4 w-4 text-stone-600" />
+                        <span>ขอเพิ่มพันธุ์ข้าวใหม่</span>
+                      </Link>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
             </div>
           </div>
 
@@ -753,9 +760,9 @@ export default function FarmingChecklistsPage() {
               </label>
               <details className="relative shrink-0 xl:hidden">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center justify-center rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800">
-                  ตัวกรอง ({Number(Boolean(activitySearchQuery.trim())) + Number(selectedMemberId !== 'ALL') + Number(statusTab !== 'ALL') + Number(stageFilter !== 'ALL')})
+                  ตัวกรอง ({Number(Boolean(activitySearchQuery.trim())) + Number(selectedMemberId !== 'ALL') + Number(statusTab !== 'ALL') + Number(stageFilter !== 'ALL') + Number(starredOnly)})
                 </summary>
-                <div className="absolute right-0 top-full z-30 mt-2 w-[min(22rem,calc(100vw-2rem))] space-y-3 rounded-xl border border-stone-200 bg-white p-3 shadow-xl">
+                <div className="absolute right-0 top-full z-30 mt-2 w-[min(21rem,calc(100vw-2.5rem))] space-y-3 rounded-xl border border-stone-200 bg-white p-3 shadow-xl">
                   <label className="block">
                     <span className="mb-1 block text-xs font-bold text-stone-700">สมาชิก</span>
                     <select aria-label="กรองตามสมาชิก" value={selectedMemberId} onChange={(e) => setSelectedMemberId(e.target.value)} className="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-800">
@@ -784,9 +791,22 @@ export default function FarmingChecklistsPage() {
                       <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
                     </select>
                   </label>
+                  <button
+                    type="button"
+                    aria-pressed={starredOnly}
+                    onClick={() => setStarredOnly((prev) => !prev)}
+                    className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border px-3 text-xs font-bold transition ${
+                      starredOnly
+                        ? 'border-amber-400 bg-amber-100 text-amber-950'
+                        : 'border-stone-300 bg-white text-stone-800 hover:bg-stone-50'
+                    }`}
+                  >
+                    <Star className={`h-4 w-4 ${starredOnly ? 'fill-amber-500 text-amber-600' : 'text-stone-500'}`} />
+                    <span>เฉพาะแฟ้มติดดาว ({starredPlotIds.length})</span>
+                  </button>
                   <div className="flex items-center justify-between gap-3 text-sm">
                     <span className="font-semibold text-stone-700">ตรงคำค้น {searchablePlots.length} / {visibleMemberPlots.length} แปลง</span>
-                    <button type="button" onClick={() => { setActivitySearchQuery(''); setSelectedMemberId('ALL'); setStatusTab('ALL'); setStageFilter('ALL'); }} className="min-h-11 rounded px-1 py-1 font-bold text-emerald-900 underline decoration-emerald-700 underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800">ล้างตัวกรอง</button>
+                    <button type="button" onClick={() => { setActivitySearchQuery(''); setSelectedMemberId('ALL'); setStatusTab('ALL'); setStageFilter('ALL'); setStarredOnly(false); }} className="min-h-11 rounded px-1 py-1 font-bold text-emerald-900 underline decoration-emerald-700 underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800">ล้างตัวกรอง</button>
                   </div>
                 </div>
               </details>
@@ -977,17 +997,11 @@ export default function FarmingChecklistsPage() {
                 <div key={plot.id} id={`plot-${plot.id}`} className="group">
                   {/* หูแฟ้มเอกสารด้านบน (Folder Tab) */}
                   <div className="flex items-center justify-between px-1">
-                    <div className="inline-flex items-center gap-1.5 rounded-t-xl border-2 border-b-0 border-stone-200 bg-stone-100/90 px-3 py-1 text-[11px] font-bold text-stone-700">
-                      <span
-                        className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: plot.color }}
-                      />
+                    <div className="inline-flex items-center gap-1.5 rounded-t-xl border border-b-0 border-stone-200 bg-stone-100/90 px-3 py-1 text-xs font-bold text-stone-700">
                       <span>แฟ้ม #{idx + 1}</span>
-                      <span className="text-stone-400">•</span>
-                      <span className="text-emerald-800">{varietyLabel}</span>
                       {linkedPlots.length > 0 && (
-                        <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-900">
-                          <Link2 className="h-2.5 w-2.5" />
+                        <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-bold text-sky-900">
+                          <Link2 className="h-3 w-3" />
                           +{linkedPlots.length} แปลง
                         </span>
                       )}
@@ -995,12 +1009,13 @@ export default function FarmingChecklistsPage() {
                   </div>
                   <section
                     style={{ borderLeftColor: plot.color, borderLeftWidth: '5px' }}
-                    className="overflow-hidden rounded-b-xl rounded-tr-xl border-2 border-stone-200 bg-white shadow-sm transition-shadow hover:shadow-md"
+                    className="overflow-hidden rounded-b-xl rounded-tr-xl border border-stone-200 bg-white shadow-sm transition-shadow hover:shadow-md"
                   >
                   {/* สันแฟ้มแต่ละแปลงนา — คลิกเพื่อเปิด/ปิดแฟ้ม */}
                   <div className="flex flex-col gap-2 border-b border-stone-100 bg-stone-50/70 p-3 sm:p-4 xl:p-3.5">
                     <button
                       type="button"
+                      aria-expanded={isFolderOpen}
                       onClick={() =>
                         setOpenFolderPlots((prev) => ({
                           ...prev,
@@ -1018,12 +1033,12 @@ export default function FarmingChecklistsPage() {
                       </div>
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex min-w-0 items-start gap-2">
-                          <span className="mt-1 inline-block h-3 w-3 rounded-full border border-white shadow-xs shrink-0" style={{ backgroundColor: plot.color }} />
+                          <span className="mt-1.5 inline-block h-3 w-3 rounded-full border border-white shadow-sm shrink-0" style={{ backgroundColor: plot.color }} />
                           <h2 className="min-w-0 flex-1 font-heading text-base sm:text-lg font-bold text-stone-950">
                             {plot.name}
                           </h2>
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:text-xs font-semibold text-stone-700">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-stone-700">
                           <span className="rounded-md bg-white border border-stone-200 px-2 py-0.5 font-bold text-emerald-900">
                             {progressPercent}% · {doneCount}/{visiblePlotLogs.length}
                           </span>
@@ -1076,215 +1091,133 @@ export default function FarmingChecklistsPage() {
                       </div>
                     )}
 
-                    <div className="hidden flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-200/70 sm:flex">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200/70 pt-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         {linkedPlots.length > 0 ? (
-                          <button
+                          <Button
                             type="button"
+                            variant="outline"
                             onClick={() => setMapChoiceTarget({ primary: plot, linked: linkedPlots })}
-                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
+                            className="min-h-11 rounded-lg px-3 text-xs"
                           >
-                            <MapPin className="h-3.5 w-3.5 text-emerald-800" />
-                            <span>ดูบนแผนที่ & GPS ({linkedPlots.length + 1})</span>
-                          </button>
+                            <MapPin className="h-3.5 w-3.5 text-emerald-700" />
+                            <span>ดูพิกัด ({linkedPlots.length + 1})</span>
+                          </Button>
                         ) : (
                           <Link
                             href={`/?plotId=${encodeURIComponent(plot.id)}#village-gis-map-section`}
-                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 shadow-2xs transition hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
                           >
-                            <MapPin className="h-3.5 w-3.5 text-emerald-800" />
-                            <span>ดูบนแผนที่ & GPS</span>
+                            <MapPin className="h-3.5 w-3.5 text-emerald-700" />
+                            <span>ดูพิกัด</span>
                           </Link>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => toggleStarPlot(plot.id)}
-                          className={`inline-flex min-h-11 items-center gap-1 rounded-lg border px-3 text-xs font-bold transition ${
-                            isStarredPlot
-                              ? 'border-amber-400 bg-amber-100 text-amber-950'
-                              : 'border-stone-300 bg-white text-stone-800 hover:bg-amber-50'
-                          }`}
-                        >
-                          <Star
-                            className={`h-3.5 w-3.5 ${
-                              isStarredPlot ? 'fill-amber-500 text-amber-600' : 'text-stone-400'
-                            }`}
-                          />
-                          <span>{isStarredPlot ? 'ติดดาวแล้ว' : 'ติดดาว'}</span>
-                        </button>
-                        {isPlotOwnerOrAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => void onArchiveOrRestorePlot(plot, true)}
-                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-700 hover:bg-stone-100"
-                            title="เก็บแฟ้มเก่าเข้าคลัง (สามารถกู้คืนได้)"
-                          >
-                            <Archive className="h-3.5 w-3.5 text-stone-600" />
-                            <span>เก็บแฟ้มเข้าคลัง</span>
-                          </button>
+
+                        {isPlotOwnerOrAdmin ? (
+                          <div className="relative inline-flex min-h-11 items-center">
+                            {visibilityMode === 'PUBLIC' ? (
+                              <Globe className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
+                            ) : visibilityMode === 'GROUP_ONLY' ? (
+                              <Users className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
+                            ) : (
+                              <Lock className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-stone-600" aria-hidden="true" />
+                            )}
+                            <select
+                              aria-label={`ระดับสิทธิ์การแชร์ของ ${plot.name}`}
+                              value={visibilityMode}
+                              onChange={(e) => {
+                                const nextMode = e.target.value as CanonicalVisibilityMode;
+                                if (visibilityMode === 'PUBLIC' && nextMode !== 'PUBLIC') {
+                                  setConfirmCancelPublicShare({ plot, nextMode });
+                                } else {
+                                  void handleChangePlotVisibility(nextMode, plot.id);
+                                }
+                              }}
+                              className="min-h-11 rounded-lg border border-stone-300 bg-white pl-8 pr-3 text-xs font-bold text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
+                            >
+                              <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
+                              <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
+                              <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
+                            </select>
+                          </div>
+                        ) : (
+                          <span className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-3 text-xs font-bold text-stone-700">
+                            {visibilityMode === 'PUBLIC' ? (
+                              <Globe className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
+                            ) : visibilityMode === 'GROUP_ONLY' ? (
+                              <Users className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
+                            ) : (
+                              <Lock className="h-3.5 w-3.5 text-stone-600" aria-hidden="true" />
+                            )}
+                            <span>{visibilityMeta.shortLabel}</span>
+                          </span>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => toggleHidePlotFolder(plot.id, plot.name)}
-                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-700 hover:bg-stone-100"
-                          title="ซ่อนแฟ้มที่ไม่อยากเห็นชั่วคราว"
-                        >
-                          <EyeOff className="h-3.5 w-3.5 text-stone-600" />
-                          <span>ซ่อนแฟ้ม</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setLinkingPlotId(plot.id)}
-                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-3 text-xs font-bold text-sky-900 hover:bg-sky-100"
-                          title="เชื่อมแฟ้มแปลงอื่นมาไว้ด้วยกัน (เช่น 1 แฟ้ม 2 แปลง)"
-                        >
-                          <Link2 className="h-3.5 w-3.5 text-sky-700" />
-                          <span>เชื่อมแปลง ({linkedPlots.length})</span>
-                        </button>
-                        {(canDeletePlotPerm || isPlotOwnerOrAdmin) && (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeletePlot(plot)}
-                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-3 text-xs font-bold text-rose-800 hover:bg-rose-100"
-                            title="ลบแฟ้มแปลงนานี้ถาวร (ไม่สามารถกู้คืนได้)"
-                          >
-                            <Trash2 className="h-3.5 w-3.5 text-rose-700" />
-                            <span>ลบแฟ้มถาวร</span>
-                          </button>
-                        )}
-                        <Lock className="h-3.5 w-3.5 text-emerald-800" />
-                        <select
-                          aria-label={`ระดับสิทธิ์การแชร์ของ ${plot.name}`}
-                          disabled={!isPlotOwnerOrAdmin}
-                          value={visibilityMode}
-                          onChange={(e) => {
-                            const nextMode = e.target.value as CanonicalVisibilityMode;
-                            if (visibilityMode === 'PUBLIC' && nextMode !== 'PUBLIC') {
-                              setConfirmCancelPublicShare({ plot, nextMode });
-                            } else {
-                              void handleChangePlotVisibility(nextMode, plot.id);
-                            }
-                          }}
-                          className="min-h-11 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-900 disabled:opacity-55"
-                        >
-                          <option value="PRIVATE">
-                            {HISTORY_VISIBILITY_META.PRIVATE.shortLabel}
-                          </option>
-                          <option value="GROUP_ONLY">
-                            {HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}
-                          </option>
-                          <option value="PUBLIC">
-                            {HISTORY_VISIBILITY_META.PUBLIC.shortLabel}
-                          </option>
-                        </select>
+
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              aria-label={`ตัวเลือกเพิ่มเติมของแฟ้ม ${plot.name}`}
+                              title="ตัวเลือกเพิ่มเติม"
+                              className="min-h-11 min-w-11 rounded-lg px-2.5"
+                            >
+                              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="start" className="w-52">
+                            <DropdownMenuItem onClick={() => toggleStarPlot(plot.id)}>
+                              <Star
+                                className={`h-4 w-4 ${
+                                  isStarredPlot ? 'fill-amber-500 text-amber-600' : 'text-stone-600'
+                                }`}
+                              />
+                              <span>{isStarredPlot ? 'เอาดาวออก' : 'ติดดาวแฟ้ม'}</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => setLinkingPlotId(plot.id)}>
+                              <Link2 className="h-4 w-4 text-stone-600" />
+                              <span>เชื่อมแปลง ({linkedPlots.length})</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => toggleHidePlotFolder(plot.id, plot.name)}>
+                              <EyeOff className="h-4 w-4 text-stone-600" />
+                              <span>ซ่อนแฟ้ม</span>
+                            </DropdownMenuItem>
+                            {isPlotOwnerOrAdmin && (
+                              <DropdownMenuItem onClick={() => void onArchiveOrRestorePlot(plot, true)}>
+                                <Archive className="h-4 w-4 text-stone-600" />
+                                <span>เก็บแฟ้มเข้าคลัง</span>
+                              </DropdownMenuItem>
+                            )}
+                            {(canDeletePlotPerm || isPlotOwnerOrAdmin) && (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  onClick={() => setConfirmDeletePlot(plot)}
+                                  className="text-rose-700 focus:bg-rose-50 focus:text-rose-800"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                  <span>ลบแฟ้มถาวร</span>
+                                </DropdownMenuItem>
+                              </>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </div>
 
                       {isPlotOwnerOrAdmin && (
-                        <button
+                        <Button
                           type="button"
                           onClick={() => {
                             setOpenFolderPlots((prev) => ({ ...prev, [plot.id]: true }));
                             setOpenAddPlotId(isAddOpenForThisPlot ? null : plot.id);
                           }}
-                          className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-sm font-bold text-white hover:bg-emerald-900 sm:w-auto sm:min-h-10 sm:text-xs"
+                          className="min-h-11 w-full rounded-lg px-3.5 text-sm sm:w-auto sm:text-xs"
                         >
                           <Plus className="h-3.5 w-3.5" />
-                          <span>เพิ่มบันทึกในแปลงนี้</span>
-                        </button>
+                          <span>เพิ่มบันทึก</span>
+                        </Button>
                       )}
                     </div>
-
-                    <details className="border-t border-stone-200/70 pt-2 sm:hidden">
-                      <summary className="group flex min-h-11 cursor-pointer list-none items-center justify-between rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800">
-                        <span>จัดการแปลงและสิทธิ์การแชร์</span>
-                        <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
-                      </summary>
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
-                        {linkedPlots.length > 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => setMapChoiceTarget({ primary: plot, linked: linkedPlots })}
-                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950"
-                          >
-                            <MapPin className="h-3.5 w-3.5" /> ดูบนแผนที่ & GPS ({linkedPlots.length + 1})
-                          </button>
-                        ) : (
-                          <Link
-                            href={`/?plotId=${encodeURIComponent(plot.id)}#village-gis-map-section`}
-                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950"
-                          >
-                            <MapPin className="h-3.5 w-3.5" /> ดูบนแผนที่ & GPS
-                          </Link>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => toggleStarPlot(plot.id)}
-                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800"
-                        >
-                          <Star className={`h-3.5 w-3.5 ${isStarredPlot ? 'fill-amber-500 text-amber-600' : 'text-stone-500'}`} />
-                          {isStarredPlot ? 'ติดดาวแล้ว' : 'ติดดาว'}
-                        </button>
-                        {isPlotOwnerOrAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => void onArchiveOrRestorePlot(plot, true)}
-                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-700"
-                          >
-                            <Archive className="h-3.5 w-3.5" /> เก็บแฟ้มเข้าคลัง
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => toggleHidePlotFolder(plot.id, plot.name)}
-                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-700"
-                        >
-                          <EyeOff className="h-3.5 w-3.5" /> ซ่อนแฟ้ม
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setLinkingPlotId(plot.id)}
-                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-3 text-xs font-bold text-sky-900"
-                        >
-                          <Link2 className="h-3.5 w-3.5" /> เชื่อมแปลง ({linkedPlots.length})
-                        </button>
-                        {(canDeletePlotPerm || isPlotOwnerOrAdmin) && (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeletePlot(plot)}
-                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-3 text-xs font-bold text-rose-800"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" /> ลบแฟ้มถาวร
-                          </button>
-                        )}
-                        <select
-                          aria-label={`ระดับสิทธิ์การแชร์ของ ${plot.name}`}
-                          disabled={!isPlotOwnerOrAdmin}
-                          value={visibilityMode}
-                          onChange={(e) => {
-                            const nextMode = e.target.value as CanonicalVisibilityMode;
-                            if (visibilityMode === 'PUBLIC' && nextMode !== 'PUBLIC') {
-                              setConfirmCancelPublicShare({ plot, nextMode });
-                            } else {
-                              void handleChangePlotVisibility(nextMode, plot.id);
-                            }
-                          }}
-                          className="min-h-11 min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 text-xs font-bold text-stone-900 disabled:opacity-80"
-                        >
-                          <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
-                          <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
-                          <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
-                        </select>
-                        {isPlotOwnerOrAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => { setOpenFolderPlots((prev) => ({ ...prev, [plot.id]: true })); setOpenAddPlotId(isAddOpenForThisPlot ? null : plot.id); }}
-                            className="min-h-11 w-full rounded-lg bg-emerald-800 px-3 text-sm font-bold text-white"
-                          >
-                            + เพิ่มบันทึกในแปลงนี้
-                          </button>
-                        )}
-                      </div>
-                    </details>
                   </div>
 
                   <AnimatePresence initial={false}>
@@ -1502,12 +1435,17 @@ export default function FarmingChecklistsPage() {
                             <span>เลือกบันทึกทั้งหมดในแปลงนี้ ({displayedLogs.length} รายการ)</span>
                           </label>
                           {displayedLogs.some((l) => selectedLogIds.includes(l.id)) && (
-                            <button
+                            <Button
                               type="button"
+                              variant="destructive"
                               onClick={async () => {
                                 const targets = displayedLogs
                                   .filter((l) => selectedLogIds.includes(l.id))
                                   .map((l) => l.id);
+                                if (targets.length === 0) return;
+                                if (!window.confirm(`ยืนยันลบบันทึกที่เลือกทั้งหมด ${targets.length} รายการ?`)) {
+                                  return;
+                                }
                                 for (const id of targets) {
                                   await handleDeleteActivityLog(id);
                                 }
@@ -1515,13 +1453,13 @@ export default function FarmingChecklistsPage() {
                                   prev.filter((id) => !targets.includes(id))
                                 );
                               }}
-                              className="inline-flex items-center gap-1 rounded-md bg-rose-700 px-3 py-1.5 font-bold text-white hover:bg-rose-800"
+                              className="min-h-11 rounded-lg px-3 text-xs"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                               <span>
                                 ลบบันทึกที่เลือก ({displayedLogs.filter((l) => selectedLogIds.includes(l.id)).length})
                               </span>
-                            </button>
+                            </Button>
                           )}
                         </div>
                       )}
@@ -1534,28 +1472,30 @@ export default function FarmingChecklistsPage() {
                           displayedLogs.map((log) => (
                             <div
                               key={log.id}
-                              className={`rounded-xl border p-3.5 transition ${
+                              className={`rounded-xl border bg-white p-3.5 transition ${
                                 log.done
-                                  ? 'border-emerald-200 bg-emerald-50/35'
-                                  : 'border-amber-300 bg-amber-50/50'
+                                  ? 'border-stone-200'
+                                  : 'border-stone-200 border-l-4 border-l-amber-500'
                               }`}
                             >
-                              <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
-                                <div className="flex w-full min-w-0 items-start gap-3 sm:flex-1">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex min-w-0 flex-1 items-start gap-2">
                                   {isPlotOwnerOrAdmin && (
-                                    <input
-                                      type="checkbox"
-                                      aria-label={`เลือกบันทึก ${log.title}`}
-                                      checked={selectedLogIds.includes(log.id)}
-                                      onChange={(e) =>
-                                        setSelectedLogIds((prev) =>
-                                          e.target.checked
-                                            ? [...prev, log.id]
-                                            : prev.filter((id) => id !== log.id)
-                                        )
-                                      }
-                                      className="mt-1 h-4 w-4 shrink-0 accent-emerald-800"
-                                    />
+                                    <label className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-stone-100">
+                                      <input
+                                        type="checkbox"
+                                        aria-label={`เลือกบันทึก ${log.title}`}
+                                        checked={selectedLogIds.includes(log.id)}
+                                        onChange={(e) =>
+                                          setSelectedLogIds((prev) =>
+                                            e.target.checked
+                                              ? [...prev, log.id]
+                                              : prev.filter((id) => id !== log.id)
+                                          )
+                                        }
+                                        className="h-4 w-4 accent-emerald-800"
+                                      />
+                                    </label>
                                   )}
                                   <button
                                     type="button"
@@ -1563,7 +1503,7 @@ export default function FarmingChecklistsPage() {
                                     onClick={() => handleToggleLogDone(log.id)}
                                     aria-label={log.done ? 'ยกเลิกสถานะทำเสร็จ' : 'ทำเครื่องหมายรายการเสร็จ'}
                                     aria-pressed={log.done}
-                                    className="-m-2 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center transition active:scale-95 disabled:opacity-50"
+                                    className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg transition hover:bg-stone-100 active:scale-95 disabled:opacity-50"
                                     title={
                                       log.done
                                         ? 'ติ๊กออกเพื่อเปลี่ยนเป็นยังไม่เสร็จ'
@@ -1631,7 +1571,7 @@ export default function FarmingChecklistsPage() {
                                   </div>
                                 </div>
 
-                                <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+                                <div className="flex shrink-0 items-center gap-2">
                                   {log.photoUrl && (
                                     <button
                                       type="button"
@@ -1647,53 +1587,66 @@ export default function FarmingChecklistsPage() {
                                       <img
                                         src={log.photoUrl}
                                         alt={log.title}
-                                        className="h-14 w-20 object-cover"
+                                        className="h-11 w-14 object-cover sm:h-14 sm:w-20"
                                       />
                                     </button>
                                   )}
-                                  {isPlotOwnerOrAdmin && (
-                                    <>
-                                      <button
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <Button
                                         type="button"
+                                        variant="outline"
+                                        aria-label={`ตัวเลือกของรายการ ${log.title}`}
+                                        className="min-h-11 min-w-11 rounded-lg px-2.5"
+                                      >
+                                        <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                                      </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end" className="w-48">
+                                      {isPlotOwnerOrAdmin && (
+                                        <>
+                                          <DropdownMenuItem
+                                            onClick={() => {
+                                              setSharingLog({ log, plotName: plot.name });
+                                              setShareRecipientInput('');
+                                            }}
+                                          >
+                                            <Share2 className="h-4 w-4 text-emerald-700" />
+                                            <span>แชร์ให้สมาชิก</span>
+                                          </DropdownMenuItem>
+                                          <DropdownMenuItem onClick={() => handleToggleSingleLogVisibility(log)}>
+                                            {log.isPublic ? (
+                                              <EyeOff className="h-4 w-4 text-stone-600" />
+                                            ) : (
+                                              <Eye className="h-4 w-4 text-emerald-700" />
+                                            )}
+                                            <span>{log.isPublic ? 'ซ่อนเป็นส่วนตัว' : 'เปิดเผย'}</span>
+                                          </DropdownMenuItem>
+                                        </>
+                                      )}
+                                      <DropdownMenuItem
                                         onClick={() => {
-                                          setSharingLog({ log, plotName: plot.name });
-                                          setShareRecipientInput('');
+                                          setReportingLog({ log, plotName: plot.name });
+                                          setLogReportDetail('');
                                         }}
-                                        className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
                                       >
-                                        <Share2 className="h-3.5 w-3.5" />
-                                        <span>แชร์ให้สมาชิก</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleToggleSingleLogVisibility(log)}
-                                        className="min-h-11 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 hover:bg-stone-100"
-                                      >
-                                        {log.isPublic ? 'ซ่อนเป็นส่วนตัว' : 'เปิดเผย'}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setConfirmDeleteLog({ id: log.id, title: log.title })
-                                        }
-                                        className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-3 text-xs font-bold text-rose-700 hover:bg-rose-100"
-                                      >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                        <span>ลบ</span>
-                                      </button>
-                                    </>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setReportingLog({ log, plotName: plot.name });
-                                      setLogReportDetail('');
-                                    }}
-                                    className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-900 hover:bg-amber-100"
-                                  >
-                                    <AlertTriangle className="h-3.5 w-3.5" />
-                                    <span>รายงาน</span>
-                                  </button>
+                                        <AlertTriangle className="h-4 w-4 text-amber-600" />
+                                        <span>รายงานปัญหา</span>
+                                      </DropdownMenuItem>
+                                      {isPlotOwnerOrAdmin && (
+                                        <>
+                                          <DropdownMenuSeparator />
+                                          <DropdownMenuItem
+                                            onClick={() => setConfirmDeleteLog({ id: log.id, title: log.title })}
+                                            className="text-rose-700 focus:bg-rose-50 focus:text-rose-800"
+                                          >
+                                            <Trash2 className="h-4 w-4" />
+                                            <span>ลบรายการ</span>
+                                          </DropdownMenuItem>
+                                        </>
+                                      )}
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
                                 </div>
                               </div>
                             </div>
