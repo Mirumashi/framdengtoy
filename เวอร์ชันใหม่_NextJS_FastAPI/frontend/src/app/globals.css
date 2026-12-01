@@ -1,23 +1,46 @@
+/* hallmark-v2 | direction: geist-agri-neutral | dark-mode: eye-friendly-neutral */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
-  --surface-paper: #f6f5f0;
-  --surface-card: #ffffff;
-  --surface-subtle: #f1f2ec;
-  --ink-primary: #1c241e;
-  --ink-secondary: #4a554c;
-  --ink-muted: #667268;
-  --border-hairline: #dde0d8;
+  --surface-paper: #f7f7f4;
+  --surface-card: #fcfcfa;
+  --surface-panel-alpha: rgba(252, 252, 250, 0.94);
+  --surface-subtle: #f1f2ee;
+  --surface-hover: #e9ebe4;
+  --ink-primary: #171a18;
+  --ink-secondary: #4a524d;
+  --ink-muted: #68706b;
+  --border-hairline: #dfe2da;
+  --border-strong: #c8cdc2;
   --accent-paddy: #1b5e20;
   --accent-paddy-hover: #144718;
   --accent-grain: #8d6e63;
+  --disabled-bg: #eceee8;
+  --disabled-ink: #6f7771;
+  --disabled-border: #d5d9cf;
+  --scrollbar-thumb: #c8cdc2;
+  --scrollbar-thumb-hover: #9fa89a;
+  --shadow-sm: 0 1px 2px rgba(23, 26, 24, 0.05);
+  --shadow-md: 0 4px 12px rgba(23, 26, 24, 0.08);
+  --shadow-lg: 0 10px 28px rgba(23, 26, 24, 0.14);
+  --tooltip-bg: rgba(252, 252, 250, 0.96);
+  --tooltip-border: #cfd4c9;
+  --header-dark-bg: rgba(10, 11, 10, 0.9);
+
+  /* Motion & Easing tokens from design-motion-principles */
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-tactile: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --duration-instant: 80ms;
+  --duration-fast: 150ms;
+  --duration-normal: 220ms;
 }
 
 html {
   scroll-behavior: smooth;
   scrollbar-gutter: stable;
+  overflow-x: clip;
   font-size: 16px;
   -webkit-tap-highlight-color: transparent;
 }
@@ -25,7 +48,8 @@ html {
 body {
   font-family: var(--font-sarabun), 'Sarabun', var(--font-ibm-thai), 'IBM Plex Sans Thai', sans-serif;
   background-color: var(--surface-paper);
-  color: #111827;
+  color: var(--ink-primary);
+  overflow-x: clip;
   font-size: 15px;
   line-height: 1.65;
   -webkit-font-smoothing: antialiased;
@@ -44,8 +68,21 @@ textarea {
 
 button:not(:disabled):active,
 a[role="button"]:not(:disabled):active {
-  transform: scale(0.98);
-  transition: transform 80ms ease-out;
+  transform: scale(0.975);
+  transition: transform var(--duration-instant) var(--ease-tactile);
+}
+
+/* Subtle tactile elevation for interactive cards outside the map */
+.tactile-card {
+  transition: transform var(--duration-fast) var(--ease-spring), box-shadow var(--duration-fast) var(--ease-spring), border-color var(--duration-fast) ease;
+}
+
+.tactile-card:hover {
+  transform: translateY(-1px);
+}
+
+.tactile-card:active {
+  transform: scale(0.99);
 }
 
 h1,
@@ -78,12 +115,12 @@ textarea:focus-visible {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #c8cdc2;
+  background: var(--scrollbar-thumb);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #9fa89a;
+  background: var(--scrollbar-thumb-hover);
 }
 
 /* Prevent Tailwind Preflight img rules from distorting Leaflet tiles/markers */
@@ -116,14 +153,14 @@ path.leaflet-interactive:focus {
 .agri-surface {
   background-color: var(--surface-card);
   border: 1px solid var(--border-hairline);
-  box-shadow: 0 1px 2px rgba(28, 36, 30, 0.04);
+  box-shadow: var(--shadow-sm);
   transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .agri-surface:hover {
-  border-color: #c9cfc2;
-  box-shadow: 0 3px 10px rgba(28, 36, 30, 0.06);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
 }
 
 @keyframes toastSlideIn {
@@ -156,33 +193,55 @@ path.leaflet-interactive:focus {
   animation: toastSlideIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .modal-pop-in,
+  .animate-toast-in {
+    animation: none;
+  }
+}
+
 /* Refined Leaflet tooltips & popups matching Editorial Agri-Tech */
 .leaflet-tooltip.thunglom-plot-tooltip {
-  background: rgba(255, 255, 255, 0.96);
-  border: 1px solid #cfd4c9;
+  background: var(--tooltip-bg);
+  border: 1px solid var(--tooltip-border);
   border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(28, 36, 30, 0.12);
+  box-shadow: var(--shadow-md);
   padding: 6px 10px;
 }
 
 .leaflet-popup-content-wrapper {
   border-radius: 10px;
-  border: 1px solid #d8dcd3;
-  box-shadow: 0 6px 20px rgba(28, 36, 30, 0.14);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-lg);
 }
 
-/* Dark Mode Theme (สลับด้วยคลาส .dark บน <html>) */
+/* Dark Mode Theme (ui-ux-pro-max + taste-skill: Forest Canopy Natural Elevation & Crisp Legibility) */
 html.dark {
   color-scheme: dark;
-  --surface-paper: #0d120f;
-  --surface-card: #151c18;
-  --surface-subtle: #1b241f;
-  --ink-primary: #f0f4f1;
-  --ink-secondary: #cbd5ce;
-  --ink-muted: #94a399;
-  --border-hairline: #27332b;
-  --accent-paddy: #22c55e;
-  --accent-paddy-hover: #16a34a;
+  --surface-paper: #0c120f;
+  --surface-card: #141c17;
+  --surface-panel-alpha: rgba(20, 28, 23, 0.95);
+  --surface-subtle: #1c2620;
+  --surface-hover: #25332b;
+  --ink-primary: #edf4ef;
+  --ink-secondary: #afc0b5;
+  --ink-muted: #7e9185;
+  --border-hairline: rgba(220, 235, 225, 0.12);
+  --border-strong: rgba(220, 235, 225, 0.22);
+  --accent-paddy: #4ade80;
+  --accent-paddy-hover: #22c55e;
+  --accent-grain: #e2ba88;
+  --disabled-bg: #1c2620;
+  --disabled-ink: #7e9185;
+  --disabled-border: #2a3a31;
+  --scrollbar-thumb: #33443b;
+  --scrollbar-thumb-hover: #4a6154;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.55);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.7);
+  --tooltip-bg: rgba(20, 28, 23, 0.98);
+  --tooltip-border: rgba(220, 235, 225, 0.18);
+  --header-dark-bg: rgba(12, 18, 15, 0.92);
 }
 
 html.dark body {
@@ -191,7 +250,7 @@ html.dark body {
 }
 
 html.dark header {
-  background-color: rgba(13, 18, 15, 0.9) !important;
+  background-color: var(--header-dark-bg) !important;
   border-color: var(--border-hairline) !important;
 }
 
@@ -242,7 +301,13 @@ html.dark [class*="bg-stone-100"],
 html.dark [class*="bg-slate-100"],
 html.dark [class*="bg-gray-100"],
 html.dark [class*="bg-zinc-100"] {
-  background-color: #25312a !important;
+  background-color: var(--surface-subtle) !important;
+}
+
+html.dark [class*="bg-stone-200"],
+html.dark [class*="bg-slate-200"],
+html.dark [class*="bg-gray-200"] {
+  background-color: var(--surface-hover) !important;
 }
 
 /* Tinted pastel surfaces (any opacity variant) -> deep translucent surfaces in dark mode */
@@ -326,6 +391,7 @@ html.dark [class*="border-violet-2"] {
 html.dark [class*="border-blue-2"],
 html.dark [class*="border-blue-3"],
 html.dark [class*="border-sky-2"],
+html.dark [class*="border-sky-3"],
 html.dark [class*="border-indigo-2"] {
   border-color: rgba(96, 165, 250, 0.38) !important;
 }
@@ -419,7 +485,7 @@ html.dark [class*="text-\[#164a1a\]"],
 html.dark [class*="text-\[#166534\]"],
 html.dark [class*="text-\[#1b5e20\]"],
 html.dark [class*="text-\[#2c4a30\]"] {
-  color: #86efac !important;
+  color: #82c9a5 !important;
 }
 
 html.dark .text-amber-950,
@@ -432,7 +498,7 @@ html.dark .text-orange-900,
 html.dark .text-orange-800,
 html.dark [class*="text-\[#92400e\]"],
 html.dark [class*="text-\[#7c5615\]"] {
-  color: #fde68a !important;
+  color: #e2b978 !important;
 }
 
 html.dark .text-rose-950,
@@ -459,38 +525,40 @@ html.dark [class*="text-\[#581c87\]"] {
 html.dark .text-blue-950,
 html.dark .text-blue-900,
 html.dark .text-blue-800,
+html.dark .text-sky-950,
 html.dark .text-sky-900,
 html.dark .text-sky-800,
+html.dark .text-sky-700,
 html.dark .text-indigo-900,
 html.dark .text-indigo-800,
 html.dark [class*="text-\[#1e40af\]"] {
-  color: #bfdbfe !important;
+  color: #bae6fd !important;
 }
 
 html.dark input:not([type='checkbox']):not([type='radio']),
 html.dark select,
 html.dark textarea {
-  background-color: #121915 !important;
+  background-color: var(--surface-paper) !important;
   color: var(--ink-primary) !important;
-  border-color: #36453c !important;
+  border-color: var(--border-strong) !important;
 }
 
 html.dark input::placeholder,
 html.dark textarea::placeholder {
-  color: #7c8b81 !important;
+  color: var(--ink-muted) !important;
 }
 
 html.dark .agri-surface:hover {
-  border-color: #3a4a40;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
 }
 
 html.dark .leaflet-tooltip.thunglom-plot-tooltip,
 html.dark .leaflet-popup-content-wrapper,
 html.dark .leaflet-popup-tip {
-  background-color: #ffffff !important;
-  color: #1c241e !important;
-  border-color: #d8dcd3 !important;
+  background-color: var(--tooltip-bg) !important;
+  color: var(--ink-primary) !important;
+  border-color: var(--tooltip-border) !important;
 }
 
 /* Shared content-page ergonomics. Map workspaces stay outside this wrapper. */

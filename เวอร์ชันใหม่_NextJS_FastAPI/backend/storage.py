@@ -11,12 +11,20 @@ import os
 import re
 import secrets
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Set
+
+from backend import supabase_bridge
 
 DB_PATH = Path(__file__).resolve().parent / "thunglom.db"
+
+_DML_TABLE_RE = re.compile(
+    r"^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM)\s+([a-zA-Z0-9_]+)",
+    flags=re.IGNORECASE,
+)
 
 
 def resolve_db_path(db_path: Optional[Path] = None) -> Path:
@@ -29,20 +37,57 @@ def resolve_db_path(db_path: Optional[Path] = None) -> Path:
 
 
 @contextmanager
-def get_conn(db_path: Optional[Path] = None) -> Iterator[sqlite3.Connection]:
+def get_conn(
+    db_path: Optional[Path] = None,
+    _skip_cloud_sync: bool = False,
+) -> Iterator[sqlite3.Connection]:
     target = resolve_db_path(db_path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    is_primary_db = (
+        db_path is None
+        and not os.environ.get("THUNGLOM_DB_PATH", "").strip()
+        and not _skip_cloud_sync
+    )
+    track_cloud = (
+        is_primary_db
+        and supabase_bridge.is_supabase_configured()
+        and not supabase_bridge.is_internal_sync_active()
+    )
+    touched_tables: Set[str] = set()
+
     conn = sqlite3.connect(str(target), check_same_thread=False, timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA journal_mode = WAL;")
+
+    if track_cloud:
+        def _trace_sql(stmt: str) -> None:
+            m = _DML_TABLE_RE.match(stmt or "")
+            if not m:
+                return
+            tbl = m.group(1).lower()
+            if tbl in supabase_bridge.TABLE_SPEC_MAP:
+                touched_tables.add(tbl)
+                if stmt.lstrip().upper().startswith("DELETE"):
+                    if tbl == "plots":
+                        touched_tables.add("activity_logs")
+                        touched_tables.add("activity_log_share_requests")
+                    elif tbl == "activity_logs":
+                        touched_tables.add("activity_log_share_requests")
+
+        conn.set_trace_callback(_trace_sql)
+
     try:
         yield conn
         conn.commit()
+        if track_cloud and touched_tables:
+            supabase_bridge.schedule_background_table_sync(target, set(touched_tables))
     except Exception:
         conn.rollback()
         raise
     finally:
+        if track_cloud:
+            conn.set_trace_callback(None)
         conn.close()
 
 
@@ -831,7 +876,7 @@ def _row_to_rice_variety_request(row: sqlite3.Row) -> Dict[str, Any]:
 
 def init_db(db_path: Optional[Path] = None) -> Path:
     target = resolve_db_path(db_path)
-    with get_conn(target) as conn:
+    with get_conn(target, _skip_cloud_sync=True) as conn:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS plots (
@@ -1031,6 +1076,46 @@ def init_db(db_path: Optional[Path] = None) -> Path:
         if "archived" not in plot_cols:
             conn.execute("ALTER TABLE plots ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
 
+        user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_accounts)").fetchall()}
+        if "account_status" not in user_cols:
+            conn.execute("ALTER TABLE user_accounts ADD COLUMN account_status TEXT NOT NULL DEFAULT 'APPROVED'")
+        if "account_approved_by" not in user_cols:
+            conn.execute("ALTER TABLE user_accounts ADD COLUMN account_approved_by TEXT NOT NULL DEFAULT ''")
+        if "account_approved_at" not in user_cols:
+            conn.execute("ALTER TABLE user_accounts ADD COLUMN account_approved_at TEXT NOT NULL DEFAULT ''")
+        if "account_rejection_reason" not in user_cols:
+            conn.execute("ALTER TABLE user_accounts ADD COLUMN account_rejection_reason TEXT NOT NULL DEFAULT ''")
+        if "is_suspended" not in user_cols:
+            conn.execute("ALTER TABLE user_accounts ADD COLUMN is_suspended INTEGER NOT NULL DEFAULT 0")
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS system_audit_logs (
+                id TEXT PRIMARY KEY,
+                actor_name TEXT NOT NULL,
+                actor_role TEXT NOT NULL,
+                action TEXT NOT NULL,
+                target_type TEXT NOT NULL,
+                target_id TEXT NOT NULL DEFAULT '',
+                detail TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS rice_market_state (
+                id TEXT PRIMARY KEY,
+                mode TEXT NOT NULL DEFAULT 'AUTO',
+                source_label TEXT NOT NULL DEFAULT '',
+                updated_by TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL,
+                items_json TEXT NOT NULL
+            )
+            """
+        )
+
         if conn.execute("SELECT COUNT(*) FROM plots").fetchone()[0] == 0:
             for item in SEED_PLOTS:
                 _insert_plot_with_conn(conn, item)
@@ -1058,6 +1143,9 @@ def init_db(db_path: Optional[Path] = None) -> Path:
         if conn.execute("SELECT COUNT(*) FROM user_accounts").fetchone()[0] == 0:
             for item in SEED_USER_ACCOUNTS:
                 _insert_user_account_with_conn(conn, item)
+
+        if db_path is None and not os.environ.get("THUNGLOM_DB_PATH", "").strip():
+            supabase_bridge.pull_supabase_to_sqlite(conn)
 
     return target
 
@@ -1605,6 +1693,20 @@ def delete_activity_log(log_id: str, db_path: Optional[Path] = None) -> bool:
         return cur.rowcount > 0
 
 
+def delete_plot(plot_id: str, db_path: Optional[Path] = None) -> bool:
+    with get_conn(db_path) as conn:
+        conn.execute("DELETE FROM activity_logs WHERE plot_id = ?", (plot_id,))
+        conn.execute("DELETE FROM plot_edit_history WHERE plot_id = ?", (plot_id,))
+        cur = conn.execute("DELETE FROM plots WHERE id = ?", (plot_id,))
+        return cur.rowcount > 0
+
+
+def delete_issue_report(issue_id: str, db_path: Optional[Path] = None) -> bool:
+    with get_conn(db_path) as conn:
+        cur = conn.execute("DELETE FROM issue_reports WHERE id = ?", (issue_id,))
+        return cur.rowcount > 0
+
+
 def find_share_recipient(identifier: str, db_path: Optional[Path] = None) -> Optional[Dict[str, str]]:
     value = (identifier or "").strip()
     if not value:
@@ -1969,6 +2071,11 @@ def _row_to_user_account(row: sqlite3.Row) -> Dict[str, Any]:
         "pending_avatar_url": row["pending_avatar_url"] or "",
         "profile_approval_status": row["profile_approval_status"] or "APPROVED",
         "profile_approved_by": row["profile_approved_by"] or "",
+        "account_status": row["account_status"] if "account_status" in row.keys() and row["account_status"] else "APPROVED",
+        "account_approved_by": row["account_approved_by"] if "account_approved_by" in row.keys() and row["account_approved_by"] else "",
+        "account_approved_at": row["account_approved_at"] if "account_approved_at" in row.keys() and row["account_approved_at"] else "",
+        "account_rejection_reason": row["account_rejection_reason"] if "account_rejection_reason" in row.keys() and row["account_rejection_reason"] else "",
+        "is_suspended": bool(row["is_suspended"]) if "is_suspended" in row.keys() else False,
         "auth_provider": row["auth_provider"] or "STANDARD",
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -1984,8 +2091,9 @@ def _insert_user_account_with_conn(conn: sqlite3.Connection, data: Dict[str, Any
             user_id, member_id, name, email, phone, phone_verified,
             password_hash, role, role_label, avatar_url,
             pending_name, pending_avatar_url, profile_approval_status, profile_approved_by,
+            account_status, account_approved_by, account_approved_at, account_rejection_reason,
             otp_code, otp_purpose, auth_provider, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             data["user_id"],
@@ -2002,6 +2110,10 @@ def _insert_user_account_with_conn(conn: sqlite3.Connection, data: Dict[str, Any
             "",
             "APPROVED",
             "",
+            data.get("account_status", "APPROVED"),
+            data.get("account_approved_by", ""),
+            data.get("account_approved_at", ""),
+            data.get("account_rejection_reason", ""),
             "",
             "",
             data.get("auth_provider", "STANDARD"),
@@ -2143,6 +2255,84 @@ def update_user_role(
         return _row_to_user_account(updated) if updated else None
 
 
+def approve_user_account(
+    user_id: str,
+    decision: str,
+    approver_name: str,
+    reason: str = "",
+    db_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    now = _utc_now_iso()
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            return None
+        conn.execute(
+            """
+            UPDATE user_accounts
+            SET account_status = ?, account_approved_by = ?, account_approved_at = ?,
+                account_rejection_reason = ?, updated_at = ?
+            WHERE user_id = ?
+            """,
+            (
+                decision,
+                approver_name,
+                now,
+                reason.strip() if decision == "REJECTED" else "",
+                now,
+                user_id,
+            ),
+        )
+        updated = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        return _row_to_user_account(updated) if updated else None
+
+
+def get_rice_market_state(db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM rice_market_state WHERE id = 'DEFAULT'").fetchone()
+        if not row:
+            return None
+        return {
+            "mode": row["mode"],
+            "source_label": row["source_label"],
+            "updated_by": row["updated_by"],
+            "updated_at": row["updated_at"],
+            "items": json.loads(row["items_json"] or "[]"),
+        }
+
+
+def save_rice_market_state(
+    items: List[Dict[str, Any]],
+    mode: str,
+    source_label: str,
+    updated_by: str,
+    db_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    now = _utc_now_iso()
+    payload_json = json.dumps(items, ensure_ascii=False)
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO rice_market_state (id, mode, source_label, updated_by, updated_at, items_json)
+            VALUES ('DEFAULT', ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                mode = excluded.mode,
+                source_label = excluded.source_label,
+                updated_by = excluded.updated_by,
+                updated_at = excluded.updated_at,
+                items_json = excluded.items_json
+            """,
+            (mode, source_label, updated_by, now, payload_json),
+        )
+    return {
+        "mode": mode,
+        "source_label": source_label,
+        "updated_by": updated_by,
+        "updated_at": now,
+        "items": items,
+    }
+
+
 def approve_profile_change(
     user_id: str, decision: str, approver_name: str, db_path: Optional[Path] = None
 ) -> Optional[Dict[str, Any]]:
@@ -2202,3 +2392,84 @@ def verify_reset_otp_and_change_password(
             return False, _row_to_user_account(row)
     updated = update_user_password(user_id, new_password, db_path)
     return True, updated
+
+
+def verify_email_otp_and_update(
+    user_id: str, email: str, otp_code: str, db_path: Optional[Path] = None
+) -> tuple[bool, Optional[Dict[str, Any]]]:
+    normalized = (email or "").strip().lower()
+    expected_purpose = f"VERIFY_EMAIL:{normalized}"
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            return False, None
+        expected = (row["otp_code"] or "").strip()
+        if not expected or expected != (otp_code or "").strip() or row["otp_purpose"] != expected_purpose:
+            return False, _row_to_user_account(row)
+        phone_val = row["phone"] or ""
+    updated = update_user_contact(user_id, phone_val, normalized, db_path)
+    if updated:
+        with get_conn(db_path) as conn:
+            conn.execute(
+                "UPDATE user_accounts SET otp_code = '', otp_purpose = '' WHERE user_id = ?",
+                (user_id,),
+            )
+    return True, updated
+
+
+def set_user_suspended(
+    user_id: str,
+    suspended: bool,
+    db_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    now = _utc_now_iso()
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        if not row:
+            return None
+        conn.execute(
+            "UPDATE user_accounts SET is_suspended = ?, updated_at = ? WHERE user_id = ?",
+            (1 if suspended else 0, now, user_id),
+        )
+        updated = conn.execute("SELECT * FROM user_accounts WHERE user_id = ?", (user_id,)).fetchone()
+        return _row_to_user_account(updated) if updated else None
+
+
+def append_system_audit_log(
+    actor_name: str,
+    actor_role: str,
+    action: str,
+    target_type: str,
+    target_id: str = "",
+    detail: str = "",
+    db_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    log_id = f"AUD-{uuid.uuid4().hex[:8].upper()}"
+    now = _utc_now_iso()
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO system_audit_logs (id, actor_name, actor_role, action, target_type, target_id, detail, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (log_id, actor_name, actor_role, action, target_type, target_id, detail, now),
+        )
+    return {
+        "id": log_id,
+        "actor_name": actor_name,
+        "actor_role": actor_role,
+        "action": action,
+        "target_type": target_type,
+        "target_id": target_id,
+        "detail": detail,
+        "created_at": now,
+    }
+
+
+def list_system_audit_logs(limit: int = 80, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM system_audit_logs ORDER BY created_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]

@@ -1,0 +1,984 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  AlertTriangle,
+  Calendar as CalendarIcon,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Cloud,
+  CloudDrizzle,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
+  CloudSun,
+  Droplets,
+  Plus,
+  RefreshCw,
+  Square,
+  Sun,
+  Users,
+  User,
+  X,
+} from 'lucide-react';
+import { Button } from './ui/button';
+import { Input, Textarea, FieldLabel } from './ui/form-controls';
+import {
+  ActorContextLike,
+  FarmPlot,
+  FarmingActivityLog,
+  canManagePlot,
+  canViewActivityLog,
+  normalizeVisibilityMode,
+} from '../types/thunglom';
+
+const THUNGLOM_COORDS = {
+  lat: 18.2365,
+  lng: 100.1902,
+} as const;
+
+const THAI_MONTHS = [
+  'มกราคม',
+  'กุมภาพันธ์',
+  'มีนาคม',
+  'เมษายน',
+  'พฤษภาคม',
+  'มิถุนายน',
+  'กรกฎาคม',
+  'สิงหาคม',
+  'กันยายน',
+  'ตุลาคม',
+  'พฤศจิกายน',
+  'ธันวาคม',
+];
+
+const THAI_WEEKDAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+
+type WeatherIconType =
+  | 'sun'
+  | 'partly-cloudy'
+  | 'cloudy'
+  | 'fog'
+  | 'drizzle'
+  | 'rain'
+  | 'storm';
+
+interface DailyWeatherInfo {
+  date: string;
+  weatherCode: number;
+  tempMax: number;
+  tempMin: number;
+  precipitationSum: number;
+  precipProbMax: number;
+  icon: WeatherIconType;
+  label: string;
+  riskTag: 'HEAVY_RAIN' | 'RAIN' | 'DROUGHT_RISK' | 'NORMAL';
+  advice: string;
+}
+
+interface OpenMeteoDailyPayload {
+  daily?: {
+    time?: string[];
+    weather_code?: number[];
+    temperature_2m_max?: number[];
+    temperature_2m_min?: number[];
+    precipitation_sum?: number[];
+    precipitation_probability_max?: number[];
+  };
+}
+
+function toIsoDateLocal(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatThaiFullDate(dateStr: string): string {
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return `${d.getDate()} ${THAI_MONTHS[d.getMonth()]} ${d.getFullYear() + 543}`;
+}
+
+function classifyWmoWeather(
+  code: number,
+  precipSum: number,
+  precipProb: number,
+  tempMax: number
+): Omit<DailyWeatherInfo, 'date' | 'weatherCode' | 'tempMax' | 'tempMin' | 'precipitationSum' | 'precipProbMax'> {
+  if (code >= 95 || code === 65 || code === 81 || code === 82 || precipSum >= 15) {
+    return {
+      icon: code >= 95 || code >= 81 ? 'storm' : 'rain',
+      label: 'ฝนตกหนัก / พายุ',
+      riskTag: 'HEAVY_RAIN',
+      advice: 'เฝ้าระวังน้ำท่วมขัง ตรวจร่องระบายน้ำรอบแปลง และงดตากเมล็ดพันธุ์กลางแจ้ง',
+    };
+  }
+  if (
+    (code >= 51 && code <= 63) ||
+    code === 80 ||
+    precipSum >= 1.5 ||
+    precipProb >= 60
+  ) {
+    return {
+      icon: code === 51 || code === 80 ? 'drizzle' : 'rain',
+      label: 'มีฝนตก',
+      riskTag: 'RAIN',
+      advice: 'ชะลอการพ่นสาร/ปุ๋ยทางใบ และเตรียมผ้าใบคลุมลานตากข้าว',
+    };
+  }
+  if (precipSum < 0.2 && precipProb <= 20 && (code <= 1 || tempMax >= 33)) {
+    return {
+      icon: code === 0 ? 'sun' : 'partly-cloudy',
+      label: 'แดดจัด / เสี่ยงแล้ง',
+      riskTag: 'DROUGHT_RISK',
+      advice: 'ฝนทิ้งช่วง ควรตรวจระดับน้ำในแปลงนาและวางแผนสูบน้ำเสริมหากดินเริ่มแห้ง',
+    };
+  }
+  if (code === 45 || code === 48) {
+    return {
+      icon: 'fog',
+      label: 'มีหมอก / น้ำค้าง',
+      riskTag: 'NORMAL',
+      advice: 'รอให้น้ำค้างแห้งก่อนเข้าแปลง ลดความเสี่ยงโรคใบไหม้',
+    };
+  }
+  if (code === 3) {
+    return {
+      icon: 'cloudy',
+      label: 'มีเมฆมาก',
+      riskTag: 'NORMAL',
+      advice: 'อากาศเหมาะสมกับการดูแลแปลงนาและตัดถอนพันธุ์ปน',
+    };
+  }
+  return {
+    icon: code === 0 ? 'sun' : 'partly-cloudy',
+    label: 'อากาศโปร่ง',
+    riskTag: 'NORMAL',
+    advice: 'เหมาะกับการลงแปลงตรวจสุขภาพต้นข้าวและตากเมล็ดพันธุ์',
+  };
+}
+
+function buildFallbackWeatherMap(): Record<string, DailyWeatherInfo> {
+  const today = new Date();
+  const sampleCodes = [2, 1, 51, 61, 65, 2, 0, 1, 0, 2, 53, 1, 0, 0];
+  const samplePrecip = [0.0, 0.0, 3.2, 11.4, 18.5, 0.4, 0.0, 0.0, 0.0, 0.2, 6.8, 0.0, 0.0, 0.0];
+  const sampleProb = [15, 15, 65, 80, 90, 25, 10, 10, 15, 25, 70, 15, 10, 10];
+  const sampleMax = [32, 34, 30, 29, 28, 31, 34, 35, 34, 32, 30, 33, 34, 35];
+  const sampleMin = [23, 23, 24, 23, 22, 22, 23, 23, 23, 22, 23, 22, 22, 23];
+
+  const map: Record<string, DailyWeatherInfo> = {};
+  for (let i = 0; i < 14; i += 1) {
+    const d = new Date(today);
+    d.setDate(today.getDate() + i);
+    const iso = toIsoDateLocal(d);
+    const code = sampleCodes[i % sampleCodes.length];
+    const precip = samplePrecip[i % samplePrecip.length];
+    const prob = sampleProb[i % sampleProb.length];
+    const tMax = sampleMax[i % sampleMax.length];
+    const tMin = sampleMin[i % sampleMin.length];
+    const meta = classifyWmoWeather(code, precip, prob, tMax);
+    map[iso] = {
+      date: iso,
+      weatherCode: code,
+      tempMax: tMax,
+      tempMin: tMin,
+      precipitationSum: precip,
+      precipProbMax: prob,
+      ...meta,
+    };
+  }
+  return map;
+}
+
+function WeatherMiniIcon({
+  type,
+  className = 'h-3.5 w-3.5',
+}: {
+  type: WeatherIconType;
+  className?: string;
+}) {
+  switch (type) {
+    case 'sun':
+      return <Sun className={`${className} text-amber-400`} />;
+    case 'partly-cloudy':
+      return <CloudSun className={`${className} text-amber-400`} />;
+    case 'cloudy':
+      return <Cloud className={`${className} text-sky-300`} />;
+    case 'fog':
+      return <CloudFog className={`${className} text-slate-300`} />;
+    case 'drizzle':
+      return <CloudDrizzle className={`${className} text-sky-400`} />;
+    case 'rain':
+      return <CloudRain className={`${className} text-sky-400`} />;
+    case 'storm':
+      return <CloudLightning className={`${className} text-indigo-400`} />;
+    default:
+      return <CloudSun className={`${className} text-amber-400`} />;
+  }
+}
+
+export interface ChecklistCalendarViewProps {
+  activeActor: ActorContextLike;
+  plots: FarmPlot[];
+  activityLogs: FarmingActivityLog[];
+  onToggleLogDone: (logId: string) => void;
+  onAddActivityLog: (payload: {
+    plotId: string;
+    stage: string;
+    date: string;
+    title: string;
+    note: string;
+    done: boolean;
+    isPublic: boolean;
+  }) => Promise<unknown> | void;
+  onNotify: (msg: string) => void;
+}
+
+type CalendarScopeFilter = 'ALL' | 'MINE' | 'GROUP';
+
+export default function ChecklistCalendarView({
+  activeActor,
+  plots,
+  activityLogs,
+  onToggleLogDone,
+  onAddActivityLog,
+  onNotify,
+}: ChecklistCalendarViewProps) {
+  const todayIso = useMemo(() => toIsoDateLocal(new Date()), []);
+  const [currentMonth, setCurrentMonth] = useState<Date>(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [selectedDate, setSelectedDate] = useState<string>(todayIso);
+  const [scopeFilter, setScopeFilter] = useState<CalendarScopeFilter>('ALL');
+
+  // Rain/drought weather overlay toggle (Open-Meteo with offline fallback)
+  const [showWeatherLayer, setShowWeatherLayer] = useState<boolean>(true);
+  const [weatherByDate, setWeatherByDate] = useState<Record<string, DailyWeatherInfo>>(() =>
+    buildFallbackWeatherMap()
+  );
+  const [weatherSource, setWeatherSource] = useState<'LIVE' | 'FALLBACK'>('FALLBACK');
+  const [isLoadingWeather, setIsLoadingWeather] = useState<boolean>(false);
+
+  // Quick-add modal for selected calendar date
+  const [showAddModal, setShowAddModal] = useState<boolean>(false);
+  const [addPlotId, setAddPlotId] = useState<string>('');
+  const [addStage, setAddStage] = useState<string>('ระยะแตกกอ');
+  const [addTitle, setAddTitle] = useState<string>('');
+  const [addNote, setAddNote] = useState<string>('');
+  const [addDone, setAddDone] = useState<boolean>(false);
+  const [addIsPublic, setAddIsPublic] = useState<boolean>(true);
+
+  const plotById = useMemo(() => {
+    const map = new Map<string, FarmPlot>();
+    plots.forEach((p) => map.set(p.id, p));
+    return map;
+  }, [plots]);
+
+  const manageablePlots = useMemo(
+    () => plots.filter((p) => canManagePlot(activeActor, p)),
+    [activeActor, plots]
+  );
+
+  useEffect(() => {
+    if (!addPlotId && manageablePlots.length > 0) {
+      setAddPlotId(manageablePlots[0].id);
+    }
+  }, [addPlotId, manageablePlots]);
+
+  const fetchCalendarWeather = useCallback(async (manual = false) => {
+    setIsLoadingWeather(true);
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${THUNGLOM_COORDS.lat}&longitude=${THUNGLOM_COORDS.lng}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=Asia%2FBangkok&forecast_days=16`;
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 7000);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as OpenMeteoDailyPayload;
+      const daily = data.daily;
+      if (!daily || !Array.isArray(daily.time)) {
+        throw new Error('Malformed Open-Meteo payload');
+      }
+      const nextMap: Record<string, DailyWeatherInfo> = {};
+      daily.time.forEach((dateStr, idx) => {
+        const code = daily.weather_code?.[idx] ?? 2;
+        const precip = daily.precipitation_sum?.[idx] ?? 0;
+        const prob = daily.precipitation_probability_max?.[idx] ?? 0;
+        const tMax = daily.temperature_2m_max?.[idx] ?? 32;
+        const tMin = daily.temperature_2m_min?.[idx] ?? 23;
+        const meta = classifyWmoWeather(code, precip, prob, tMax);
+        nextMap[dateStr] = {
+          date: dateStr,
+          weatherCode: code,
+          tempMax: tMax,
+          tempMin: tMin,
+          precipitationSum: precip,
+          precipProbMax: prob,
+          ...meta,
+        };
+      });
+      setWeatherByDate(nextMap);
+      setWeatherSource('LIVE');
+      if (manual) {
+        onNotify('อัปเดตชั้นข้อมูลฝนตก-ฝนแล้งบนปฏิทินจาก Open-Meteo เรียบร้อยแล้ว');
+      }
+    } catch {
+      setWeatherByDate(buildFallbackWeatherMap());
+      setWeatherSource('FALLBACK');
+      if (manual) {
+        onNotify('ไม่สามารถเชื่อมต่อ Open-Meteo ได้ ใช้ข้อมูลพยากรณ์สำรองบ้านทุ่งล้อม ม.9 แทน');
+      }
+    } finally {
+      window.clearTimeout(timeoutId);
+      setIsLoadingWeather(false);
+    }
+  }, [onNotify]);
+
+  useEffect(() => {
+    if (showWeatherLayer && weatherSource === 'FALLBACK') {
+      void fetchCalendarWeather(false);
+    }
+  }, [showWeatherLayer, weatherSource, fetchCalendarWeather]);
+
+  // Visible logs filtered by permission + scope ("ของฉัน" | "กลุ่ม")
+  const scopedLogs = useMemo(() => {
+    const actorCode = activeActor.memberId ?? activeActor.memberCode ?? '';
+    return activityLogs
+      .map((log) => {
+        const plot = plotById.get(log.plotId);
+        if (!plot) return null;
+        if (!canViewActivityLog(activeActor, plot, log)) return null;
+        const isMine = Boolean(actorCode) && plot.memberId === actorCode;
+        const visMode = normalizeVisibilityMode(plot.historyVisibility ?? plot.visibilityMode);
+        const isGroupShared =
+          !isMine && (visMode === 'PUBLIC' || visMode === 'GROUP_ONLY') && log.isPublic !== false;
+        if (scopeFilter === 'MINE' && !isMine) return null;
+        if (scopeFilter === 'GROUP' && !isGroupShared) return null;
+        return { log, plot, isMine };
+      })
+      .filter((item): item is { log: FarmingActivityLog; plot: FarmPlot; isMine: boolean } => Boolean(item));
+  }, [activeActor, activityLogs, plotById, scopeFilter]);
+
+  const logsByDate = useMemo(() => {
+    const map = new Map<string, Array<{ log: FarmingActivityLog; plot: FarmPlot; isMine: boolean }>>();
+    scopedLogs.forEach((item) => {
+      const dateKey = (item.log.date || '').slice(0, 10);
+      if (!dateKey) return;
+      const list = map.get(dateKey) ?? [];
+      list.push(item);
+      map.set(dateKey, list);
+    });
+    return map;
+  }, [scopedLogs]);
+
+  // Upcoming tasks: today through today + 7 days
+  const upcomingWeekTasks = useMemo(() => {
+    const start = new Date(`${todayIso}T00:00:00`);
+    const end = new Date(start);
+    end.setDate(start.getDate() + 7);
+    const startIso = toIsoDateLocal(start);
+    const endIso = toIsoDateLocal(end);
+    return scopedLogs
+      .filter(({ log }) => {
+        const d = (log.date || '').slice(0, 10);
+        return d >= startIso && d <= endIso;
+      })
+      .sort((a, b) => a.log.date.localeCompare(b.log.date));
+  }, [scopedLogs, todayIso]);
+
+  // Calendar grid cells (Sunday -> Saturday)
+  const calendarCells = useMemo(() => {
+    const year = currentMonth.getFullYear();
+    const month = currentMonth.getMonth();
+    const firstDay = new Date(year, month, 1);
+    const startWeekday = firstDay.getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    const cells: Array<{ iso: string; dayNum: number; inMonth: boolean }> = [];
+    // Leading days from previous month
+    for (let i = startWeekday - 1; i >= 0; i -= 1) {
+      const d = new Date(year, month, -i);
+      cells.push({ iso: toIsoDateLocal(d), dayNum: d.getDate(), inMonth: false });
+    }
+    // Days in current month
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const d = new Date(year, month, day);
+      cells.push({ iso: toIsoDateLocal(d), dayNum: day, inMonth: true });
+    }
+    // Trailing days to complete 5 or 6 weeks
+    while (cells.length % 7 !== 0) {
+      const last = cells[cells.length - 1];
+      const nextD = new Date(`${last.iso}T00:00:00`);
+      nextD.setDate(nextD.getDate() + 1);
+      cells.push({ iso: toIsoDateLocal(nextD), dayNum: nextD.getDate(), inMonth: false });
+    }
+    return cells;
+  }, [currentMonth]);
+
+  const jumpToDate = (isoDate: string) => {
+    const d = new Date(`${isoDate}T00:00:00`);
+    if (!Number.isNaN(d.getTime())) {
+      setCurrentMonth(new Date(d.getFullYear(), d.getMonth(), 1));
+      setSelectedDate(isoDate);
+    }
+  };
+
+  const selectedDayLogs = logsByDate.get(selectedDate) ?? [];
+  const selectedDayWeather = showWeatherLayer ? weatherByDate[selectedDate] : undefined;
+
+  const handleSubmitQuickAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addPlotId || !addTitle.trim()) return;
+    await onAddActivityLog({
+      plotId: addPlotId,
+      stage: addStage,
+      date: selectedDate,
+      title: addTitle.trim(),
+      note: addNote.trim(),
+      done: addDone,
+      isPublic: addIsPublic,
+    });
+    setAddTitle('');
+    setAddNote('');
+    setAddDone(false);
+    setShowAddModal(false);
+  };
+
+  const monthTitle = `${THAI_MONTHS[currentMonth.getMonth()]} ${currentMonth.getFullYear() + 543}`;
+
+  return (
+    <div className="space-y-4">
+      {/* แถบแจ้งเตือน: งานวันนี้และ 7 วันข้างหน้า */}
+      <section className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-950">
+            <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
+            <span>
+              งานวันนี้และ 7 วันข้างหน้า ({upcomingWeekTasks.length} รายการ)
+            </span>
+          </div>
+          <span className="text-[11px] font-semibold text-amber-800">
+            คลิกที่รายการเพื่อกระโดดไปยังวันที่ในปฏิทิน
+          </span>
+        </div>
+        {upcomingWeekTasks.length === 0 ? (
+          <p className="mt-1.5 text-xs text-amber-900/80">
+            ยังไม่มีกำหนดการบันทึกในช่วง 7 วันข้างหน้า สามารถกดเลือกวันในปฏิทินแล้วเพิ่มบันทึกได้ทันที
+          </p>
+        ) : (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {upcomingWeekTasks.slice(0, 8).map(({ log, plot }) => {
+              const isToday = log.date.slice(0, 10) === todayIso;
+              return (
+                <button
+                  key={log.id}
+                  type="button"
+                  onClick={() => jumpToDate(log.date.slice(0, 10))}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold transition ${
+                    selectedDate === log.date.slice(0, 10)
+                      ? 'border-emerald-700 bg-emerald-900 text-white'
+                      : log.done
+                      ? 'border-emerald-200 bg-white text-emerald-950 hover:bg-emerald-50'
+                      : 'border-amber-300 bg-white text-stone-900 hover:bg-amber-100/70'
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full shrink-0 ${
+                      log.done ? 'bg-emerald-600' : 'bg-amber-600'
+                    }`}
+                  />
+                  <span className="font-bold">
+                    {isToday ? 'วันนี้' : formatThaiFullDate(log.date.slice(0, 10))}
+                  </span>
+                  <span className="truncate max-w-[14rem]">
+                    · {plot.name}: {log.title}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* แถบควบคุมปฏิทิน: เดือน, ตัวกรองของฉัน/กลุ่ม, ปุ่มชั้นข้อมูลฝน */}
+      <section className="rounded-xl border border-stone-200 bg-white p-3 shadow-2xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setCurrentMonth(
+                  (prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1)
+                )
+              }
+              className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-stone-800 hover:bg-stone-100"
+              aria-label="เดือนก่อน"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              <span className="hidden sm:inline">เดือนก่อน</span>
+            </button>
+            <div className="min-w-[10.5rem] text-center font-heading text-base sm:text-lg font-bold text-stone-950">
+              {monthTitle}
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setCurrentMonth(
+                  (prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1)
+                )
+              }
+              className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-stone-800 hover:bg-stone-100"
+              aria-label="เดือนถัดไป"
+            >
+              <span className="hidden sm:inline">เดือนถัดไป</span>
+              <ChevronRight className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => jumpToDate(todayIso)}
+              className="inline-flex min-h-10 items-center rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
+            >
+              วันนี้
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* ตัวกรอง ของฉัน | กลุ่ม */}
+            <div
+              className="inline-flex rounded-lg border border-stone-300 bg-stone-50 p-1 text-xs font-bold"
+              role="group"
+              aria-label="กรองเจ้าของบันทึก"
+            >
+              {(
+                [
+                  { id: 'ALL', label: 'ทั้งหมด', icon: CalendarIcon },
+                  { id: 'MINE', label: 'ของฉัน', icon: User },
+                  { id: 'GROUP', label: 'กลุ่ม (ที่แชร์และเปิดเผย)', icon: Users },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={scopeFilter === id}
+                  onClick={() => setScopeFilter(id)}
+                  className={`inline-flex min-h-9 items-center gap-1 rounded-md px-2.5 py-1 transition ${
+                    scopeFilter === id
+                      ? 'bg-emerald-900 text-white'
+                      : 'text-stone-700 hover:bg-stone-200/70'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* ปุ่มเปิด-ปิดชั้นข้อมูลฝนตก-ฝนแล้งบนปฏิทิน */}
+            <button
+              type="button"
+              aria-pressed={showWeatherLayer}
+              onClick={() => setShowWeatherLayer((prev) => !prev)}
+              className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition-colors ${
+                showWeatherLayer
+                  ? 'border-sky-600 bg-sky-700 text-white hover:bg-sky-800 shadow-xs'
+                  : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-100'
+              }`}
+            >
+              <CloudRain className={`h-4 w-4 ${showWeatherLayer ? 'text-white' : 'text-stone-500'}`} />
+              <span>แสดงฝนตก-ฝนแล้งบนปฏิทิน</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void fetchCalendarWeather(true)}
+              disabled={!showWeatherLayer || isLoadingWeather}
+              aria-hidden={!showWeatherLayer}
+              tabIndex={showWeatherLayer ? 0 : -1}
+              title="รีเฟรชพยากรณ์อากาศ Open-Meteo"
+              className={`inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-stone-700 hover:bg-stone-100 disabled:opacity-60 transition-opacity ${
+                showWeatherLayer ? 'opacity-100' : 'opacity-0 pointer-events-none select-none'
+              }`}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isLoadingWeather ? 'animate-spin' : ''}`} />
+              <span className="hidden md:inline">
+                {weatherSource === 'LIVE' ? 'Open-Meteo' : 'ข้อมูลสำรอง'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* ตารางปฏิทินรายเดือน + แผงรายละเอียดวันที่เลือก */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 items-start">
+          <div className="lg:col-span-8">
+            <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-stone-600 pb-1.5">
+              {THAI_WEEKDAYS.map((wd) => (
+                <div key={wd} className="py-1">
+                  {wd}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1">
+              {calendarCells.map((cell) => {
+                const items = logsByDate.get(cell.iso) ?? [];
+                const doneCount = items.filter((i) => i.log.done).length;
+                const todoCount = items.length - doneCount;
+                const w = showWeatherLayer ? weatherByDate[cell.iso] : undefined;
+                const isSelected = cell.iso === selectedDate;
+                const isToday = cell.iso === todayIso;
+
+                return (
+                  <button
+                    key={cell.iso}
+                    type="button"
+                    onClick={() => setSelectedDate(cell.iso)}
+                    className={`min-h-[5.25rem] sm:min-h-[6rem] flex flex-col justify-between rounded-xl border p-1.5 text-left transition ${
+                      isSelected
+                        ? 'border-emerald-700 bg-emerald-50/90 ring-2 ring-emerald-600/30'
+                        : isToday
+                        ? 'border-amber-400 bg-amber-50/50 hover:bg-amber-50'
+                        : cell.inMonth
+                        ? 'border-stone-200 bg-white hover:bg-stone-50'
+                        : 'border-stone-100 bg-stone-50/60 text-stone-400 hover:bg-stone-100/70'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-1 w-full">
+                      <span
+                        className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
+                          isToday
+                            ? 'bg-amber-600 text-white'
+                            : isSelected
+                            ? 'bg-emerald-900 text-white'
+                            : cell.inMonth
+                            ? 'text-stone-900'
+                            : 'text-stone-400'
+                        }`}
+                      >
+                        {cell.dayNum}
+                      </span>
+                      {items.length > 0 && (
+                        <span className="rounded-full bg-emerald-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          {items.length}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* ชั้นข้อมูลฝนตก-ฝนแล้ง */}
+                    {w && (
+                      <div className="mt-1.5 space-y-1 w-full">
+                        <div className="flex items-center gap-1.5">
+                          <WeatherMiniIcon type={w.icon} className="h-6 w-6 sm:h-7 sm:w-7 shrink-0" />
+                          <div className="min-w-0 leading-tight">
+                            {w.precipitationSum >= 0.2 ? (
+                              <div className="text-[11px] sm:text-xs font-extrabold text-sky-700 dark:text-sky-300 truncate">
+                                {w.precipitationSum.toFixed(1)} มม.
+                              </div>
+                            ) : (
+                              <div className="text-[11px] sm:text-xs font-extrabold text-stone-800 dark:text-stone-100 truncate">
+                                {Math.round(w.tempMax)}°C
+                              </div>
+                            )}
+                            <div className="text-[10px] font-medium text-stone-500 dark:text-stone-400 truncate">
+                              {w.label}
+                            </div>
+                          </div>
+                        </div>
+                        {w.riskTag === 'HEAVY_RAIN' && (
+                          <span className="inline-block rounded bg-sky-700 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
+                            ฝนหนัก
+                          </span>
+                        )}
+                        {w.riskTag === 'DROUGHT_RISK' && (
+                          <span className="inline-block rounded bg-amber-600 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
+                            เสี่ยงแล้ง
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* จุดสีสถานะงาน */}
+                    <div className="mt-auto pt-1 flex items-center gap-1 flex-wrap">
+                      {todoCount > 0 && (
+                        <span
+                          className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-800"
+                          title={`ยังไม่เสร็จ ${todoCount} รายการ`}
+                        >
+                          <span className="h-2 w-2 rounded-full bg-amber-600" />
+                          <span className="hidden sm:inline">{todoCount}</span>
+                        </span>
+                      )}
+                      {doneCount > 0 && (
+                        <span
+                          className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-800"
+                          title={`เสร็จแล้ว ${doneCount} รายการ`}
+                        >
+                          <span className="h-2 w-2 rounded-full bg-emerald-600" />
+                          <span className="hidden sm:inline">{doneCount}</span>
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* แผงรายละเอียดวันที่เลือก */}
+          <div className="lg:col-span-4 rounded-xl border border-stone-200 bg-stone-50 p-3.5 space-y-3">
+            <div className="flex items-start justify-between gap-2 border-b border-stone-200 pb-2.5">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                  รายละเอียดประจำวัน
+                </div>
+                <h3 className="font-heading text-base font-bold text-stone-950">
+                  {formatThaiFullDate(selectedDate)}
+                </h3>
+              </div>
+              {manageablePlots.length > 0 && (
+                <Button
+                  type="button"
+                  onClick={() => setShowAddModal(true)}
+                  className="min-h-9 px-2.5 py-1.5 text-xs"
+                >
+                  <Plus className="h-3.5 w-3.5 mr-1" />
+                  <span>เพิ่มบันทึกในวันนี้</span>
+                </Button>
+              )}
+            </div>
+
+            {/* พยากรณ์อากาศของวันที่เลือก */}
+            {selectedDayWeather ? (
+              <div
+                className={`rounded-xl border p-2.5 text-xs space-y-1 ${
+                  selectedDayWeather.riskTag === 'HEAVY_RAIN'
+                    ? 'border-sky-300 bg-sky-50 text-sky-950 dark:border-sky-700 dark:bg-sky-950/60 dark:text-sky-100'
+                    : selectedDayWeather.riskTag === 'DROUGHT_RISK'
+                    ? 'border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-100'
+                    : 'border-stone-200 bg-white text-stone-800'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 font-bold">
+                  <span className="inline-flex items-center gap-1.5">
+                    <WeatherMiniIcon type={selectedDayWeather.icon} className="h-4 w-4" />
+                    {selectedDayWeather.label}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Droplets className="h-3.5 w-3.5 text-sky-700" />
+                    {selectedDayWeather.precipitationSum.toFixed(1)} มม. ({selectedDayWeather.precipProbMax}%)
+                  </span>
+                </div>
+                <div className="text-[11px] text-stone-600">
+                  อุณหภูมิ {selectedDayWeather.tempMin}°–{selectedDayWeather.tempMax}°C
+                </div>
+                <p className="text-[11px] leading-relaxed">{selectedDayWeather.advice}</p>
+              </div>
+            ) : showWeatherLayer ? (
+              <div className="rounded-lg border border-stone-200 bg-white p-2.5 text-[11px] text-stone-600">
+                ไม่มีข้อมูลพยากรณ์ล่วงหน้าสำหรับวันนี้ (Open-Meteo แสดงล่วงหน้า 16 วันนับจากวันนี้)
+              </div>
+            ) : null}
+
+            {/* รายการกิจกรรมในวันนี้ */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold text-stone-800">
+                <span>กิจกรรมในวันนี้ ({selectedDayLogs.length})</span>
+                <Link
+                  href="/weather"
+                  className="text-[11px] font-bold text-emerald-900 underline underline-offset-2"
+                >
+                  ดูหน้าพยากรณ์เต็ม
+                </Link>
+              </div>
+
+              {selectedDayLogs.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-stone-300 bg-white p-4 text-center text-xs text-stone-600">
+                  ยังไม่มีบันทึกกิจกรรมในวันนี้
+                </div>
+              ) : (
+                <div className="max-h-[26rem] space-y-2 overflow-y-auto pr-0.5">
+                  {selectedDayLogs.map(({ log, plot }) => {
+                    const canToggle = canManagePlot(activeActor, plot);
+                    return (
+                      <div
+                        key={log.id}
+                        className="rounded-xl border border-stone-200 bg-white p-2.5 text-xs space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2 min-w-0">
+                            {canToggle ? (
+                              <button
+                                type="button"
+                                onClick={() => onToggleLogDone(log.id)}
+                                title={log.done ? 'ทำเสร็จแล้ว (คลิกเพื่อเปลี่ยน)' : 'ยังไม่เสร็จ (คลิกเพื่อทำเครื่องหมายเสร็จ)'}
+                                className="mt-0.5 shrink-0 text-emerald-800 hover:text-emerald-950"
+                              >
+                                {log.done ? (
+                                  <Check className="h-4 w-4 rounded bg-emerald-800 text-white p-0.5" />
+                                ) : (
+                                  <Square className="h-4 w-4 text-amber-700" />
+                                )}
+                              </button>
+                            ) : (
+                              <span
+                                className={`mt-1 h-2.5 w-2.5 rounded-full shrink-0 ${
+                                  log.done ? 'bg-emerald-600' : 'bg-amber-600'
+                                }`}
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <div
+                                className={`font-bold ${
+                                  log.done ? 'line-through text-stone-500' : 'text-stone-950'
+                                }`}
+                              >
+                                {log.title}
+                              </div>
+                              <div className="text-[11px] text-stone-600">
+                                แปลง: <strong className="text-emerald-900">{plot.name}</strong> • โดย{' '}
+                                {log.by || plot.ownerName}
+                              </div>
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              log.done
+                                ? 'bg-emerald-100 text-emerald-900'
+                                : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            {log.done ? 'เสร็จแล้ว' : 'ยังไม่เสร็จ'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-stone-600">
+                          ระยะ: {log.stage}
+                        </div>
+                        {log.note && (
+                          <p className="rounded-lg bg-stone-50 px-2 py-1 text-[11px] text-stone-700">
+                            {log.note}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Modal เพิ่มบันทึกในวันนี้ (ตั้งค่า activityDate = selectedDate อัตโนมัติ) */}
+      {showAddModal && (
+        <div
+          className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/65 p-4"
+          onClick={() => setShowAddModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-stone-200 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div>
+                <h3 className="font-heading text-base font-bold text-stone-950">
+                  เพิ่มบันทึกกิจกรรมในวันนี้
+                </h3>
+                <p className="text-xs font-semibold text-emerald-800">
+                  วันที่บันทึก: {formatThaiFullDate(selectedDate)} ({selectedDate})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="rounded-md p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSubmitQuickAdd} className="space-y-3">
+              <div>
+                <FieldLabel>เลือกแปลงนา</FieldLabel>
+                <select
+                  value={addPlotId}
+                  onChange={(e) => setAddPlotId(e.target.value)}
+                  className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-900"
+                  required
+                >
+                  {manageablePlots.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.ownerName})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <FieldLabel>ระยะการเพาะปลูก</FieldLabel>
+                <select
+                  value={addStage}
+                  onChange={(e) => setAddStage(e.target.value)}
+                  className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-900"
+                >
+                  <option value="ระยะเตรียมดินและเพาะกล้า">ระยะเตรียมดินและเพาะกล้า</option>
+                  <option value="ระยะปักดำ">ระยะปักดำ</option>
+                  <option value="ระยะแตกกอ">ระยะแตกกอ</option>
+                  <option value="ระยะตั้งท้องและออกรวง">ระยะตั้งท้องและออกรวง</option>
+                  <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
+                </select>
+              </div>
+              <div>
+                <FieldLabel>ชื่อกิจกรรม</FieldLabel>
+                <Input
+                  type="text"
+                  value={addTitle}
+                  onChange={(e) => setAddTitle(e.target.value)}
+                  placeholder="เช่น ตรวจระดับน้ำและตัดถอนพันธุ์ปน"
+                  required
+                />
+              </div>
+              <div>
+                <FieldLabel>หมายเหตุเพิ่มเติม</FieldLabel>
+                <Textarea
+                  rows={2}
+                  value={addNote}
+                  onChange={(e) => setAddNote(e.target.value)}
+                  placeholder="รายละเอียดการดูแลแปลงหรือข้อสังเกต..."
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-stone-800">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={addDone}
+                    onChange={(e) => setAddDone(e.target.checked)}
+                    className="h-4 w-4 rounded border-stone-300 text-emerald-800"
+                  />
+                  <span>ทำเสร็จแล้ว</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={addIsPublic}
+                    onChange={(e) => setAddIsPublic(e.target.checked)}
+                    className="h-4 w-4 rounded border-stone-300 text-emerald-800"
+                  />
+                  <span>เปิดเผยให้สมาชิกในกลุ่มดูได้</span>
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowAddModal(false)}
+                >
+                  ยกเลิก
+                </Button>
+                <Button type="submit">บันทึกกิจกรรม</Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

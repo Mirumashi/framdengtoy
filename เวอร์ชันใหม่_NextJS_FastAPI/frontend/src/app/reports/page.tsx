@@ -116,6 +116,7 @@ export default function IssueReportsPage() {
     handleEditIssueDetails,
     handleAddIssueReply,
     handleEscalateIssueToPresident,
+    handleDeleteIssueReport,
   } = useThungLom();
 
   const [issueAudience, setIssueAudience] = useState<IssueTargetAudience>('GROUP_ORG');
@@ -150,6 +151,8 @@ export default function IssueReportsPage() {
   const [replyDraftByIssue, setReplyDraftByIssue] = useState<Record<string, string>>({});
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [selectedIssueIds, setSelectedIssueIds] = useState<string[]>([]);
+  const isExecutiveOrAdmin = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role);
   const [categoryTab, setCategoryTab] = useState<ReportCategoryTab>('ALL');
   const [audienceFilter, setAudienceFilter] = useState<'ALL' | IssueTargetAudience>('ALL');
 
@@ -245,17 +248,21 @@ export default function IssueReportsPage() {
     });
   }, [issueReports, categoryTab, audienceFilter, statusFilter, starredIds]);
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setIssuePhotoUrl(reader.result);
-        setFormError('');
-      }
-    };
-    reader.readAsDataURL(file);
+    const { validateAndReadImageFile } = await import('../../lib/imageValidation');
+    const result = await validateAndReadImageFile(file, {
+      allowedFormats: ['JPEG', 'PNG', 'WEBP'],
+      maxSizeMb: 5,
+    });
+    if (!result.valid || !result.dataUrl) {
+      setFormError(result.error || 'ไฟล์ภาพไม่ถูกต้อง');
+      e.target.value = '';
+      return;
+    }
+    setIssuePhotoUrl(result.dataUrl);
+    setFormError('');
   };
 
   const resetSubmitForm = () => {
@@ -808,6 +815,40 @@ export default function IssueReportsPage() {
             </div>
 
             <div className="space-y-3">
+              {isExecutiveOrAdmin && filteredIssues.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
+                  <label className="inline-flex items-center gap-2 font-bold text-stone-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={
+                        filteredIssues.length > 0 &&
+                        filteredIssues.every((iss) => selectedIssueIds.includes(iss.id))
+                      }
+                      onChange={(e) =>
+                        setSelectedIssueIds(
+                          e.target.checked ? filteredIssues.map((iss) => iss.id) : []
+                        )
+                      }
+                      className="h-4 w-4 accent-emerald-800"
+                    />
+                    <span>เลือกทั้งหมด ({filteredIssues.length} รายการ)</span>
+                  </label>
+                  {selectedIssueIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        for (const id of selectedIssueIds) {
+                          await handleDeleteIssueReport(id);
+                        }
+                        setSelectedIssueIds([]);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-rose-700 px-3 py-1.5 font-bold text-white hover:bg-rose-800"
+                    >
+                      <span>ลบรายการแจ้งปัญหาที่เลือก ({selectedIssueIds.length})</span>
+                    </button>
+                  )}
+                </div>
+              )}
               {filteredIssues.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-8 text-center text-sm text-stone-600">
                   ไม่พบแฟ้มรายการแจ้งปัญหาในหมวดที่เลือก
@@ -855,6 +896,21 @@ export default function IssueReportsPage() {
                     >
                       {/* สันแฟ้ม (Folder Tab Header) — คลิกเพื่อเปิด/ปิดแฟ้ม */}
                       <div className="flex items-start justify-between gap-3 bg-white/90 px-4 py-3.5 border-b border-stone-200/80">
+                        {isExecutiveOrAdmin && (
+                          <input
+                            type="checkbox"
+                            aria-label={`เลือก ${item.issueType}`}
+                            checked={selectedIssueIds.includes(item.id)}
+                            onChange={(e) =>
+                              setSelectedIssueIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, item.id]
+                                  : prev.filter((id) => id !== item.id)
+                              )
+                            }
+                            className="mt-2.5 h-4 w-4 shrink-0 accent-emerald-800"
+                          />
+                        )}
                         <button
                           type="button"
                           onClick={() => toggleFolder(item.id)}
@@ -1109,7 +1165,19 @@ export default function IssueReportsPage() {
                                   }
                                 </span>
                                 <Link
-                                  href={`/?plotId=${item.plotId}`}
+                                  href={(() => {
+                                    const [latStr, lngStr] = (item.plotCoords ?? '')
+                                      .split(',')
+                                      .map((s) => s.trim());
+                                    const hasCoords =
+                                      latStr &&
+                                      lngStr &&
+                                      Number.isFinite(Number(latStr)) &&
+                                      Number.isFinite(Number(lngStr));
+                                    return `/?plotId=${encodeURIComponent(item.plotId)}${
+                                      hasCoords ? `&lat=${latStr}&lng=${lngStr}` : ''
+                                    }#village-gis-map-section`;
+                                  })()}
                                   className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-2.5 py-1 font-bold text-rose-900 hover:bg-rose-100"
                                 >
                                   <MapPin className="h-3.5 w-3.5" />

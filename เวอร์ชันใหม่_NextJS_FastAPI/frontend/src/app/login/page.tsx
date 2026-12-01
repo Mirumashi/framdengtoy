@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import { API_BASE_URL, ActorSession, INITIAL_SESSIONS, UserRole } from '@/types/thunglom';
+import { getSupabaseClient, isSupabaseConfigured } from '@/lib/supabaseClient';
 import { Input, FieldLabel } from '../../components/ui/form-controls';
 import { Button } from '../../components/ui/button';
 
@@ -120,10 +121,35 @@ export default function LoginPage() {
   const [googlePickerOpen, setGooglePickerOpen] = useState<boolean>(false);
   const [googleEmailInput, setGoogleEmailInput] = useState<string>('anuk@thunglom.org');
   const [googleNameInput, setGoogleNameInput] = useState<string>('');
+  const [isGoogleOAuthLoading, setIsGoogleOAuthLoading] = useState<boolean>(false);
 
   // OTP Verification
   const [pendingAccount, setPendingAccount] = useState<StoredAccount | null>(null);
   const [otpCode, setOtpCode] = useState<string>('439201');
+  const [rememberMe, setRememberMe] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const flashRaw = window.sessionStorage.getItem('thunglom_login_flash_notice');
+      if (flashRaw) {
+        window.sessionStorage.removeItem('thunglom_login_flash_notice');
+        const parsed = JSON.parse(flashRaw) as { type?: 'info' | 'error'; text?: string };
+        if (parsed?.text) {
+          setNotice({ type: parsed.type === 'error' ? 'error' : 'info', text: parsed.text });
+          return;
+        }
+      }
+      const params = new URLSearchParams(window.location.search);
+      const queryNotice = params.get('notice');
+      if (queryNotice) {
+        const queryType = params.get('type') === 'error' ? 'error' : 'info';
+        setNotice({ type: queryType, text: queryNotice });
+      }
+    } catch {
+      // ignore invalid flash notice
+    }
+  }, []);
 
   function getAccounts(): StoredAccount[] {
     if (typeof window === 'undefined') return DEFAULT_ACCOUNTS;
@@ -139,8 +165,15 @@ export default function LoginPage() {
 
   function saveSessionAndEnter(session: ActorSession) {
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      if (rememberMe) {
+        window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+      } else {
+        window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+      }
       window.sessionStorage.removeItem('thunglom_explicit_logout');
+      window.sessionStorage.removeItem('thunglom_guest_mode');
     }
     router.push('/');
   }
@@ -166,7 +199,6 @@ export default function LoginPage() {
 
   async function handleLoginSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setNotice(null);
     const identifier = loginEmail.trim();
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
@@ -188,7 +220,7 @@ export default function LoginPage() {
         });
         return;
       }
-      if (res.status === 401) {
+      if (res.status < 500) {
         const err = await res.json().catch(() => ({}));
         setNotice({
           type: 'error',
@@ -300,7 +332,7 @@ export default function LoginPage() {
     setPendingAccount(createdAccount);
     setNotice({
       type: 'info',
-      text: `ส่งรหัสยืนยัน 6 หลักไปยัง ${createdAccount.phone || createdAccount.email} เรียบร้อยแล้ว (รหัสทดสอบ: 439201)`,
+      text: `ลงทะเบียนสำเร็จ! ส่งรหัสยืนยัน 6 หลักไปยัง ${createdAccount.phone || createdAccount.email} แล้ว (รหัสทดสอบ: 439201) — หลังยืนยันแล้ว บัญชีจะต้องรอประธาน รองประธาน หรือแอดมินอนุมัติก่อนเข้าใช้งาน`,
     });
     setAuthView('verify');
   }
@@ -362,6 +394,45 @@ export default function LoginPage() {
     }
   }
 
+  async function handleGoogleButtonClick() {
+    setNotice(null);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('thunglom_oauth_remember_me', rememberMe ? 'true' : 'false');
+    }
+
+    if (!isSupabaseConfigured) {
+      setGooglePickerOpen((p) => !p);
+      return;
+    }
+
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setNotice({ type: 'error', text: 'ไม่สามารถเริ่มต้นตัวเชื่อมต่อ Supabase Auth ได้' });
+      return;
+    }
+
+    setIsGoogleOAuthLoading(true);
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback`,
+          queryParams: { prompt: 'select_account' },
+        },
+      });
+      if (error) {
+        setNotice({ type: 'error', text: error.message || 'ไม่สามารถเชื่อมต่อหน้าล็อกอิน Google ได้' });
+        setIsGoogleOAuthLoading(false);
+      }
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการเชื่อมต่อ Google OAuth',
+      });
+      setIsGoogleOAuthLoading(false);
+    }
+  }
+
   async function handleGoogleLoginSubmit(e: React.FormEvent) {
     e.preventDefault();
     setNotice(null);
@@ -409,13 +480,13 @@ export default function LoginPage() {
       setAuthView('login');
       return;
     }
-    saveSessionAndEnter({
-      userId: pendingAccount.userId,
-      memberId: pendingAccount.memberId,
-      name: pendingAccount.name,
-      role: pendingAccount.role,
-      roleLabel: pendingAccount.roleLabel,
+    setPendingAccount(null);
+    setOtpCode('');
+    setNotice({
+      type: 'info',
+      text: `ยืนยันรหัส OTP สำหรับ "${pendingAccount.name}" สำเร็จแล้ว! กรุณารอประธาน รองประธาน หรือแอดมินอนุมัติบัญชีก่อนเข้าสู่ระบบ`,
     });
+    setAuthView('login');
   }
 
   return (
@@ -517,18 +588,23 @@ export default function LoginPage() {
         {/* Right Column: Login / Register / OTP Card */}
         <div className="lg:col-span-6 flex flex-col justify-center">
           <div className="rounded-xl border border-[#d8dad3] bg-white p-6 sm:p-8 shadow-sm space-y-5">
-            {notice && (
-              <div
-                className={`rounded-lg border px-3.5 py-2.5 text-xs font-medium flex items-start gap-2 ${
-                  notice.type === 'error'
-                    ? 'bg-rose-50 border-rose-200 text-rose-900'
-                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                }`}
-              >
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{notice.text}</span>
-              </div>
-            )}
+            <div className="min-h-[44px] flex items-center">
+              {notice ? (
+                <div
+                  role="alert"
+                  className={`w-full rounded-lg border px-3.5 py-2.5 text-xs font-medium flex items-start gap-2 transition-opacity duration-150 ${
+                    notice.type === 'error'
+                      ? 'bg-rose-50 border-rose-200 text-rose-900'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{notice.text}</span>
+                </div>
+              ) : (
+                <div className="h-[40px] w-full opacity-0 pointer-events-none" aria-hidden="true" />
+              )}
+            </div>
 
             {/* VIEW 1: LOGIN */}
             {authView === 'login' && (
@@ -580,6 +656,20 @@ export default function LoginPage() {
                       className="w-full px-3.5 py-2.5 rounded-lg border border-stone-300 bg-stone-50 focus:bg-white focus:border-emerald-700 focus:outline-none font-medium"
                     />
                   </div>
+                  <label className="flex items-start gap-2 cursor-pointer text-xs text-stone-700 select-none">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded accent-emerald-800 shrink-0"
+                    />
+                    <span>
+                      <strong className="text-stone-900">จดจำการเข้าสู่ระบบ</strong>{' '}
+                      <span className="text-stone-500">
+                        (หากไม่ติ๊ก ระบบจะออกจากระบบอัตโนมัติเมื่อปิดหน้าเว็บ)
+                      </span>
+                    </span>
+                  </label>
                   <Button
                     type="submit"
                     className="w-full"
@@ -592,18 +682,26 @@ export default function LoginPage() {
                 <div className="space-y-2">
                   <button
                     type="button"
-                    onClick={() => setGooglePickerOpen((p) => !p)}
-                    className="w-full py-2.5 px-4 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 font-bold text-xs transition flex items-center justify-center gap-2"
+                    disabled={isGoogleOAuthLoading}
+                    onClick={() => void handleGoogleButtonClick()}
+                    className="w-full py-2.5 px-4 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 font-bold text-xs transition flex items-center justify-center gap-2 disabled:opacity-60"
                   >
                     <Mail className="w-4 h-4 text-rose-600" />
-                    <span>เข้าสู่ระบบด้วยบัญชี Google</span>
+                    <span>
+                      {isGoogleOAuthLoading
+                        ? 'กำลังเชื่อมต่อไปยัง Google...'
+                        : 'เข้าสู่ระบบด้วยบัญชี Google'}
+                    </span>
                   </button>
 
-                  {googlePickerOpen && (
+                  {!isSupabaseConfigured && googlePickerOpen && (
                     <form
                       onSubmit={handleGoogleLoginSubmit}
-                      className="rounded-lg border border-stone-200 bg-stone-50 p-3 space-y-2.5 text-xs"
+                      className="rounded-lg border border-amber-200 bg-stone-50 p-3 space-y-2.5 text-xs"
                     >
+                      <div className="inline-flex items-center rounded-md bg-amber-100 px-2 py-1 text-[11px] font-bold text-amber-900 border border-amber-300">
+                        โหมดทดสอบในเครื่อง (ใส่คีย์ Supabase ใน .env.local เพื่อเปิดหน้าล็อกอิน Google จริง)
+                      </div>
                       <div className="font-bold text-stone-800">
                         เลือก/กรอกอีเมล Google ที่เชื่อมไว้ (สร้างบัญชีให้อัตโนมัติหากเป็นผู้ใช้ใหม่)
                       </div>
@@ -698,20 +796,6 @@ export default function LoginPage() {
                       />
                     </div>
                   </div>
-                  <div>
-                    <FieldLabel>ตำแหน่งในกลุ่ม:</FieldLabel>
-                    <select
-                      value={regRole}
-                      onChange={(e) => setRegRole(e.target.value as UserRole)}
-                      className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-stone-50 font-semibold"
-                    >
-                      <option value="FARMER">เกษตรกรในเครือข่าย</option>
-                      <option value="MEMBER">สมาชิกกลุ่มเมล็ดพันธุ์</option>
-                      <option value="VICE_PRESIDENT">รองประธานกลุ่ม</option>
-                      <option value="PRESIDENT">ประธานกลุ่ม</option>
-                      <option value="ADMIN">แอดมินระบบ</option>
-                    </select>
-                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <FieldLabel>รหัสผ่าน:</FieldLabel>
@@ -734,6 +818,20 @@ export default function LoginPage() {
                       />
                     </div>
                   </div>
+                  <label className="flex items-start gap-2 cursor-pointer text-xs text-stone-700 select-none">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded accent-emerald-800 shrink-0"
+                    />
+                    <span>
+                      <strong className="text-stone-900">จดจำการเข้าสู่ระบบ</strong>{' '}
+                      <span className="text-stone-500">
+                        (หากไม่ติ๊ก ระบบจะออกจากระบบอัตโนมัติเมื่อปิดหน้าเว็บ)
+                      </span>
+                    </span>
+                  </label>
                   <Button
                     type="submit"
                     className="w-full"

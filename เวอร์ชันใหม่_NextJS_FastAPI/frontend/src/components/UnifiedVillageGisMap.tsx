@@ -2,10 +2,13 @@
 
 import { Input } from './ui/form-controls';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useDragControls, useReducedMotion } from 'framer-motion';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Crosshair,
   Edit3,
   Eye,
@@ -16,6 +19,9 @@ import {
   MapPin,
   Maximize2,
   Minimize2,
+  Move,
+  PanelLeft,
+  PanelRight,
   PenTool,
   Plus,
   Redo2,
@@ -84,6 +90,7 @@ interface UnifiedVillageGisMapProps {
   onAddVertexAtLatLng: (point: LatLngTuple) => void;
   onInsertVertexAt: (afterIndex: number, point: LatLngTuple) => void;
   onMoveVertex: (vertexIndex: number, newPoint: LatLngTuple) => void;
+  onMovePlotByDelta?: (dLat: number, dLng: number) => void;
   onDeleteVertexAt: (vertexIndex: number) => void;
   onCreateNewPlotWithPoints: (
     plotName: string,
@@ -99,6 +106,35 @@ interface UnifiedVillageGisMapProps {
 }
 
 type BasemapType = 'google-hybrid' | 'esri-satellite' | 'street';
+
+const avatarSvgCache = new Map<string, string>();
+const serviceSvgCache = new Map<string, string>();
+
+function getCachedOwnerAvatarSvg(initials: string, bgColor: string, accentColor: string): string {
+  const key = `${initials}|${bgColor}|${accentColor}`;
+  let cached = avatarSvgCache.get(key);
+  if (!cached) {
+    cached = createOwnerAvatarSvg(initials, bgColor, accentColor);
+    avatarSvgCache.set(key, cached);
+  }
+  return cached;
+}
+
+function getCachedServicePhotoSvg(
+  color: string,
+  inkColor: string,
+  label: string,
+  name: string,
+  priceRate?: string
+): string {
+  const key = `${color}|${inkColor}|${label}|${name}|${priceRate ?? ''}`;
+  let cached = serviceSvgCache.get(key);
+  if (!cached) {
+    cached = createServicePhotoSvg(color, inkColor, label, name, priceRate ?? '');
+    serviceSvgCache.set(key, cached);
+  }
+  return cached;
+}
 
 export default function UnifiedVillageGisMap({
   mode,
@@ -135,12 +171,14 @@ export default function UnifiedVillageGisMap({
   onAddVertexAtLatLng,
   onInsertVertexAt,
   onMoveVertex,
+  onMovePlotByDelta,
   onDeleteVertexAt,
   onCreateNewPlotWithPoints,
   fullscreenSidePanel,
   mapFloatingPanels,
 }: UnifiedVillageGisMapProps) {
   const { riceVarieties, issueReports, activityLogs } = useThungLom();
+  const mapWrapperRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
@@ -150,20 +188,26 @@ export default function UnifiedVillageGisMap({
   const draftLayerRef = useRef<L.LayerGroup | null>(null);
 
   const [basemap, setBasemap] = useState<BasemapType>('google-hybrid');
+  const [currentZoom, setCurrentZoom] = useState<number>(15);
   const [movingPinId, setMovingPinId] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const [isFullscreenSideOpen, setIsFullscreenSideOpen] = useState<boolean>(true);
   const [isFloatingMinimized, setIsFloatingMinimized] = useState<boolean>(true);
+  const [inspectorSide, setInspectorSide] = useState<'left' | 'right'>('right');
   const [activeFloatingTab, setActiveFloatingTab] = useState<'tools' | 'plots' | 'services'>('tools');
-  const [floatingPos, setFloatingPos] = useState<{ x: number; y: number }>({ x: 56, y: 12 });
-  const dragOriginRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const [isDrawNewPlotMode, setIsDrawNewPlotMode] = useState<boolean>(false);
+  const [isDrawBarFolded, setIsDrawBarFolded] = useState<boolean>(false);
+  const [isDrawFormOpen, setIsDrawFormOpen] = useState<boolean>(false);
   const [isMapPinsLocked, setIsMapPinsLocked] = useState<boolean>(false);
+  const [isMoveWholePlot, setIsMoveWholePlot] = useState<boolean>(false);
   const [isFreehandDraw, setIsFreehandDraw] = useState<boolean>(false);
   const isFreehandDrawingRef = useRef<boolean>(false);
   const [draftPlotPoints, setDraftPlotPoints] = useState<LatLngTuple[]>([]);
   const [draftPlotName, setDraftPlotName] = useState<string>('');
   const [draftVariety, setDraftVariety] = useState<string>('KDML105');
+
+  const prefersReducedMotion = useReducedMotion();
+  const inspectorDragControls = useDragControls();
+  const drawBarDragControls = useDragControls();
 
   const draftArea = useMemo(() => calculatePolygonAreaThai(draftPlotPoints), [draftPlotPoints]);
   const liveMeasuredArea = useMemo(
@@ -228,6 +272,7 @@ export default function UnifiedVillageGisMap({
     onAddVertexAtLatLng,
     onInsertVertexAt,
     onMoveVertex,
+    onMovePlotByDelta,
     onDeleteVertexAt,
     onUndoPin,
     onRedoPin,
@@ -256,6 +301,7 @@ export default function UnifiedVillageGisMap({
       onAddVertexAtLatLng,
       onInsertVertexAt,
       onMoveVertex,
+      onMovePlotByDelta,
       onDeleteVertexAt,
       onUndoPin,
       onRedoPin,
@@ -287,15 +333,25 @@ export default function UnifiedVillageGisMap({
     onRedoPin,
   ]);
 
-  // คีย์ลัด Ctrl+Z ย้อนหมุด / Ctrl+Y หรือ Ctrl+Shift+Z ทำซ้ำ (เว้นตอนพิมพ์ในช่องข้อความ)
+  // คีย์ลัด Ctrl+Z ย้อนหมุด / Ctrl+Y หรือ Ctrl+Shift+Z ทำซ้ำ / Esc ย่อแมพหรือพับแถบวาด (เว้นตอนพิมพ์ในช่องข้อความ)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
         return;
       }
+
+      if (e.key === 'Escape') {
+        if (stateRef.current.isDrawNewPlotMode) {
+          setIsDrawBarFolded((prev) => !prev);
+          return;
+        }
+        setIsFullscreen(false);
+        return;
+      }
+
+      if (!(e.ctrlKey || e.metaKey)) return;
 
       const key = e.key.toLowerCase();
       const st = stateRef.current;
@@ -321,7 +377,7 @@ export default function UnifiedVillageGisMap({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // 1. สร้างแผนที่ Leaflet จริง
+  // 1. สร้างแผนที่ Leaflet จริง (เปิด preferCanvas + หน่วง ResizeObserver ด้วย rAF ลดอาการกระตุก)
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -330,6 +386,7 @@ export default function UnifiedVillageGisMap({
       zoom: 15,
       maxZoom: 21,
       zoomControl: true,
+      preferCanvas: true,
     });
 
     plotsLayerRef.current = L.layerGroup().addTo(map);
@@ -370,11 +427,26 @@ export default function UnifiedVillageGisMap({
     });
 
     mapRef.current = map;
+    if (
+      flyToTarget &&
+      Number.isFinite(flyToTarget.lat) &&
+      Number.isFinite(flyToTarget.lng)
+    ) {
+      map.setView([flyToTarget.lat, flyToTarget.lng], 16);
+    }
+    map.on('zoomend', () => {
+      setCurrentZoom(map.getZoom());
+    });
 
+    let resizeRafId: number | null = null;
     const ro = new ResizeObserver(() => {
-      if (mapRef.current) {
-        mapRef.current.invalidateSize({ animate: false });
-      }
+      if (resizeRafId !== null) return;
+      resizeRafId = window.requestAnimationFrame(() => {
+        resizeRafId = null;
+        if (mapRef.current) {
+          mapRef.current.invalidateSize({ animate: false });
+        }
+      });
     });
     ro.observe(containerRef.current);
 
@@ -384,6 +456,9 @@ export default function UnifiedVillageGisMap({
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      if (resizeRafId !== null) {
+        window.cancelAnimationFrame(resizeRafId);
+      }
       ro.disconnect();
       map.remove();
       mapRef.current = null;
@@ -536,7 +611,7 @@ export default function UnifiedVillageGisMap({
       const shortName = plot.ownerName.replace(/^(นาย|นางสาว|นาง)/, '').split(' ')[0];
       const avatarSrc =
         plot.profilePhoto ||
-        createOwnerAvatarSvg(shortName.slice(0, 2), plot.color || '#1b5e20', '#2e7d32');
+        getCachedOwnerAvatarSvg(shortName.slice(0, 2), plot.color || '#1b5e20', '#2e7d32');
 
       const redAlertDotHtml = hasActiveAlert
         ? `<span title="มีแจ้งปัญหา/ขอความช่วยเหลือ" style="position:absolute;top:-3px;right:-3px;width:14px;height:14px;border-radius:999px;background:#ef4444;border:2.5px solid #ffffff;box-shadow:0 0 0 4px rgba(239,68,68,0.42);"></span>`
@@ -657,6 +732,7 @@ export default function UnifiedVillageGisMap({
     issueReports,
     activityLogs,
     isDrawNewPlotMode,
+    isMoveWholePlot,
   ]);
 
   // เลื่อนแผนที่ไปยังแปลงนาที่เลือกอัตโนมัติ (เช่น เมื่อกดดูแปลงนาจากหน้าบันทึกหรือแจ้งปัญหา)
@@ -691,9 +767,12 @@ export default function UnifiedVillageGisMap({
       const isPending = pin.approvalStatus === 'PENDING';
       const serviceImg =
         pin.photoUrl ||
-        createServicePhotoSvg(meta.color, '#1c241e', meta.label, pin.name, pin.priceRate);
+        getCachedServicePhotoSvg(meta.color, '#1c241e', meta.label, pin.name, pin.priceRate);
 
-      // จุดวงกลมแยกสีตามประเภทบริการ + ไอคอนกลางวง (มีขนาด iconSize จริงเพื่อให้คลิกและโฮเวอร์แม่นยำ 100%)
+      const canEditPin = canEditServicePin(activeActor, pin);
+      const isZoomedInCard = currentZoom >= 17 && !isMovingThisPin;
+
+      // เมื่อซูมใกล้ (>= 17) แสดงการ์ดรูปภาพ + ชื่อ + ราคาบนแผนที่ทันที; ถ้าซูมไกลแสดงจุดวงกลม
       const size = isMovingThisPin ? 44 : isSelected ? 40 : 34;
       const ring = isMovingThisPin
         ? '4px solid #38bdf8'
@@ -702,37 +781,58 @@ export default function UnifiedVillageGisMap({
         : isPending
         ? '3px dashed #f59e0b'
         : '2.5px solid #ffffff';
-      const serviceIcon = L.divIcon({
-        className: 'thunglom-service-dot-pin',
-        html: `<div style="position:relative;width:${size}px;height:${size}px;cursor:pointer;">
-          <div style="width:${size}px;height:${size}px;border-radius:9999px;background:${
-            meta.color
-          };opacity:${
-            isPending ? 0.85 : 1
-          };border:${ring};box-shadow:0 3px 10px rgba(0,0,0,0.48);display:flex;align-items:center;justify-content:center;box-sizing:border-box;">
-            <svg viewBox="0 0 24 24" width="${Math.round(size * 0.54)}" height="${Math.round(
-          size * 0.54
-        )}" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${
-          meta.svgPath
-        }</svg>
-          </div>
-          ${
-            isPending
-              ? `<div style="position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:2px;background:#fffbeb;color:#92400e;border:1.5px solid #f59e0b;border-radius:999px;padding:0 6px;font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,0.25);">รอตรวจสอบ</div>`
-              : `<div style="position:absolute;right:-2px;top:-2px;width:13px;height:13px;border-radius:999px;background:#16a34a;border:2px solid #ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.3);"></div>`
-          }
-        </div>`,
-        iconSize: [size, size],
-        iconAnchor: [Math.round(size / 2), Math.round(size / 2)],
-      });
 
-      const canEditPin = canEditServicePin(activeActor, pin);
+      const serviceIcon = isZoomedInCard
+        ? L.divIcon({
+            className: 'thunglom-service-zoom-card',
+            html: `<div style="width:152px;border-radius:10px;overflow:hidden;background:#141514;color:#ededed;border:${
+              isSelected ? '2px solid #fde047' : '1.5px solid rgba(255,255,255,0.28)'
+            };box-shadow:0 6px 18px rgba(0,0,0,0.5);cursor:pointer;font-family:sans-serif;">
+              <div style="position:relative;height:68px;width:100%;background:#1c1e1c;">
+                <img src="${serviceImg}" alt="${pin.name}" style="width:100%;height:100%;object-fit:cover;display:block;" />
+                <span style="position:absolute;top:4px;left:4px;padding:1px 6px;border-radius:999px;background:${meta.color};color:#ffffff;font-size:9.5px;font-weight:700;">${meta.shortLabel}</span>
+              </div>
+              <div style="padding:5px 7px;line-height:1.25;">
+                <div style="font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${pin.name}</div>
+                <div style="font-size:10px;font-weight:700;color:#e2b978;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;">${pin.priceRate}</div>
+              </div>
+            </div>`,
+            iconSize: [152, 108],
+            iconAnchor: [76, 54],
+          })
+        : L.divIcon({
+            className: 'thunglom-service-dot-pin',
+            html: `<div style="position:relative;width:${size}px;height:${size}px;cursor:${
+              mode === 'PIN_SERVICE' && canEditPin ? 'grab' : 'pointer'
+            };">
+              <div style="width:${size}px;height:${size}px;border-radius:9999px;background:${
+                meta.color
+              };opacity:${
+                isPending ? 0.85 : 1
+              };border:${ring};box-shadow:0 3px 10px rgba(0,0,0,0.48);display:flex;align-items:center;justify-content:center;box-sizing:border-box;">
+                <svg viewBox="0 0 24 24" width="${Math.round(size * 0.54)}" height="${Math.round(
+              size * 0.54
+            )}" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${
+              meta.svgPath
+            }</svg>
+              </div>
+              ${
+                isPending
+                  ? `<div style="position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:2px;background:#fffbeb;color:#92400e;border:1.5px solid #f59e0b;border-radius:999px;padding:0 6px;font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,0.25);">รอตรวจสอบ</div>`
+                  : `<div style="position:absolute;right:-2px;top:-2px;width:13px;height:13px;border-radius:999px;background:#16a34a;border:2px solid #ffffff;box-shadow:0 1px 3px rgba(0,0,0,0.3);"></div>`
+              }
+            </div>`,
+            iconSize: [size, size],
+            iconAnchor: [Math.round(size / 2), Math.round(size / 2)],
+          });
+
+      const isDraggablePin = isMovingThisPin || (mode === 'PIN_SERVICE' && canEditPin);
       const marker = L.marker([pin.lat, pin.lng], {
         icon: serviceIcon,
-        draggable: isMovingThisPin,
+        draggable: isDraggablePin,
         zIndexOffset: isMovingThisPin ? 900 : isSelected ? 600 : isPending ? 300 : 100,
       });
-      if (isMovingThisPin) {
+      if (isDraggablePin) {
         marker.on('dragend', () => {
           const pos = marker.getLatLng();
           stateRef.current.onMovePin?.(
@@ -740,7 +840,7 @@ export default function UnifiedVillageGisMap({
             Number(pos.lat.toFixed(6)),
             Number(pos.lng.toFixed(6))
           );
-          setMovingPinId(null);
+          if (isMovingThisPin) setMovingPinId(null);
         });
       }
       marker.bindTooltip(
@@ -877,7 +977,7 @@ export default function UnifiedVillageGisMap({
       });
       marker.addTo(layer);
     });
-  }, [visibleServicePins, selectedPinId, movingPinId, canApprovePins, activeActor]);
+  }, [visibleServicePins, selectedPinId, movingPinId, canApprovePins, activeActor, currentZoom, mode]);
 
   // 5. หมุดแก้ไขขอบเขตแปลงนา (โหมด MEASURE_PLOT) หรือ "จุดวงๆ ก่อนปักหมุดบริการ" (โหมด PIN_SERVICE)
   useEffect(() => {
@@ -933,6 +1033,26 @@ export default function UnifiedVillageGisMap({
     if (isDrawNewPlotMode) return;
 
     const pts = selectedPlot.points;
+    if (isMoveWholePlot && hasEditPermission && !isMapPinsLocked && pts.length >= 3) {
+      const bounds = L.latLngBounds(pts as L.LatLngExpression[]);
+      const center = bounds.getCenter();
+      const moveIcon = L.divIcon({
+        className: 'thunglom-whole-plot-handle',
+        html: `<div style="padding:4px 10px;border-radius:999px;background:#1b5e20;color:#ffffff;border:2px solid #ffffff;font-size:11px;font-weight:700;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.45);cursor:grab;display:flex;align-items:center;gap:4px;">✥ ลากย้ายทั้งแปลง</div>`,
+        iconSize: [124, 28],
+        iconAnchor: [62, 14],
+      });
+      const moveMarker = L.marker(center, { icon: moveIcon, draggable: true, zIndexOffset: 900 });
+      moveMarker.on('dragend', () => {
+        const nextPos = moveMarker.getLatLng();
+        const dLat = Number((nextPos.lat - center.lat).toFixed(6));
+        const dLng = Number((nextPos.lng - center.lng).toFixed(6));
+        if (dLat !== 0 || dLng !== 0) {
+          stateRef.current.onMovePlotByDelta?.(dLat, dLng);
+        }
+      });
+      moveMarker.addTo(layer);
+    }
     const canDragVertices = hasEditPermission && !isMapPinsLocked;
     pts.forEach((pt, idx) => {
       const pinBg = canDragVertices
@@ -1197,88 +1317,10 @@ export default function UnifiedVillageGisMap({
     <div
       className={
         isFullscreen
-          ? 'fixed inset-0 z-[1200] flex flex-col gap-2 bg-stone-950 p-2 sm:p-3'
+          ? 'fixed inset-0 z-[1200] flex flex-col gap-2 bg-[var(--surface-paper)] p-2 sm:p-3'
           : 'space-y-3'
       }
     >
-      {/* ฟอร์มวาดแปลงนาใหม่สด */}
-      {isDrawNewPlotMode && (
-        <form
-          onSubmit={handleSaveDraftPlot}
-          className="rounded-lg border-2 border-amber-500 bg-amber-50 p-3 text-xs space-y-2.5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold text-amber-900">
-              แตะมุมแปลงนาบนแผนที่ดาวเทียม — ปักแล้ว {draftPlotPoints.length} จุด
-              {draftPlotPoints.length >= 3
-                ? ` • ${draftArea.rai} ไร่ ${draftArea.ngan} งาน ${draftArea.wah} ตร.ว.`
-                : ' (อย่างน้อย 3 จุด)'}
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setIsFreehandDraw((p) => !p)}
-                className={`inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded border px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-bold transition ${
-                  isFreehandDraw
-                    ? 'border-emerald-700 bg-emerald-800 text-white'
-                    : 'border-amber-400 bg-white text-amber-900 hover:bg-amber-100'
-                }`}
-              >
-                <PenTool className="h-3 w-3" />
-                <span>{isFreehandDraw ? 'ลากตามลูกศร (เปิดอยู่)' : 'ลากตามลูกศร'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={draftPlotPoints.length === 0}
-                onClick={() => setDraftPlotPoints((prev) => prev.slice(0, -1))}
-                className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded border border-amber-400 bg-white px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-bold text-amber-900 disabled:opacity-40"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>ย้อน 1 จุด</span>
-              </button>
-              <button
-                type="button"
-                disabled={draftPlotPoints.length === 0}
-                onClick={() => setDraftPlotPoints([])}
-                className="inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded border border-rose-300 bg-white px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-bold text-rose-700 disabled:opacity-40"
-              >
-                <Trash2 className="h-3 w-3" />
-                <span>ล้างจุด</span>
-              </button>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-            <Input density="compact"
-              type="text"
-              required
-              value={draftPlotName}
-              onChange={(e) => setDraftPlotName(e.target.value)}
-              placeholder="ตั้งชื่อแปลงนาใหม่..."
-              className="rounded-md border border-amber-400 bg-white px-2.5 py-1.5 text-xs sm:col-span-6"
-            />
-            <select
-              value={draftVariety}
-              onChange={(e) => setDraftVariety(e.target.value)}
-              className="rounded-md border border-amber-400 bg-white px-2.5 py-1.5 text-xs sm:col-span-3"
-            >
-              {riceVarieties.map((v) => (
-                <option key={v.code} value={v.code}>
-                  {v.nameTh}
-                </option>
-              ))}
-            </select>
-            <button
-              type="submit"
-              disabled={draftPlotPoints.length < 3 || !draftPlotName.trim()}
-              className="inline-flex items-center justify-center gap-1 rounded-md bg-emerald-800 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-900 disabled:opacity-40 sm:col-span-3"
-            >
-              <Check className="h-3.5 w-3.5" />
-              <span>บันทึกแปลงนา</span>
-            </button>
-          </div>
-        </form>
-      )}
-
       {movingPinId && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-xs text-sky-950">
           <span className="font-bold">
@@ -1309,10 +1351,11 @@ export default function UnifiedVillageGisMap({
         </div>
       )}
 
-      {/* แผนที่ดาวเทียมจริงรวมแปลงนา + รูปโปรไฟล์ + หมุดรูปบริการ (+ แผงข้อมูลข้างจอเมื่อขยายแมพใหญ่) */}
-      <div className={isFullscreen ? 'flex flex-1 min-h-0 gap-3' : ''}>
+      {/* แผนที่ดาวเทียมจริงรวมแปลงนา + รูปโปรไฟล์ + หมุดรูปบริการ + แผ่นพับพับ/กางและลากย้ายได้ */}
+      <div className={isFullscreen ? 'flex flex-1 min-h-0' : ''}>
       <div
-        className={`relative isolate z-0 overflow-hidden rounded-xl border border-stone-200 shadow-inner ${
+        ref={mapWrapperRef}
+        className={`relative isolate z-0 overflow-hidden rounded-xl border border-[var(--border-hairline)] shadow-sm ${
           isFullscreen ? 'flex-1 min-h-0' : ''
         }`}
       >
@@ -1327,33 +1370,179 @@ export default function UnifiedVillageGisMap({
           aria-label="แผนที่ดาวเทียมรวมแปลงนาและพิกัดบริการชุมชนบ้านทุ่งล้อม ม.9"
         />
 
-        {/* เส้นกากบาทเล็งพิกัดกึ่งกลางแผนที่ (แสดงเฉพาะตอนอยู่ในโหมดปักหมุดหรือวัดแปลงที่ไม่ได้ล็อก) */}
-        {/* เส้นกากบาทเล็งพิกัดกึ่งกลางแผนที่ (ช่วยเล็งจุดที่จะปักหมุดทุกโหมด) */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute left-1/2 top-1/2 z-[390] -translate-x-1/2 -translate-y-1/2"
-        >
-          <div className="relative h-9 w-9">
-            <span className="absolute left-1/2 top-0 h-3 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_3px_rgba(0,0,0,0.9)]" />
-            <span className="absolute left-1/2 bottom-0 h-3 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_3px_rgba(0,0,0,0.9)]" />
-            <span className="absolute top-1/2 left-0 h-0.5 w-3 -translate-y-1/2 bg-white shadow-[0_0_3px_rgba(0,0,0,0.9)]" />
-            <span className="absolute top-1/2 right-0 h-0.5 w-3 -translate-y-1/2 bg-white shadow-[0_0_3px_rgba(0,0,0,0.9)]" />
-            <span className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-300 ring-1 ring-black/60" />
-          </div>
-        </div>
-
-        {/* ป้ายคำนวณพื้นที่แปลงนาสดบนแผนที่ (สไตล์แอป LING) */}
-        {mode === 'MEASURE_PLOT' && (
-          <div className="pointer-events-none absolute left-2.5 top-16 sm:left-12 sm:top-2.5 z-[400] rounded-lg border border-emerald-300 bg-white/95 px-2.5 py-1.5 text-[11px] shadow-sm backdrop-blur-xs">
-            <div className="font-bold text-emerald-950">
-              {isDrawNewPlotMode
-                ? `วาดใหม่: ${draftArea.rai} ไร่ ${draftArea.ngan} งาน ${draftArea.wah} ตร.ว.`
-                : `คำนวณสด: ${liveMeasuredArea.rai} ไร่ ${liveMeasuredArea.ngan} งาน ${liveMeasuredArea.wah} ตร.ว.`}
+        {/* เส้นกากบาทเล็งพิกัดกึ่งกลางแผนที่ (แสดงเฉพาะโหมดปักหมุด วัดแปลง หรือย้ายหมุด) */}
+        {(mode !== 'VIEW' || Boolean(movingPinId)) && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-1/2 z-[390] -translate-x-1/2 -translate-y-1/2"
+          >
+            <div className="relative h-9 w-9">
+              <span className="absolute left-1/2 top-0 h-3 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_3px_rgba(0,0,0,0.9)]" />
+              <span className="absolute left-1/2 bottom-0 h-3 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_3px_rgba(0,0,0,0.9)]" />
+              <span className="absolute top-1/2 left-0 h-0.5 w-3 -translate-y-1/2 bg-white shadow-[0_0_3px_rgba(0,0,0,0.9)]" />
+              <span className="absolute top-1/2 right-0 h-0.5 w-3 -translate-y-1/2 bg-white shadow-[0_0_3px_rgba(0,0,0,0.9)]" />
+              <span className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-300 ring-1 ring-black/60" />
             </div>
-            <div className="text-[10px] font-semibold text-stone-600">
-              {isDrawNewPlotMode
-                ? `${draftArea.decimalRai.toFixed(2)} ไร่ · ${Math.round(draftArea.areaSqm).toLocaleString()} ตร.ม.`
-                : `${liveMeasuredArea.decimalRai.toFixed(2)} ไร่ · ${Math.round(liveMeasuredArea.areaSqm).toLocaleString()} ตร.ม.`}
+          </div>
+        )}
+
+        {/* แผ่นพับวาดแปลงนาใหม่ (ลอยบนแผนที่ พับ/กางและลากย้ายหลบจุดมุมได้ ไม่ดันแผนที่) */}
+        <AnimatePresence>
+          {isDrawNewPlotMode && (
+            <motion.form
+              key="floating-draw-bar"
+              drag
+              dragControls={drawBarDragControls}
+              dragListener={false}
+              dragConstraints={mapWrapperRef}
+              dragMomentum={false}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: -8, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.98 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              onSubmit={handleSaveDraftPlot}
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              className="absolute left-2.5 right-2.5 top-14 sm:left-12 sm:right-auto z-[660] sm:w-[460px] sm:max-w-[calc(100%-4rem)] rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] text-xs shadow-lg"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2">
+                <div
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    drawBarDragControls.start(e);
+                  }}
+                  className="inline-flex min-w-0 flex-1 touch-none cursor-grab active:cursor-grabbing items-center gap-2 select-none"
+                  title="ลากย้ายแถบวาดแปลงนา"
+                >
+                  <GripHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+                  <span className="truncate font-semibold text-[var(--ink-primary)] tabular-nums">
+                    ปักแล้ว {draftPlotPoints.length}/3 จุด
+                    {draftPlotPoints.length >= 3
+                      ? ` (${draftArea.rai} ไร่ ${draftArea.ngan} งาน ${draftArea.wah} ตร.ว.)`
+                      : ''}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsFreehandDraw((p) => !p)}
+                    className={`inline-flex min-h-[32px] items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                      isFreehandDraw
+                        ? 'border-[var(--accent-paddy)] bg-[var(--accent-paddy)] text-white'
+                        : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--ink-primary)] hover:bg-[var(--surface-hover)]'
+                    }`}
+                  >
+                    <PenTool className="h-3 w-3" />
+                    <span>{isFreehandDraw ? 'ลากอิสระ (เปิด)' : 'ลากตามลูกศร'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={draftPlotPoints.length === 0}
+                    onClick={() => setDraftPlotPoints((prev) => prev.slice(0, -1))}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-hover)] disabled:border-[var(--disabled-border)] disabled:bg-[var(--disabled-bg)] disabled:text-[var(--disabled-ink)] disabled:cursor-not-allowed"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>ย้อน 1 จุด</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={draftPlotPoints.length === 0}
+                    onClick={() => setDraftPlotPoints([])}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 transition-colors hover:bg-rose-50 dark:hover:bg-rose-950/30 disabled:border-[var(--disabled-border)] disabled:bg-[var(--disabled-bg)] disabled:text-[var(--disabled-ink)] disabled:cursor-not-allowed"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>ล้างจุด</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsDrawBarFolded((p) => !p)}
+                    title={isDrawBarFolded ? 'กางช่องตั้งชื่อแปลง' : 'พับช่องตั้งชื่อแปลง'}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+                  >
+                    {isDrawBarFolded ? (
+                      <>
+                        <span>กาง</span>
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      </>
+                    ) : (
+                      <>
+                        <span>พับ</span>
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <AnimatePresence initial={false}>
+                {!isDrawBarFolded && (isDrawFormOpen || draftPlotPoints.length >= 3) && (
+                  <motion.div
+                    key="draw-form-body"
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    className="grid grid-cols-1 gap-2 border-t border-[var(--border-hairline)] px-2.5 py-2 sm:grid-cols-12"
+                  >
+                    <Input
+                      density="compact"
+                      type="text"
+                      required
+                      value={draftPlotName}
+                      onChange={(e) => setDraftPlotName(e.target.value)}
+                      placeholder="ตั้งชื่อแปลงนาใหม่..."
+                      className="rounded-md border border-[var(--border-hairline)] bg-[var(--surface-paper)] px-2.5 py-1.5 text-xs sm:col-span-5"
+                    />
+                    <select
+                      value={draftVariety}
+                      onChange={(e) => setDraftVariety(e.target.value)}
+                      className="rounded-md border border-[var(--border-hairline)] bg-[var(--surface-paper)] px-2.5 py-1.5 text-xs sm:col-span-4"
+                    >
+                      {riceVarieties.map((v) => (
+                        <option key={v.code} value={v.code}>
+                          {v.nameTh}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={draftPlotPoints.length < 3 || !draftPlotName.trim()}
+                      className="inline-flex items-center justify-center gap-1 rounded-md bg-[var(--accent-paddy)] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[var(--accent-paddy-hover)] disabled:border disabled:border-[var(--disabled-border)] disabled:bg-[var(--disabled-bg)] disabled:text-[var(--disabled-ink)] disabled:cursor-not-allowed sm:col-span-3"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      <span>บันทึกแปลงนา</span>
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {!isDrawBarFolded && !isDrawFormOpen && draftPlotPoints.length < 3 && (
+                <div className="flex items-center justify-between border-t border-[var(--border-hairline)] px-2.5 py-1.5 text-[11px] text-[var(--ink-muted)]">
+                  <span>แตะมุมแปลงบนแผนที่อย่างน้อย 3 จุด แล้วช่องบันทึกจะเปิดให้อัตโนมัติ</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsDrawFormOpen(true)}
+                    className="font-semibold text-[var(--ink-secondary)] underline-offset-2 hover:underline"
+                  >
+                    ตั้งชื่อล่วงหน้า
+                  </button>
+                </div>
+              )}
+            </motion.form>
+          )}
+        </AnimatePresence>
+
+        {/* ป้ายคำนวณพื้นที่แปลงนาสดบนแผนที่ */}
+        {mode === 'MEASURE_PLOT' && !isDrawNewPlotMode && (
+          <div className="pointer-events-none absolute left-2.5 top-16 sm:left-12 sm:top-2.5 z-[400] rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] px-2.5 py-1.5 text-[11px] shadow-sm">
+            <div className="font-bold text-[var(--ink-primary)] tabular-nums">
+              คำนวณสด: {liveMeasuredArea.rai} ไร่ {liveMeasuredArea.ngan} งาน {liveMeasuredArea.wah} ตร.ว.
+            </div>
+            <div className="text-[11px] font-medium text-[var(--ink-secondary)] tabular-nums">
+              {liveMeasuredArea.decimalRai.toFixed(2)} ไร่ · {Math.round(liveMeasuredArea.areaSqm).toLocaleString()} ตร.ม.
             </div>
           </div>
         )}
@@ -1366,14 +1555,14 @@ export default function UnifiedVillageGisMap({
           onTouchStart={(e) => e.stopPropagation()}
           className="absolute right-2.5 top-2.5 z-[650] flex flex-wrap items-center justify-end gap-1.5"
         >
-          <div className="inline-flex rounded-lg border border-stone-300 bg-white/95 p-0.5 shadow-sm">
+          <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] p-0.5 shadow-sm">
             <button
               type="button"
               onClick={() => setBasemap('google-hybrid')}
-              className={`inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded-md px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-bold transition ${
+              className={`inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded-md px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-bold transition-colors ${
                 basemap === 'google-hybrid'
-                  ? 'bg-emerald-800 text-white'
-                  : 'text-stone-700 hover:bg-stone-100'
+                  ? 'bg-[var(--accent-paddy)] text-white'
+                  : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
               }`}
             >
               <Satellite className="h-3.5 w-3.5" />
@@ -1382,10 +1571,10 @@ export default function UnifiedVillageGisMap({
             <button
               type="button"
               onClick={() => setBasemap('esri-satellite')}
-              className={`inline-flex min-h-[44px] sm:min-h-0 items-center rounded-md px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-semibold transition ${
+              className={`inline-flex min-h-[44px] sm:min-h-0 items-center rounded-md px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-semibold transition-colors ${
                 basemap === 'esri-satellite'
-                  ? 'bg-emerald-800 text-white'
-                  : 'text-stone-700 hover:bg-stone-100'
+                  ? 'bg-[var(--accent-paddy)] text-white'
+                  : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
               }`}
             >
               <span className="hidden sm:inline">ดาวเทียมล้วน</span>
@@ -1394,10 +1583,10 @@ export default function UnifiedVillageGisMap({
             <button
               type="button"
               onClick={() => setBasemap('street')}
-              className={`inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded-md px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-semibold transition ${
+              className={`inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded-md px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-semibold transition-colors ${
                 basemap === 'street'
-                  ? 'bg-emerald-800 text-white'
-                  : 'text-stone-700 hover:bg-stone-100'
+                  ? 'bg-[var(--accent-paddy)] text-white'
+                  : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
               }`}
             >
               <MapIcon className="h-3.5 w-3.5" />
@@ -1405,24 +1594,14 @@ export default function UnifiedVillageGisMap({
             </button>
           </div>
 
-          {isFullscreen && fullscreenSidePanel && (
-            <button
-              type="button"
-              onClick={() => setIsFullscreenSideOpen((p) => !p)}
-              className="hidden lg:inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white/95 px-2.5 py-1.5 text-[11px] font-bold text-stone-800 shadow-sm hover:bg-stone-100"
-            >
-              <span>{isFullscreenSideOpen ? 'ซ่อนแผงข้าง' : 'แสดงแผงข้อมูล'}</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => setIsFullscreen((prev) => !prev)}
-            title={isFullscreen ? 'ย่อแผนที่กลับขนาดปกติ' : 'เปิดโหมดแผนที่ใหญ่เต็มจอ'}
-            className={`inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded-lg border px-3 py-2 sm:px-2.5 sm:py-1.5 text-[11px] font-bold shadow-sm transition ${
+            title={isFullscreen ? 'ย่อแผนที่กลับขนาดปกติ (Esc)' : 'เปิดโหมดแผนที่ใหญ่เต็มจอ'}
+            className={`inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded-lg border px-3 py-2 sm:px-2.5 sm:py-1.5 text-[11px] font-bold shadow-sm transition-colors ${
               isFullscreen
-                ? 'border-rose-300 bg-rose-600 text-white hover:bg-rose-700'
-                : 'border-emerald-300 bg-emerald-800 text-white hover:bg-emerald-900'
+                ? 'border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]'
+                : 'border-[var(--accent-paddy)] bg-[var(--accent-paddy)] text-white hover:bg-[var(--accent-paddy-hover)]'
             }`}
           >
             {isFullscreen ? (
@@ -1439,63 +1618,64 @@ export default function UnifiedVillageGisMap({
           </button>
         </div>
 
-        {/* แถบเครื่องมือและข้อมูลลอยลากย้ายได้ & พับได้ (แสดงบนแผนที่ทั้งโหมดปกติและแมพใหญ่) */}
-        {(isFullscreen || mapFloatingPanels) && (
-          <div
+        {/* แผ่นพับข้อมูลและเครื่องมือบนแผนที่ (แสดงเฉพาะโหมดแมพใหญ่ พับ/กางได้ ลากย้ายได้ และ Snap ซ้าย-ขวาได้) */}
+        {isFullscreen && (
+          <motion.div
+            key={inspectorSide}
+            drag
+            dragControls={inspectorDragControls}
+            dragListener={false}
+            dragConstraints={mapWrapperRef}
+            dragMomentum={false}
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             onTouchStart={(e) => e.stopPropagation()}
-            style={{ left: `${floatingPos.x}px`, top: `${floatingPos.y}px` }}
-            className={`absolute z-[450] rounded-xl border border-stone-300 bg-white/95 shadow-lg backdrop-blur-sm select-none ${
+            className={`absolute z-[670] flex flex-col overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] shadow-lg select-none ${
+              inspectorSide === 'right' ? 'right-2.5 top-14' : 'left-2.5 top-14 sm:left-12'
+            } ${
               isFloatingMinimized
-                ? 'w-auto max-w-[calc(100%-4.25rem)]'
-                : 'w-[340px] sm:w-[390px] max-w-[calc(100%-1.25rem)]'
+                ? 'w-[240px] sm:w-[260px]'
+                : mode !== 'VIEW'
+                  ? 'w-[calc(100%-1.25rem)] sm:w-[340px] max-h-[calc(100%-8.75rem)]'
+                  : 'w-[calc(100%-1.25rem)] sm:w-[340px] max-h-[calc(100%-6.5rem)]'
             }`}
           >
             <div
               onPointerDown={(e) => {
                 if (e.button !== 0 && e.pointerType === 'mouse') return;
                 e.stopPropagation();
-                e.preventDefault();
-                dragOriginRef.current = {
-                  startX: e.clientX,
-                  startY: e.clientY,
-                  origX: floatingPos.x,
-                  origY: floatingPos.y,
-                };
-                const onMove = (ev: PointerEvent) => {
-                  if (!dragOriginRef.current) return;
-                  const dx = ev.clientX - dragOriginRef.current.startX;
-                  const dy = ev.clientY - dragOriginRef.current.startY;
-                  const maxX = Math.max(8, window.innerWidth - 120);
-                  const maxY = Math.max(8, window.innerHeight - 60);
-                  setFloatingPos({
-                    x: Math.min(maxX, Math.max(8, dragOriginRef.current.origX + dx)),
-                    y: Math.min(maxY, Math.max(8, dragOriginRef.current.origY + dy)),
-                  });
-                };
-                const onUp = () => {
-                  dragOriginRef.current = null;
-                  window.removeEventListener('pointermove', onMove);
-                  window.removeEventListener('pointerup', onUp);
-                  window.removeEventListener('pointercancel', onUp);
-                };
-                window.addEventListener('pointermove', onMove);
-                window.addEventListener('pointerup', onUp);
-                window.addEventListener('pointercancel', onUp);
+                inspectorDragControls.start(e);
               }}
-              className={`flex touch-none cursor-grab active:cursor-grabbing items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] font-bold text-stone-800 ${
-                !isFloatingMinimized ? 'border-b border-stone-200' : ''
+              className={`flex touch-none cursor-grab active:cursor-grabbing items-center justify-between gap-2 px-2.5 py-2 text-xs font-semibold text-[var(--ink-primary)] ${
+                !isFloatingMinimized ? 'border-b border-[var(--border-hairline)]' : ''
               }`}
             >
-              <span className="inline-flex items-center gap-1.5 truncate">
-                <GripHorizontal className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <GripHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--accent-paddy)]" />
                 <span className="truncate">
-                  {isFloatingMinimized ? 'แผงบนแมพ' : 'แผงเครื่องมือ & ข้อมูล (ลากย้ายได้)'}
+                  {isFloatingMinimized ? selectedPlot.name : 'แผ่นพับข้อมูล & เครื่องมือ'}
                 </span>
               </span>
               <div className="flex items-center gap-1 shrink-0">
+                {!isFloatingMinimized && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setInspectorSide((s) => (s === 'right' ? 'left' : 'right'));
+                    }}
+                    title={inspectorSide === 'right' ? 'ย้ายชิดซ้าย' : 'ย้ายชิดขวา'}
+                    className="hidden sm:inline-flex min-h-[28px] items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-1.5 text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]"
+                  >
+                    {inspectorSide === 'right' ? (
+                      <PanelLeft className="h-3.5 w-3.5" />
+                    ) : (
+                      <PanelRight className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
@@ -1503,120 +1683,127 @@ export default function UnifiedVillageGisMap({
                     e.stopPropagation();
                     setIsFloatingMinimized((p) => !p);
                   }}
-                  className={`min-h-[28px] sm:min-h-0 rounded-md px-2 py-1 text-[10.5px] font-bold transition ${
-                    isFloatingMinimized
-                      ? 'border border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
-                      : 'border border-stone-300 bg-stone-100 text-stone-800 hover:bg-stone-200'
-                  }`}
-                  title={isFloatingMinimized ? 'เปิดแผงข้อมูล' : 'พับแผงข้อมูล'}
+                  className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+                  title={isFloatingMinimized ? 'กางแผ่นพับ' : 'พับแผ่นพับ'}
                 >
-                  {isFloatingMinimized ? 'เปิด' : 'พับ'}
+                  {isFloatingMinimized ? (
+                    <>
+                      <span>กาง</span>
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    </>
+                  ) : (
+                    <>
+                      <span>พับ</span>
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    </>
+                  )}
                 </button>
               </div>
             </div>
-            {!isFloatingMinimized && (
-              <div className="p-2.5 space-y-2 text-xs">
-                <div className="grid grid-cols-3 gap-1.5">
-                  <button
-                    type="button"
-                    aria-pressed={mode === 'VIEW'}
-                    onClick={() => {
-                      setIsDrawNewPlotMode(false);
-                      onModeChange?.('VIEW');
-                    }}
-                    className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[10.5px] font-bold whitespace-nowrap transition ${
-                      mode === 'VIEW'
-                        ? 'bg-emerald-800 text-white shadow-xs ring-2 ring-emerald-800/20'
-                        : 'border border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100'
-                    }`}
-                  >
-                    <Eye className="h-3.5 w-3.5 shrink-0" />
-                    <span>ดูปกติ</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={mode === 'MEASURE_PLOT'}
-                    onClick={() => onModeChange?.('MEASURE_PLOT')}
-                    className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[10.5px] font-bold whitespace-nowrap transition ${
-                      mode === 'MEASURE_PLOT'
-                        ? 'bg-emerald-800 text-white shadow-xs ring-2 ring-emerald-800/20'
-                        : 'border border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100'
-                    }`}
-                  >
-                    <Ruler className="h-3.5 w-3.5 shrink-0" />
-                    <span>วัดพื้นที่</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={mode === 'PIN_SERVICE'}
-                    onClick={() => {
-                      setIsDrawNewPlotMode(false);
-                      onModeChange?.('PIN_SERVICE');
-                    }}
-                    className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[10.5px] font-bold whitespace-nowrap transition ${
-                      mode === 'PIN_SERVICE'
-                        ? 'bg-emerald-800 text-white shadow-xs ring-2 ring-emerald-800/20'
-                        : 'border border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100'
-                    }`}
-                  >
-                    <MapPin className="h-3.5 w-3.5 shrink-0" />
-                    <span>ปักหมุดบริการ</span>
-                  </button>
-                </div>
 
-                {mapFloatingPanels ? (
-                  <>
-                    <div className="grid grid-cols-3 gap-1 rounded-lg bg-stone-100 p-1 text-[10.5px] font-bold">
-                      {(
-                        [
-                          ['tools', 'เครื่องมือแปลง'],
-                          ['plots', 'แปลงนา'],
-                          ['services', 'ทะเบียนบริการ'],
-                        ] as const
-                      ).map(([tabKey, tabLabel]) => (
-                        <button
-                          key={tabKey}
-                          type="button"
-                          onClick={() => setActiveFloatingTab(tabKey)}
-                          className={`rounded-md px-1.5 py-1.5 transition whitespace-nowrap ${
-                            activeFloatingTab === tabKey
-                              ? 'bg-white text-emerald-900 shadow-xs'
-                              : 'text-stone-600 hover:text-stone-900'
-                          }`}
-                        >
-                          {tabLabel}
-                        </button>
-                      ))}
-                    </div>
-                    <div
-                      className={`${
-                        isFullscreen ? 'max-h-[56vh]' : 'max-h-[305px]'
-                      } overflow-y-auto pr-0.5 space-y-2`}
+            <AnimatePresence initial={false}>
+              {!isFloatingMinimized && (
+                <motion.div
+                  key="inspector-body"
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden p-2.5 text-xs"
+                >
+                  <div className="grid grid-cols-3 gap-1 shrink-0">
+                    <button
+                      type="button"
+                      aria-pressed={mode === 'VIEW'}
+                      onClick={() => {
+                        setIsDrawNewPlotMode(false);
+                        onModeChange?.('VIEW');
+                      }}
+                      className={`inline-flex min-h-[32px] items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                        mode === 'VIEW'
+                          ? 'bg-[var(--accent-paddy)] text-white'
+                          : 'border border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]'
+                      }`}
                     >
-                      {mapFloatingPanels[activeFloatingTab]}
-                    </div>
-                  </>
-                ) : (
-                  <div className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-[11px] text-stone-700">
-                    <div className="font-bold text-stone-900 truncate">{selectedPlot.name}</div>
-                    <div>
-                      {selectedPlot.rai} ไร่ {selectedPlot.ngan} งาน {selectedPlot.wah} ตร.ว.
-                    </div>
+                      <Eye className="h-3.5 w-3.5 shrink-0" />
+                      <span>ดูปกติ</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={mode === 'MEASURE_PLOT'}
+                      onClick={() => onModeChange?.('MEASURE_PLOT')}
+                      className={`inline-flex min-h-[32px] items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                        mode === 'MEASURE_PLOT'
+                          ? 'bg-[var(--accent-paddy)] text-white'
+                          : 'border border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      <Ruler className="h-3.5 w-3.5 shrink-0" />
+                      <span>วัดพื้นที่</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={mode === 'PIN_SERVICE'}
+                      onClick={() => {
+                        setIsDrawNewPlotMode(false);
+                        onModeChange?.('PIN_SERVICE');
+                      }}
+                      className={`inline-flex min-h-[32px] items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                        mode === 'PIN_SERVICE'
+                          ? 'bg-[var(--accent-paddy)] text-white'
+                          : 'border border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      <MapPin className="h-3.5 w-3.5 shrink-0" />
+                      <span>ปักหมุด</span>
+                    </button>
                   </div>
-                )}
-              </div>
-            )}
-          </div>
+
+                  {mapFloatingPanels ? (
+                    <>
+                      <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--surface-subtle)] p-1 text-[11px] font-semibold shrink-0">
+                        {(
+                          [
+                            ['tools', 'เครื่องมือ & ข้อมูล'] as const,
+                            ['plots', 'แปลงนา'] as const,
+                            ['services', 'บริการ'] as const,
+                          ] as const
+                        ).map(([tabKey, tabLabel]) => (
+                          <button
+                            key={tabKey}
+                            type="button"
+                            onClick={() => setActiveFloatingTab(tabKey)}
+                            className={`rounded-md px-1.5 py-1 transition-colors whitespace-nowrap ${
+                              activeFloatingTab === tabKey
+                                ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-sm'
+                                : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                            }`}
+                          >
+                            {tabLabel}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 space-y-2">
+                        {mapFloatingPanels[activeFloatingTab]}
+                      </div>
+                    </>
+                  ) : fullscreenSidePanel ? (
+                    <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">{fullscreenSidePanel}</div>
+                  ) : null}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.div>
         )}
 
-        {/* แถบปุ่มลอยกลางด้านล่างจอ (ปักตรงเป้า / เพิ่มจุด / Undo / Redo / ล็อกหมุด / ปิดโหมด) */}
-        {(mode !== 'VIEW' || isFullscreen) && (
+        {/* แถบปุ่มลอยกลางด้านล่างจอ (แสดงเฉพาะโหมดปักหมุดหรือวัดแปลง ไม่ซ้ำในโหมดดูปกติ) */}
+        {mode !== 'VIEW' && (
         <div
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onTouchStart={(e) => e.stopPropagation()}
-          className="absolute bottom-2 left-2 right-2 sm:bottom-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-[650] sm:max-w-[calc(100%-1rem)] flex flex-nowrap overflow-x-auto items-center justify-between sm:justify-center gap-1.5 rounded-2xl border border-stone-300 bg-white/95 px-2.5 py-1.5 shadow-lg backdrop-blur-sm"
+          className="absolute bottom-2 left-2 right-2 sm:bottom-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-[650] sm:max-w-[calc(100%-1rem)] flex flex-nowrap overflow-x-auto items-center justify-between sm:justify-center gap-1.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] px-2.5 py-1.5 shadow-lg"
         >
           {mode === 'PIN_SERVICE' && (
             <>
@@ -1717,6 +1904,22 @@ export default function UnifiedVillageGisMap({
                 <Plus className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden sm:inline">เพิ่มจุดตรงเป้า</span>
               </button>
+              {!isDrawNewPlotMode && onMovePlotByDelta && (
+                <button
+                  type="button"
+                  disabled={!hasEditPermission || isMapPinsLocked}
+                  onClick={() => setIsMoveWholePlot((p) => !p)}
+                  title="เปิดจุดจับตรงกลางเพื่อลากย้ายแปลงนาทั้งแปลงพร้อมกัน"
+                  className={`inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap transition-colors disabled:opacity-40 ${
+                    isMoveWholePlot
+                      ? 'border-[var(--accent-paddy)] bg-[var(--accent-paddy)] text-white'
+                      : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--ink-primary)] hover:bg-[var(--surface-hover)]'
+                  }`}
+                >
+                  <Move className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{isMoveWholePlot ? 'ลากทั้งแปลง (เปิด)' : 'ลากทั้งแปลง'}</span>
+                </button>
+              )}
               {!isDrawNewPlotMode && (
                 <button
                   type="button"
@@ -1804,63 +2007,47 @@ export default function UnifiedVillageGisMap({
               </button>
             </>
           )}
-          {isFullscreen && (
-            <button
-              type="button"
-              onClick={() => setIsFullscreen(false)}
-              className="inline-flex min-h-[44px] sm:min-h-[36px] items-center justify-center gap-1 rounded-xl border border-stone-300 bg-stone-100 px-2.5 py-1.5 text-[11px] font-bold text-stone-800 whitespace-nowrap hover:bg-stone-200"
-            >
-              <Minimize2 className="h-3.5 w-3.5 shrink-0" />
-              <span>ออกแมพใหญ่</span>
-            </button>
-          )}
         </div>
         )}
-
-        {/* ปุ่มมุมมองและ GPS มุมล่างขวา (เว้นระยะเหนือแถบปุ่มกลางล่างจอเมื่อเปิดโหมดแก้ไข) */}
+        {/* ปุ่มมุมมองและ GPS มุมล่างขวา (รวมกลุ่มแบบ Geist neutral hairline) */}
         <div
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onTouchStart={(e) => e.stopPropagation()}
-          className={`absolute right-2.5 z-[650] flex items-center gap-1.5 ${
-            mode !== 'VIEW' || isFullscreen ? 'bottom-20 sm:bottom-[76px]' : 'bottom-3 sm:bottom-6'
+          className={`absolute right-2.5 z-[650] inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] p-0.5 shadow-sm ${
+            mode !== 'VIEW' ? 'bottom-20 sm:bottom-[76px]' : 'bottom-3 sm:bottom-4'
           }`}
         >
           <button
             type="button"
             onClick={handleLocateGps}
             title="ไปยังพิกัด GPS ปัจจุบัน"
-            className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-0 items-center justify-center gap-1 rounded-md border border-emerald-300 bg-emerald-50/95 px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-bold text-emerald-900 shadow-sm hover:bg-emerald-100"
+            className="inline-flex min-h-[40px] min-w-[40px] sm:min-h-[30px] sm:min-w-0 items-center justify-center gap-1 rounded-md px-2.5 py-1 sm:px-2 text-[11px] font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
           >
-            <LocateFixed className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+            <LocateFixed className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-[var(--accent-paddy)]" />
             <span className="hidden sm:inline">พิกัดฉัน</span>
           </button>
           <button
             type="button"
             onClick={handleFocusSelected}
             title="โฟกัสแปลงที่เลือก"
-            className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-0 items-center justify-center gap-1 rounded-md border border-stone-300 bg-white/95 px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-semibold text-stone-800 shadow-sm hover:bg-stone-100"
+            className="inline-flex min-h-[40px] min-w-[40px] sm:min-h-[30px] sm:min-w-0 items-center justify-center gap-1 rounded-md px-2.5 py-1 sm:px-2 text-[11px] font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
           >
-            <Crosshair className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-emerald-800" />
+            <Crosshair className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
             <span className="hidden sm:inline">โฟกัสแปลง</span>
           </button>
           <button
             type="button"
             onClick={handleFitAll}
             title="ดูแปลงทั้งหมด"
-            className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-0 items-center justify-center gap-1 rounded-md border border-stone-300 bg-white/95 px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-semibold text-stone-800 shadow-sm hover:bg-stone-100"
+            className="inline-flex min-h-[40px] min-w-[40px] sm:min-h-[30px] sm:min-w-0 items-center justify-center gap-1 rounded-md px-2.5 py-1 sm:px-2 text-[11px] font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
           >
-            <Maximize2 className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-emerald-800" />
+            <Maximize2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
             <span className="hidden sm:inline">ดูทั้งหมด</span>
           </button>
         </div>
       </div>
-      {isFullscreen && fullscreenSidePanel && isFullscreenSideOpen && (
-        <aside className="hidden lg:block w-80 shrink-0 overflow-y-auto rounded-xl border border-stone-200 bg-white p-3.5 shadow-lg">
-          {fullscreenSidePanel}
-        </aside>
-      )}
       </div>
     </div>
   );

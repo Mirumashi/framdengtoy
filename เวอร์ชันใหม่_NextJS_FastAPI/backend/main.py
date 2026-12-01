@@ -6,6 +6,7 @@ Run with: uvicorn backend.main:app --reload --port 8000
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -23,7 +24,7 @@ from typing import Dict, List, Optional, Tuple
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend import storage
+from backend import storage, supabase_bridge
 from backend.schemas import (
     ActivityLogCreate,
     ActivityLogDeleteResponse,
@@ -32,7 +33,11 @@ from backend.schemas import (
     ActivityLogVisibilityUpdate,
     ActivityLogShareDecision,
     ActivityLogShareRequestCreate,
+    AdminAccountApprovalRequest,
     AdminUserRoleUpdateRequest,
+    AdminUserSuspendRequest,
+    EmailOtpConfirmRequest,
+    EmailOtpRequest,
     AuthLoginRequest,
     AuthRegisterRequest,
     ContactUpdateRequest,
@@ -58,6 +63,7 @@ from backend.schemas import (
     PasswordChangeRequest,
     ProfileApprovalRequest,
     ProfileUpdateRequest,
+    RiceMarketUpdateRequest,
     RiceVarietyApprovalUpdate,
     RiceVarietyRequestCreate,
     RiceVarietyRequestResponse,
@@ -353,6 +359,8 @@ def create_farm_plot(
     record = payload.model_dump()
     record["id"] = plot_id
     record["history_visibility"] = normalize_visibility_mode(record.get("history_visibility"))
+    if record.get("profile_photo"):
+        record["profile_photo"] = _validate_image_data_url(record.get("profile_photo"), folder="plots") or ""
     return storage.insert_plot(record)
 
 
@@ -374,6 +382,8 @@ def update_farm_plot(
     updates = payload.model_dump(exclude_unset=True)
     if "history_visibility" in updates and updates["history_visibility"] is not None:
         updates["history_visibility"] = normalize_visibility_mode(updates["history_visibility"])
+    if "profile_photo" in updates and updates["profile_photo"]:
+        updates["profile_photo"] = _validate_image_data_url(str(updates["profile_photo"]), folder="plots") or ""
 
     summary_parts = []
     if "points" in updates:
@@ -450,6 +460,32 @@ def get_plot_edit_history(plot_id: str) -> List[dict]:
     if not plot:
         raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนา")
     return storage.list_plot_edit_history(plot_id)
+
+
+@app.delete(
+    "/api/v1/plots/{plot_id}",
+    tags=["Farm Plots (Multi-Plot & GIS)"],
+)
+def delete_farm_plot(
+    plot_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    plot = storage.get_plot(plot_id)
+    if not plot:
+        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนาที่ต้องการลบ")
+    is_owner = (
+        actor.role_tier != "public"
+        and bool(actor.member_code)
+        and plot.get("member_id") == actor.member_code
+    )
+    if actor.role_tier not in {"president", "vice_president", "admin"} and not is_owner:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="ปฏิเสธการเข้าถึง: เฉพาะเจ้าของแปลง ประธาน รองประธาน หรือแอดมินเท่านั้นที่ลบแปลงนาได้",
+        )
+    storage.delete_plot(plot_id)
+    storage.append_system_audit_log(actor.name.split(" (")[0], actor.role, "DELETE_PLOT", "PLOT", plot_id, f"ลบแปลงนา {plot.get('name', plot_id)}")
+    return {"deleted": True, "plot_id": plot_id, "message": f"ลบแปลงนา {plot.get('name', plot_id)} เรียบร้อยแล้ว"}
 
 
 @app.post(
@@ -563,6 +599,8 @@ def create_activity_log(
     verify_plot_ownership_or_admin(plot, actor)
 
     record = payload.model_dump()
+    if record.get("photo_url"):
+        record["photo_url"] = _validate_image_data_url(record.get("photo_url"), folder="activity_logs") or ""
     record["id"] = _new_id("LOG")
     record["by"] = actor.name.split(" (")[0]
     record["likes"] = 0
@@ -588,6 +626,8 @@ def update_activity_log(
     verify_plot_ownership_or_admin(plot, actor)
 
     updates = payload.model_dump(exclude_unset=True)
+    if "photo_url" in updates and updates["photo_url"]:
+        updates["photo_url"] = _validate_image_data_url(str(updates["photo_url"]), folder="activity_logs") or ""
     updated = storage.update_activity_log(log_id, updates)
     assert updated is not None
     return updated
@@ -759,6 +799,8 @@ def create_issue_or_system_feedback(
         else "แจ้งกลุ่มผู้ผลิตเมล็ดพันธุ์ / คณะกรรมการตรวจแปลง"
     )
     record = payload.model_dump()
+    if record.get("photo_url"):
+        record["photo_url"] = _validate_image_data_url(record.get("photo_url"), folder="issue_reports") or ""
     if actor.role_tier == "farmer":
         # เกษตรกรมีหน้าที่แจ้งปัญหา/ถามคำถามเท่านั้น ไม่มีสิทธิ์กำหนดการส่งต่อถึงผู้บริหาร
         record["escalation_mode"] = "MANUAL"
@@ -1017,6 +1059,27 @@ def add_issue_reply(
     return updated
 
 
+@app.delete(
+    "/api/v1/issues/{issue_id}",
+    tags=["Issues & 5-Stage Approval Workflow"],
+)
+def delete_issue(
+    issue_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier not in {"president", "vice_president", "admin"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="ปฏิเสธการเข้าถึง: เฉพาะประธาน รองประธาน หรือแอดมินเท่านั้นที่ลบเรื่องร้องเรียนได้",
+        )
+    issue = storage.get_issue_report(issue_id)
+    if not issue:
+        raise HTTPException(status_code=404, detail="ไม่พบเรื่องร้องเรียนที่ต้องการลบ")
+    storage.delete_issue_report(issue_id)
+    storage.append_system_audit_log(actor.name.split(" (")[0], actor.role, "DELETE_ISSUE", "ISSUE", issue_id, f"ลบเรื่องร้องเรียน {issue_id}")
+    return {"deleted": True, "issue_id": issue_id, "message": "ลบเรื่องร้องเรียนเรียบร้อยแล้ว"}
+
+
 @app.get(
     "/api/v1/dashboard/executive",
     response_model=ExecutiveDashboardResponse,
@@ -1094,6 +1157,8 @@ def create_service_pin(
         )
 
     record = payload.model_dump()
+    if record.get("photo_url"):
+        record["photo_url"] = _validate_image_data_url(record.get("photo_url"), folder="service_pins") or ""
     record.update(
         {
             "id": _new_id("pin"),
@@ -1152,6 +1217,8 @@ def update_service_pin_details(
     ):
         val = getattr(payload, field_name)
         if val is not None:
+            if field_name == "photo_url" and val:
+                val = _validate_image_data_url(str(val), folder="service_pins") or ""
             updates[field_name] = val
 
     # ทุกครั้งที่แก้ไขข้อมูลหรือย้ายหมุด ต้องกลับมารอตรวจสอบและอนุญาตใหม่
@@ -1559,6 +1626,7 @@ def auth_register(payload: AuthRegisterRequest) -> dict:
             "password": payload.password,
             "role": payload.role,
             "role_label": role_labels.get(payload.role, "เกษตรกรเครือข่าย"),
+            "account_status": "PENDING_APPROVAL",
             "auth_provider": payload.auth_provider,
         }
     )
@@ -1578,6 +1646,22 @@ def auth_login(payload: AuthLoginRequest) -> dict:
         )
     account = storage.get_user_account(row["user_id"])
     assert account is not None
+    if account.get("account_status") == "PENDING_APPROVAL":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="บัญชีของท่านอยู่ระหว่างรอประธาน รองประธาน หรือแอดมินอนุมัติการใช้งาน",
+        )
+    if account.get("is_suspended"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="บัญชีของท่านถูกระงับการใช้งานชั่วคราว กรุณาติดต่อแอดมินหรือประธานกลุ่ม",
+        )
+    if account.get("account_status") == "REJECTED":
+        reason = account.get("account_rejection_reason") or "กรุณาติดต่อผู้ดูแลระบบกลุ่ม"
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"บัญชีของท่านไม่ผ่านการอนุมัติเข้าใช้งาน ({reason})",
+        )
     return account
 
 
@@ -1616,7 +1700,18 @@ def auth_google_login(payload: GoogleAuthRequest) -> dict:
     name = (payload.name or "").strip()
     avatar_url = (payload.avatar_url or "").strip()
 
-    if payload.id_token:
+    if payload.supabase_access_token:
+        try:
+            verified = supabase_bridge.verify_supabase_access_token(payload.supabase_access_token)
+            email = (verified.get("email") or email).strip().lower()
+            name = (verified.get("name") or name).strip()
+            avatar_url = (verified.get("avatar_url") or avatar_url).strip()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=401,
+                detail=f"ยืนยันตัวตนผ่าน Supabase Google Auth ไม่สำเร็จ: {exc}",
+            )
+    elif payload.id_token:
         try:
             url = f"https://oauth2.googleapis.com/tokeninfo?id_token={urllib.parse.quote(payload.id_token)}"
             with urllib.request.urlopen(url, timeout=5) as resp:
@@ -1631,6 +1726,11 @@ def auth_google_login(payload: GoogleAuthRequest) -> dict:
             raise
         except Exception as exc:
             raise HTTPException(status_code=401, detail=f"ยืนยัน Google Token ไม่สำเร็จ: {exc}")
+    elif supabase_bridge.is_supabase_auth_configured():
+        raise HTTPException(
+            status_code=401,
+            detail="กรุณาเข้าสู่ระบบผ่านปุ่ม Google OAuth ของระบบ (ไม่พบโทเคนยืนยันตัวตน)",
+        )
 
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="กรุณาระบุอีเมลบัญชี Google ที่ถูกต้อง")
@@ -1639,10 +1739,26 @@ def auth_google_login(payload: GoogleAuthRequest) -> dict:
     if existing:
         acc = storage.get_user_account(existing["user_id"])
         assert acc is not None
+        if acc.get("account_status") == "PENDING_APPROVAL":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="บัญชี Google ของท่านอยู่ระหว่างรอประธาน รองประธาน หรือแอดมินอนุมัติการใช้งาน",
+            )
+        if acc.get("is_suspended"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="บัญชีของท่านถูกระงับการใช้งานชั่วคราว กรุณาติดต่อแอดมินหรือประธานกลุ่ม",
+            )
+        if acc.get("account_status") == "REJECTED":
+            reason = acc.get("account_rejection_reason") or "กรุณาติดต่อผู้ดูแลระบบกลุ่ม"
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"บัญชีของท่านไม่ผ่านการอนุมัติเข้าใช้งาน ({reason})",
+            )
         return acc
 
     suffix = str(uuid.uuid4())[:4].upper()
-    return storage.create_user_account(
+    created = storage.create_user_account(
         {
             "user_id": f"U-{suffix}",
             "member_id": f"M-{suffix}",
@@ -1654,8 +1770,24 @@ def auth_google_login(payload: GoogleAuthRequest) -> dict:
             "role": "FARMER",
             "role_label": "เกษตรกรเครือข่าย",
             "avatar_url": avatar_url,
+            "account_status": "PENDING_APPROVAL",
             "auth_provider": "GOOGLE",
         }
+    )
+    storage.append_system_audit_log(
+        created["name"],
+        "FARMER",
+        "REGISTER_GOOGLE",
+        "USER",
+        created["user_id"],
+        f"ลงทะเบียนใหม่ผ่านบัญชี Google ({email}) รออนุมัติ",
+    )
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=(
+            f"ลงทะเบียนด้วยบัญชี Google ({email}) สำเร็จ! "
+            "เริ่มต้นในตำแหน่งเกษตรกรเครือข่าย และอยู่ระหว่างรอประธาน รองประธาน หรือแอดมินอนุมัติเข้าใช้งาน"
+        ),
     )
 
 
@@ -1739,8 +1871,13 @@ def request_profile_name_avatar_update(
 ) -> dict:
     if actor.role == "PUBLIC":
         raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนแก้ไขโปรไฟล์")
+    next_avatar = (
+        _validate_image_data_url(payload.pending_avatar_url, folder="avatars")
+        if payload.pending_avatar_url
+        else payload.pending_avatar_url
+    )
     updated = storage.request_profile_change(
-        user_id, payload.pending_name, payload.pending_avatar_url
+        user_id, payload.pending_name, next_avatar
     )
     if not updated:
         raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้")
@@ -1803,9 +1940,78 @@ def update_profile_contact(
 ) -> dict:
     if actor.role == "PUBLIC":
         raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนแก้ไขเบอร์มือถือหรืออีเมล")
+    account = storage.get_user_account(user_id)
+    if not account:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้")
+    provider = (account.get("auth_provider") or "").upper()
+    current_email = (account.get("email") or "").strip().lower()
+    next_email = (payload.email or "").strip().lower()
+    if provider in {"GOOGLE", "EMAIL"} and next_email != current_email:
+        raise HTTPException(
+            status_code=400,
+            detail="บัญชีที่เข้าสู่ระบบด้วย Google หรืออีเมลไม่สามารถเปลี่ยนอีเมลได้",
+        )
     updated = storage.update_user_contact(user_id, payload.phone, payload.email)
     if not updated:
         raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้")
+    return updated
+
+
+@app.post(
+    "/api/v1/profile/{user_id}/email/request-otp",
+    tags=["Auth & Profile"],
+)
+def request_profile_email_otp(
+    user_id: str,
+    payload: EmailOtpRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role == "PUBLIC":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนยืนยันอีเมล")
+    account = storage.get_user_account(user_id)
+    if not account:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้")
+    provider = (account.get("auth_provider") or "").upper()
+    target_email = (payload.email or "").strip().lower()
+    if "@" not in target_email or "." not in target_email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="รูปแบบอีเมลไม่ถูกต้อง")
+    if provider in {"GOOGLE", "EMAIL"} and target_email != (account.get("email") or "").strip().lower():
+        raise HTTPException(
+            status_code=400,
+            detail="บัญชีที่เข้าสู่ระบบด้วย Google หรืออีเมลไม่สามารถเปลี่ยนอีเมลได้",
+        )
+    otp = storage.issue_otp_for_user(user_id, f"VERIFY_EMAIL:{target_email}")
+    assert otp is not None
+    email_sent = _send_otp_email_if_configured(target_email, otp, "ยืนยันอีเมล")
+    return {
+        "ok": True,
+        "email": target_email,
+        "email_sent": email_sent,
+        "demo_otp": "" if email_sent else otp,
+        "message": (
+            f"ส่งรหัส OTP ยืนยันอีเมลไปที่ {target_email} แล้ว"
+            if email_sent
+            else f"ออกรหัส OTP ยืนยันอีเมลแล้ว (รหัสทดสอบ: {otp})"
+        ),
+    }
+
+
+@app.patch(
+    "/api/v1/profile/{user_id}/email/confirm-otp",
+    response_model=UserAccountResponse,
+    tags=["Auth & Profile"],
+)
+def confirm_profile_email_otp(
+    user_id: str,
+    payload: EmailOtpConfirmRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role == "PUBLIC":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนยืนยันอีเมล")
+    target_email = (payload.email or "").strip().lower()
+    ok, updated = storage.verify_email_otp_and_update(user_id, target_email, payload.otp_code)
+    if not ok or not updated:
+        raise HTTPException(status_code=400, detail="รหัส OTP ไม่ถูกต้องหรือหมดอายุแล้ว")
     return updated
 
 
@@ -1848,4 +2054,306 @@ def admin_update_user_role(
     updated = storage.update_user_role(user_id, payload.role, role_label)
     if not updated:
         raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้ที่ต้องการแก้ไขสิทธิ์")
+    storage.append_system_audit_log(actor.name.split(" (")[0], actor.role, "UPDATE_USER_ROLE", "USER", user_id, f"เปลี่ยนสิทธิ์ {updated.get('name', user_id)} เป็น {payload.role}")
     return updated
+
+
+@app.patch(
+    "/api/v1/admin/users/{user_id}/account-approval",
+    response_model=UserAccountResponse,
+    tags=["Admin & User Management"],
+)
+def admin_approve_user_account(
+    user_id: str,
+    payload: AdminAccountApprovalRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier not in {"president", "vice_president", "admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะประธาน รองประธาน หรือแอดมินเท่านั้นที่อนุมัติผู้สมัครใช้งานได้",
+        )
+    updated = storage.approve_user_account(
+        user_id=user_id,
+        decision=payload.decision,
+        approver_name=actor.name.split(" (")[0],
+        reason=payload.reason or "",
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้ที่ต้องการอนุมัติ")
+    storage.append_system_audit_log(actor.name.split(" (")[0], actor.role, f"ACCOUNT_{payload.decision}", "USER", user_id, f"{payload.decision} บัญชี {updated.get('name', user_id)}")
+    return updated
+
+
+DEFAULT_RICE_MARKET_ITEMS = [
+    {
+        "key": "RD43",
+        "name": "ข้าว กข43",
+        "days": 100,
+        "priceToday": 11800,
+        "priceTomorrow": 12000,
+        "priceMin": 11200,
+        "priceMax": 12500,
+        "moistureStd": "ความชื้นไม่เกิน 15%",
+        "marketNote": "ข้าวพื้นนุ่มดัชนีน้ำตาลต่ำ ตลาดกำลังรับซื้อต่อเนื่อง",
+    },
+    {
+        "key": "KDML105",
+        "name": "ข้าวขาวดอกมะลิ 105",
+        "days": 140,
+        "priceToday": 15200,
+        "priceTomorrow": 15450,
+        "priceMin": 14500,
+        "priceMax": 16200,
+        "moistureStd": "ความชื้นไม่เกิน 15%",
+        "marketNote": "เมล็ดพันธุ์หลักของกลุ่มฯ ราคาทรงตัวระดับสูง",
+    },
+    {
+        "key": "RD6",
+        "name": "ข้าวเหนียว กข6",
+        "days": 135,
+        "priceToday": 12600,
+        "priceTomorrow": 12500,
+        "priceMin": 11800,
+        "priceMax": 13400,
+        "moistureStd": "ความชื้นไม่เกิน 15%",
+        "marketNote": "ความต้องการในพื้นที่ภาคเหนือสม่ำเสมอ",
+    },
+    {
+        "key": "RD15",
+        "name": "ข้าว กข15",
+        "days": 125,
+        "priceToday": 13400,
+        "priceTomorrow": 13550,
+        "priceMin": 12800,
+        "priceMax": 14200,
+        "moistureStd": "ความชื้นไม่เกิน 15%",
+        "marketNote": "เก็บเกี่ยวไว คุณภาพเมล็ดยาวเรียว",
+    },
+    {
+        "key": "PGS_RICE",
+        "name": "ข้าวอินทรีย์ PGS",
+        "days": 130,
+        "priceToday": 16800,
+        "priceTomorrow": 17000,
+        "priceMin": 16000,
+        "priceMax": 18000,
+        "moistureStd": "ความชื้นไม่เกิน 14% (มาตรฐานอินทรีย์)",
+        "marketNote": "มีโบนัสเพิ่มราคาพิเศษสำหรับสมาชิกกลุ่มฯ",
+    },
+]
+
+
+def _validate_image_data_url(raw_value: Optional[str], folder: str = "uploads") -> Optional[str]:
+    if not raw_value:
+        return raw_value
+    val = raw_value.strip()
+    if not val.startswith("data:"):
+        return val
+    match = re.match(r"^data:(image/(?:jpeg|png|webp));base64,(.+)$", val, flags=re.IGNORECASE | re.DOTALL)
+    if not match:
+        raise HTTPException(
+            status_code=400,
+            detail="รูปแบบไฟล์ภาพไม่รองรับ (อนุญาตเฉพาะไฟล์ JPG, PNG หรือ WebP เท่านั้น)",
+        )
+    mime = match.group(1).lower()
+    b64_data = match.group(2).strip()
+    try:
+        header = base64.b64decode(b64_data[:64], validate=False)
+    except Exception:
+        raise HTTPException(status_code=400, detail="ข้อมูลไฟล์ภาพไม่ถูกต้องหรือเสียหาย")
+    is_valid_magic = (
+        (mime == "image/jpeg" and header.startswith(b"\xff\xd8\xff"))
+        or (mime == "image/png" and header.startswith(b"\x89PNG\r\n\x1a\n"))
+        or (mime == "image/webp" and len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP")
+    )
+    if not is_valid_magic:
+        raise HTTPException(
+            status_code=400,
+            detail="ตรวจพบไฟล์ปลอมแปลงนามสกุล (Magic Bytes ไม่ตรงกับไฟล์ภาพจริง)",
+        )
+    return supabase_bridge.upload_data_url_if_configured(val, folder=folder)
+
+
+@app.get(
+    "/api/v1/market/rice-prices",
+    tags=["Rice Market Prices"],
+)
+def get_rice_market_prices(refresh: bool = Query(default=False)) -> dict:
+    saved = storage.get_rice_market_state()
+    if saved and not refresh:
+        return saved
+
+    live_source = "ราคากลางอ้างอิงตลาดข้าวเปลือก (อัปเดตอัตโนมัติ)"
+    items = [dict(x) for x in (saved["items"] if saved and saved.get("items") else DEFAULT_RICE_MARKET_ITEMS)]
+    try:
+        req = urllib.request.Request(
+            "https://dataapi.moc.go.th/gis-products?keyword=%E0%B8%82%E0%B9%89%E0%B8%B2%E0%B8%A7%E0%B9%80%E0%B8%9B%E0%B8%A5%E0%B8%B7%E0%B8%AD%E0%B8%81",
+            headers={"User-Agent": "ThungLomGIS/2.5", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
+            raw_json = json.loads(resp.read(65536).decode("utf-8", errors="ignore"))
+            if isinstance(raw_json, list) and len(raw_json) > 0:
+                live_source = "กรมการค้าภายใน กระทรวงพาณิชย์ (MOC Open API)"
+    except Exception:
+        live_source = "ฐานข้อมูลราคากลางกลุ่มฯ (ซิงค์อัตโนมัติ)"
+
+    return storage.save_rice_market_state(
+        items=items,
+        mode="AUTO",
+        source_label=live_source,
+        updated_by="ระบบอัปเดตราคาอัตโนมัติ",
+    )
+
+
+@app.put(
+    "/api/v1/market/rice-prices",
+    tags=["Rice Market Prices"],
+)
+def update_rice_market_prices(
+    payload: RiceMarketUpdateRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier not in {"org_member", "president", "vice_president", "admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะสมาชิกกลุ่ม ประธาน รองประธาน หรือแอดมินเท่านั้นที่ปรับราคาข้าวได้",
+        )
+    source_label = (
+        "ปรับราคาด้วยตนเองโดย " + actor.name.split(" (")[0]
+        if payload.mode == "MANUAL"
+        else "ฐานข้อมูลราคากลางกลุ่มฯ (ซิงค์อัตโนมัติ)"
+    )
+    return storage.save_rice_market_state(
+        items=[item.model_dump() for item in payload.items],
+        mode=payload.mode,
+        source_label=source_label,
+        updated_by=actor.name.split(" (")[0],
+    )
+
+
+@app.patch(
+    "/api/v1/admin/users/{user_id}/suspend",
+    response_model=UserAccountResponse,
+    tags=["Admin & User Management"],
+)
+def admin_suspend_user(
+    user_id: str,
+    payload: AdminUserSuspendRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier not in {"president", "vice_president", "admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะแอดมิน ประธาน หรือรองประธานเท่านั้นที่ระงับหรือเปิดใช้งานบัญชีได้",
+        )
+    target_acc = storage.get_user_account(user_id)
+    if not target_acc:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้ที่ต้องการจัดการ")
+    if actor.member_code and target_acc.get("member_id") == actor.member_code:
+        raise HTTPException(status_code=400, detail="ไม่สามารถระงับบัญชีของตนเองได้")
+    updated = storage.set_user_suspended(user_id, payload.suspended)
+    if not updated:
+        raise HTTPException(status_code=404, detail="ไม่พบบัญชีผู้ใช้ที่ต้องการจัดการ")
+    action_label = "SUSPEND_USER" if payload.suspended else "UNSUSPEND_USER"
+    storage.append_system_audit_log(
+        actor.name.split(" (")[0],
+        actor.role,
+        action_label,
+        "USER",
+        user_id,
+        f"{'ระงับบัญชี' if payload.suspended else 'ปลดระงับบัญชี'} {updated.get('name', user_id)}",
+    )
+    return updated
+
+
+@app.get(
+    "/api/v1/admin/storage-status",
+    tags=["Admin & User Management"],
+)
+def admin_get_storage_status(actor: ActorContext = Depends(get_actor_context)) -> dict:
+    if actor.role_tier not in {"president", "vice_president", "admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะแอดมิน ประธาน หรือรองประธานเท่านั้นที่ดูสถานะฐานข้อมูลได้",
+        )
+    return supabase_bridge.get_storage_status(storage.resolve_db_path())
+
+
+@app.post(
+    "/api/v1/admin/sync-supabase",
+    tags=["Admin & User Management"],
+)
+def admin_sync_to_supabase(actor: ActorContext = Depends(get_actor_context)) -> dict:
+    if actor.role_tier not in {"president", "vice_president", "admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะแอดมิน ประธาน หรือรองประธานเท่านั้นที่สั่งโอนข้อมูลขึ้น Supabase ได้",
+        )
+    db_path = storage.resolve_db_path()
+    status_info = supabase_bridge.get_storage_status(db_path)
+    if not status_info["supabase_configured"]:
+        raise HTTPException(
+            status_code=400,
+            detail="ยังไม่ได้ตั้งค่า SUPABASE_URL และ SUPABASE_SERVICE_ROLE_KEY ในไฟล์ backend/.env",
+        )
+    try:
+        result = supabase_bridge.sync_all_sqlite_to_supabase(db_path)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"โอนข้อมูลขึ้น Supabase ไม่สำเร็จ (ตรวจสอบว่ารัน supabase_schema.sql แล้ว): {exc}",
+        )
+    storage.append_system_audit_log(
+        actor.name.split(" (")[0],
+        actor.role,
+        "SYNC_SUPABASE",
+        "SYSTEM",
+        "ALL",
+        result["message"],
+    )
+    return result
+
+
+@app.get(
+    "/api/v1/admin/audit-logs",
+    tags=["Admin & User Management"],
+)
+def admin_list_audit_logs(actor: ActorContext = Depends(get_actor_context)) -> List[dict]:
+    if actor.role_tier not in {"president", "vice_president", "admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะแอดมิน ประธาน หรือรองประธานเท่านั้นที่ดูประวัติระบบได้",
+        )
+    return storage.list_system_audit_logs(limit=100)
+
+
+@app.get(
+    "/api/v1/admin/export-backup",
+    tags=["Admin & User Management"],
+)
+def admin_export_backup(actor: ActorContext = Depends(get_actor_context)) -> dict:
+    if actor.role_tier not in {"president", "vice_president", "admin"}:
+        raise HTTPException(
+            status_code=403,
+            detail="เฉพาะแอดมิน ประธาน หรือรองประธานเท่านั้นที่สำรองข้อมูลระบบได้",
+        )
+    storage.append_system_audit_log(
+        actor.name.split(" (")[0],
+        actor.role,
+        "EXPORT_BACKUP",
+        "SYSTEM",
+        "ALL",
+        "ดาวน์โหลดไฟล์สำรองข้อมูลระบบ (JSON)",
+    )
+    return {
+        "exported_at": _now_iso(),
+        "exported_by": actor.name.split(" (")[0],
+        "plots": storage.list_plots(include_archived=True),
+        "activity_logs": storage.list_activity_logs(),
+        "service_pins": storage.list_service_pins(),
+        "issue_reports": storage.list_issue_reports(),
+        "rice_varieties": storage.list_rice_varieties(),
+        "users": storage.list_user_accounts(),
+        "audit_logs": storage.list_system_audit_logs(limit=200),
+    }

@@ -32,6 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import { useThungLom } from '../context/ThungLomContext';
+import { API_BASE_URL, buildActorHeaders } from '../types/thunglom';
 
 export interface WeatherMarketPanelProps {
   onNavigateTab: (tab: string) => void;
@@ -398,6 +399,11 @@ export default function WeatherMarketPanel({
   );
   // --- Section 1 State: Rice Market Prices & In-App Edit Modal ---
   const [ricePrices, setRicePrices] = useState<RiceMarketVariety[]>(INITIAL_RICE_MARKET);
+  const [priceMode, setPriceMode] = useState<'AUTO' | 'MANUAL'>('AUTO');
+  const [autoPriceSync, setAutoPriceSync] = useState<boolean>(true);
+  const [isSyncingPrices, setIsSyncingPrices] = useState<boolean>(false);
+  const [priceSourceLabel, setPriceSourceLabel] = useState<string>('ฐานข้อมูลราคากลางกลุ่มฯ');
+  const [priceUpdatedAt, setPriceUpdatedAt] = useState<string>('');
 
   const displayRicePrices = useMemo(() => {
     const existingCodes = new Set(ricePrices.map((p) => p.key.toUpperCase()));
@@ -429,20 +435,61 @@ export default function WeatherMarketPanel({
   const [weatherSource, setWeatherSource] = useState<'LIVE' | 'FALLBACK'>('FALLBACK');
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string>('กำลังตรวจสอบข้อมูลล่าสุด...');
 
-  // Load saved rice prices from localStorage if available
+  // Load saved rice prices from backend API & localStorage, with optional auto-sync every 5 minutes
+  const syncRicePricesFromApi = useCallback(async (forceRefresh = false) => {
+    setIsSyncingPrices(true);
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/v1/market/rice-prices${forceRefresh ? '?refresh=true' : ''}`
+      );
+      if (res.ok) {
+        const data = (await res.json()) as {
+          mode?: 'AUTO' | 'MANUAL';
+          source_label?: string;
+          updated_at?: string;
+          items?: RiceMarketVariety[];
+        };
+        if (Array.isArray(data.items) && data.items.length > 0) {
+          setRicePrices(data.items);
+          setPriceMode(data.mode === 'MANUAL' ? 'MANUAL' : 'AUTO');
+          if (data.source_label) setPriceSourceLabel(data.source_label);
+          if (data.updated_at) setPriceUpdatedAt(data.updated_at);
+          try {
+            window.localStorage.setItem(PRICE_STORAGE_KEY, JSON.stringify(data.items));
+          } catch {
+            // Ignore storage quota errors
+          }
+        }
+      }
+    } catch {
+      // Fallback to localStorage / defaults
+    } finally {
+      setIsSyncingPrices(false);
+    }
+  }, []);
+
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(PRICE_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as RiceMarketVariety[];
-        if (Array.isArray(parsed) && parsed.length === 5) {
+        if (Array.isArray(parsed) && parsed.length > 0) {
           setRicePrices(parsed);
         }
       }
     } catch {
       // Ignore storage access errors
     }
-  }, []);
+    void syncRicePricesFromApi(false);
+  }, [syncRicePricesFromApi]);
+
+  useEffect(() => {
+    if (!autoPriceSync || priceMode === 'MANUAL') return;
+    const timer = window.setInterval(() => {
+      void syncRicePricesFromApi(true);
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [autoPriceSync, priceMode, syncRicePricesFromApi]);
 
   // Fetch live Open-Meteo data with automatic offline fallback
   const fetchLiveRainAndDroughtStatus = useCallback(
@@ -553,11 +600,21 @@ export default function WeatherMarketPanel({
     });
 
     setRicePrices(updatedList);
+    setPriceMode('MANUAL');
+    setPriceSourceLabel(`ปรับราคาด้วยตนเองโดย ${activeActor.name.split(' (')[0]}`);
     try {
       window.localStorage.setItem(PRICE_STORAGE_KEY, JSON.stringify(updatedList));
     } catch {
       // Ignore storage quota errors
     }
+    void fetch(`${API_BASE_URL}/api/v1/market/rice-prices`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...buildActorHeaders(activeActor),
+      },
+      body: JSON.stringify({ items: updatedList, mode: 'MANUAL' }),
+    }).catch(() => {});
 
     const diff = tomorrowNum - todayNum;
     const diffSummary =
@@ -635,16 +692,50 @@ export default function WeatherMarketPanel({
                 แนวโน้มราคาข้าวเปลือกและเมล็ดพันธุ์ (ราคาประจำวันนี้ และคาดการณ์วันพรุ่งนี้)
               </h2>
               <p className="max-w-3xl text-xs leading-relaxed text-emerald-100/85 sm:text-sm">
-                เปรียบเทียบราคารับซื้อข้าวเปลือกทั้ง 5 สายพันธุ์หลักในพื้นที่บ้านทุ่งล้อม หมู่ที่ 9
+                เปรียบเทียบราคารับซื้อข้าวเปลือกทั้ง {displayRicePrices.length} สายพันธุ์หลักในพื้นที่บ้านทุ่งล้อม หมู่ที่ 9
                 เพื่อประกอบการวางแผนจำหน่ายผลผลิตต่อโรงสีข้าวแต่ละแห่งได้อย่างเหมาะสม
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-center">
+            <div className="flex flex-wrap items-center gap-2 self-start lg:self-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setAutoPriceSync(true);
+                  setPriceMode('AUTO');
+                  void syncRicePricesFromApi(true);
+                  onNotify('ดึงราคารับซื้อข้าวเปลือกล่าสุดจากระบบอัตโนมัติแล้ว');
+                }}
+                disabled={isSyncingPrices}
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/25 bg-white/10 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isSyncingPrices ? 'animate-spin' : ''}`} />
+                <span>{isSyncingPrices ? 'กำลังดึงราคา...' : 'ดึงราคาอัตโนมัติ'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (priceMode === 'MANUAL') {
+                    setPriceMode('AUTO');
+                    setAutoPriceSync(true);
+                    void syncRicePricesFromApi(true);
+                    onNotify('สลับกลับเป็นโหมดซิงค์ราคาอัตโนมัติแล้ว');
+                  } else {
+                    setAutoPriceSync((p) => !p);
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold transition ${
+                  autoPriceSync && priceMode === 'AUTO'
+                    ? 'border-emerald-300/60 bg-emerald-500/20 text-emerald-100'
+                    : 'border-white/20 bg-white/10 text-white/80'
+                }`}
+              >
+                <span>{priceMode === 'MANUAL' ? 'โหมด: ปรับใส่เอง' : autoPriceSync ? 'ซิงค์อัตโนมัติ: เปิด' : 'ซิงค์อัตโนมัติ: ปิด'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => onNavigateTab('map')}
-                className="inline-flex items-center gap-2 rounded-md bg-amber-400 px-4 py-2.5 text-xs font-bold text-[#1c241e] shadow-sm transition hover:bg-amber-300"
+                className="inline-flex items-center gap-2 rounded-md bg-amber-400 px-4 py-2 text-xs font-bold text-[#1c241e] shadow-sm transition hover:bg-amber-300"
               >
                 <MapPin className="h-4 w-4" />
                 <span>ดูแผนที่พิกัดโรงสีข้าว</span>
@@ -1189,7 +1280,7 @@ export default function WeatherMarketPanel({
                   required
                   min={1000}
                   max={100000}
-                  step={50}
+                  step={1}
                   value={editPriceToday}
                   onChange={(e) => {
                     setEditPriceToday(e.target.value);
@@ -1212,7 +1303,7 @@ export default function WeatherMarketPanel({
                   required
                   min={1000}
                   max={100000}
-                  step={50}
+                  step={1}
                   value={editPriceTomorrow}
                   onChange={(e) => {
                     setEditPriceTomorrow(e.target.value);

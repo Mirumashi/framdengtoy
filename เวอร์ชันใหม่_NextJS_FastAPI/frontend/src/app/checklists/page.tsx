@@ -2,11 +2,13 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
   BookOpen,
+  Calendar,
   Camera,
   Check,
   CheckSquare,
@@ -16,6 +18,7 @@ import {
   EyeOff,
   Folder,
   FolderOpen,
+  Link2,
   Lock,
   MapPin,
   MoreHorizontal,
@@ -30,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import AppShell from '../../components/AppShell';
+import ChecklistCalendarView from '../../components/ChecklistCalendarView';
 import { Input, Textarea, FieldLabel } from '../../components/ui/form-controls';
 import { Button } from '../../components/ui/button';
 import { useThungLom } from '../../context/ThungLomContext';
@@ -154,6 +158,7 @@ export default function FarmingChecklistsPage() {
     setStatusBanner,
     handleChangePlotVisibility,
     handleSetPlotArchived,
+    handleDeletePlot,
     handleToggleSingleLogVisibility,
     handleToggleLogDone,
     handleAddActivityLog,
@@ -166,15 +171,35 @@ export default function FarmingChecklistsPage() {
   const [activitySearchQuery, setActivitySearchQuery] = useState<string>('');
   const [statusTab, setStatusTab] = useState<ChecklistStatusTab>('ALL');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
+  const [selectedLogIds, setSelectedLogIds] = useState<string[]>([]);
+  const [photoUploadError, setPhotoUploadError] = useState<string>('');
   const [starredOnly, setStarredOnly] = useState<boolean>(false);
   const [openAddPlotId, setOpenAddPlotId] = useState<string | null>(null);
   const [quickAddScrollPlotId, setQuickAddScrollPlotId] = useState<string | null>(null);
   // สถานะเปิด-ปิดแฟ้มแปลงนา (Accordion Folder) และติดดาวแฟ้มแปลง
   const [openFolderPlots, setOpenFolderPlots] = useState<Record<string, boolean>>({});
+  const prefersReducedMotion = useReducedMotion();
+  const [viewMode, setViewMode] = useState<'FOLDERS' | 'CALENDAR'>('FOLDERS');
+  const [confirmDeletePlot, setConfirmDeletePlot] = useState<FarmPlot | null>(null);
+  const [isDeletingPlot, setIsDeletingPlot] = useState<boolean>(false);
+  const canDeletePlotPerm = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role);
   const [starredPlotIds, setStarredPlotIds] = useState<string[]>([]);
   const [starredHydrated, setStarredHydrated] = useState<boolean>(false);
   const [archivedPlots, setArchivedPlots] = useState<FarmPlot[]>([]);
   const [showArchivedModal, setShowArchivedModal] = useState<boolean>(false);
+  const [hiddenPlotIds, setHiddenPlotIds] = useState<string[]>([]);
+  const [hiddenHydrated, setHiddenHydrated] = useState<boolean>(false);
+  const [showHiddenModal, setShowHiddenModal] = useState<boolean>(false);
+  const [linkedPlotIdsByPlotId, setLinkedPlotIdsByPlotId] = useState<Record<string, string[]>>({});
+  const [linkingPlotId, setLinkingPlotId] = useState<string | null>(null);
+  const [mapChoiceTarget, setMapChoiceTarget] = useState<{
+    primary: FarmPlot;
+    linked: FarmPlot[];
+  } | null>(null);
+  const [confirmCancelPublicShare, setConfirmCancelPublicShare] = useState<{
+    plot: FarmPlot;
+    nextMode: CanonicalVisibilityMode;
+  } | null>(null);
   const [confirmDeleteLog, setConfirmDeleteLog] = useState<{
     id: string;
     title: string;
@@ -281,13 +306,80 @@ export default function FarmingChecklistsPage() {
   };
 
   const onArchiveOrRestorePlot = async (plot: FarmPlot, nextArchived: boolean) => {
-    const updated = await handleSetPlotArchived(plot.id, nextArchived);
+    const updated = await handleSetPlotArchived(plot.id, nextArchived, plot);
     if (!updated) return;
     if (nextArchived) {
       setArchivedPlots((prev) => [...prev.filter((item) => item.id !== plot.id), { ...updated, archived: true }]);
     } else {
       setArchivedPlots((prev) => prev.filter((item) => item.id !== plot.id));
     }
+  };
+
+  useEffect(() => {
+    const actorKey = activeActor.userId || activeActor.memberId || activeActor.role;
+    try {
+      const rawHidden = window.localStorage.getItem(`thunglom_hidden_folders_v1_${actorKey}`);
+      const parsedHidden = rawHidden ? JSON.parse(rawHidden) : [];
+      setHiddenPlotIds(Array.isArray(parsedHidden) ? parsedHidden.filter((x): x is string => typeof x === 'string') : []);
+    } catch {
+      setHiddenPlotIds([]);
+    } finally {
+      setHiddenHydrated(true);
+    }
+    try {
+      const rawLinks = window.localStorage.getItem('thunglom_linked_folders_v1');
+      const parsedLinks = rawLinks ? JSON.parse(rawLinks) : {};
+      setLinkedPlotIdsByPlotId(parsedLinks && typeof parsedLinks === 'object' ? parsedLinks : {});
+    } catch {
+      setLinkedPlotIdsByPlotId({});
+    }
+  }, [activeActor]);
+
+  useEffect(() => {
+    if (!hiddenHydrated) return;
+    const actorKey = activeActor.userId || activeActor.memberId || activeActor.role;
+    try {
+      window.localStorage.setItem(`thunglom_hidden_folders_v1_${actorKey}`, JSON.stringify(hiddenPlotIds));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [hiddenPlotIds, hiddenHydrated, activeActor]);
+
+  const toggleHidePlotFolder = (plotId: string, plotName?: string) => {
+    setHiddenPlotIds((prev) => {
+      const isHidden = prev.includes(plotId);
+      const next = isHidden ? prev.filter((id) => id !== plotId) : [...prev, plotId];
+      setStatusBanner(
+        isHidden
+          ? `แสดงแฟ้ม "${plotName ?? plotId}" กลับมาแล้ว`
+          : `ซ่อนแฟ้ม "${plotName ?? plotId}" ออกจากหน้าหลักแล้ว (เปิดดูคืนได้ในปุ่ม แฟ้มที่ซ่อน)`
+      );
+      return next;
+    });
+  };
+
+  const toggleLinkPlots = (sourcePlotId: string, targetPlotId: string) => {
+    if (sourcePlotId === targetPlotId) return;
+    setLinkedPlotIdsByPlotId((prev) => {
+      const currentForSource = prev[sourcePlotId] ?? [];
+      const currentForTarget = prev[targetPlotId] ?? [];
+      const alreadyLinked = currentForSource.includes(targetPlotId);
+      const next = {
+        ...prev,
+        [sourcePlotId]: alreadyLinked
+          ? currentForSource.filter((id) => id !== targetPlotId)
+          : [...currentForSource, targetPlotId],
+        [targetPlotId]: alreadyLinked
+          ? currentForTarget.filter((id) => id !== sourcePlotId)
+          : [...currentForTarget, sourcePlotId],
+      };
+      try {
+        window.localStorage.setItem('thunglom_linked_folders_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
   };
 
   const onSendShareRequest = async (e: React.FormEvent) => {
@@ -390,6 +482,7 @@ export default function FarmingChecklistsPage() {
   const searchablePlots = useMemo(() => {
     const query = activitySearchQuery.trim().toLowerCase();
     const filtered = visibleMemberPlots.filter((plot) => {
+      if (hiddenPlotIds.includes(plot.id)) return false;
       if (starredOnly && !starredPlotIds.includes(plot.id)) return false;
       const visibilityMode = normalizeVisibilityMode(plot.historyVisibility ?? plot.visibilityMode);
       const variety = varietyNameMap[plot.riceVariety.toUpperCase()] ?? plot.riceVariety;
@@ -405,16 +498,26 @@ export default function FarmingChecklistsPage() {
       );
     });
     return [...filtered].sort((a, b) => Number(starredPlotIds.includes(b.id)) - Number(starredPlotIds.includes(a.id)));
-  }, [activeActor, activityLogs, activitySearchQuery, starredOnly, starredPlotIds, varietyNameMap, visibleMemberPlots]);
+  }, [activeActor, activityLogs, activitySearchQuery, hiddenPlotIds, starredOnly, starredPlotIds, varietyNameMap, visibleMemberPlots]);
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setNewLogPhotoUrl(reader.result);
-    };
-    reader.readAsDataURL(file);
+    const { validateAndReadImageFile } = await import('../../lib/imageValidation');
+    const result = await validateAndReadImageFile(file, {
+      allowedFormats: ['JPEG', 'PNG', 'WEBP'],
+      maxSizeMb: 5,
+    });
+    if (!result.valid || !result.dataUrl) {
+      const msg = result.error || 'ไฟล์ภาพไม่ถูกต้อง';
+      setPhotoUploadError(msg);
+      setStatusBanner(msg);
+      e.target.value = '';
+      return;
+    }
+    setPhotoUploadError('');
+    setNewLogPhotoUrl(result.dataUrl);
+    setStatusBanner(`ตรวจสอบไฟล์ภาพจริง (${result.detectedFormat}) สำเร็จ`);
   };
 
   const applyQuickTemplate = (
@@ -462,6 +565,20 @@ export default function FarmingChecklistsPage() {
     setNewPostTopic('');
     setNewPostContent('');
     setStatusBanner(`บันทึกองค์ความรู้ "${created.topic}" เรียบร้อยแล้ว`);
+  };
+
+  const canDeleteKnowledgePost = (post: KnowledgePost) => {
+    const actorShortName = activeActor.name.split(' (')[0];
+    return (
+      post.author === actorShortName ||
+      ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role)
+    );
+  };
+
+  const handleDeleteKnowledgePost = (post: KnowledgePost) => {
+    if (!canDeleteKnowledgePost(post)) return;
+    setKnowledgePosts((prev) => prev.filter((item) => item.id !== post.id));
+    setStatusBanner(`ลบบทความ "${post.topic}" เรียบร้อยแล้ว`);
   };
 
   const onSubmitLogReport = async (e: React.FormEvent) => {
@@ -512,7 +629,39 @@ export default function FarmingChecklistsPage() {
               </p>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <div
+                className="inline-flex rounded-lg border border-stone-300 bg-stone-100 p-1 text-xs font-bold"
+                role="group"
+                aria-label="สลับมุมมองหน้าบันทึก"
+              >
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'FOLDERS'}
+                  onClick={() => setViewMode('FOLDERS')}
+                  className={`inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
+                    viewMode === 'FOLDERS'
+                      ? 'bg-emerald-900 text-white shadow-2xs'
+                      : 'text-stone-700 hover:bg-white'
+                  }`}
+                >
+                  <Folder className="h-3.5 w-3.5" />
+                  <span>แฟ้มแปลง</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'CALENDAR'}
+                  onClick={() => setViewMode('CALENDAR')}
+                  className={`inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 py-1 transition ${
+                    viewMode === 'CALENDAR'
+                      ? 'bg-emerald-900 text-white shadow-2xs'
+                      : 'text-stone-700 hover:bg-white'
+                  }`}
+                >
+                  <Calendar className="h-3.5 w-3.5" />
+                  <span>ปฏิทิน</span>
+                </button>
+              </div>
               {searchablePlots.some((plot) => canManagePlot(activeActor, plot)) && (
                 <Button
                   type="button"
@@ -583,18 +732,12 @@ export default function FarmingChecklistsPage() {
                     <Sprout className="h-4 w-4 text-emerald-800" />
                     <span>ขอเพิ่มพันธุ์ข้าวใหม่</span>
                   </Link>
-                  <Link
-                    href="/reports"
-                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
-                  >
-                    <AlertTriangle className="h-4 w-4 text-amber-700" />
-                    <span>แจ้งปัญหา / ขอรับต้นกล้า</span>
-                  </Link>
                 </div>
               </details>
             </div>
           </div>
 
+          {viewMode === 'FOLDERS' && (
           <div className="relative rounded-xl border border-stone-200 bg-stone-50 p-2 xl:p-2 space-y-0 xl:space-y-2">
             <div className="relative flex items-center gap-2 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(12rem,17rem)] xl:gap-3">
               <label className="relative block min-w-0 flex-1">
@@ -723,6 +866,14 @@ export default function FarmingChecklistsPage() {
                     <span>คลังแฟ้ม ({archivedPlots.length})</span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setShowHiddenModal(true)}
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                >
+                  <EyeOff className="h-3.5 w-3.5 text-stone-600" />
+                  <span>แฟ้มที่ซ่อน ({hiddenPlotIds.length})</span>
+                </button>
               </div>
               <div className="flex items-center justify-between gap-3 text-sm">
                 <span className="font-semibold text-stone-700">
@@ -744,9 +895,20 @@ export default function FarmingChecklistsPage() {
               </div>
             </div>
           </div>
+          )}
 
         </section>
 
+        {viewMode === 'CALENDAR' ? (
+          <ChecklistCalendarView
+            activeActor={activeActor}
+            plots={plots}
+            activityLogs={activityLogs}
+            onToggleLogDone={handleToggleLogDone}
+            onAddActivityLog={handleAddActivityLog}
+            onNotify={setStatusBanner}
+          />
+        ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
           {/* ฝั่งซ้าย 8 คอลัมน์: แสดงแฟ้มเปิด-ปิดแยกตามแต่ละแปลงนา */}
           <div className="lg:col-span-8 xl:col-span-9 space-y-4">
@@ -808,13 +970,33 @@ export default function FarmingChecklistsPage() {
                 return true;
               });
               const isAddOpenForThisPlot = openAddPlotId === plot.id;
+              const linkedIds = linkedPlotIdsByPlotId[plot.id] ?? [];
+              const linkedPlots = plots.filter((p) => linkedIds.includes(p.id) && p.id !== plot.id);
 
               return (
-                <section
-                  key={plot.id}
-                  id={`plot-${plot.id}`}
-                  className="overflow-hidden rounded-xl border-2 border-stone-200 bg-white shadow-2xs transition"
-                >
+                <div key={plot.id} id={`plot-${plot.id}`} className="group">
+                  {/* หูแฟ้มเอกสารด้านบน (Folder Tab) */}
+                  <div className="flex items-center justify-between px-1">
+                    <div className="inline-flex items-center gap-1.5 rounded-t-xl border-2 border-b-0 border-stone-200 bg-stone-100/90 px-3 py-1 text-[11px] font-bold text-stone-700">
+                      <span
+                        className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: plot.color }}
+                      />
+                      <span>แฟ้ม #{idx + 1}</span>
+                      <span className="text-stone-400">•</span>
+                      <span className="text-emerald-800">{varietyLabel}</span>
+                      {linkedPlots.length > 0 && (
+                        <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-900">
+                          <Link2 className="h-2.5 w-2.5" />
+                          +{linkedPlots.length} แปลง
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <section
+                    style={{ borderLeftColor: plot.color, borderLeftWidth: '5px' }}
+                    className="overflow-hidden rounded-b-xl rounded-tr-xl border-2 border-stone-200 bg-white shadow-sm transition-shadow hover:shadow-md"
+                  >
                   {/* สันแฟ้มแต่ละแปลงนา — คลิกเพื่อเปิด/ปิดแฟ้ม */}
                   <div className="flex flex-col gap-2 border-b border-stone-100 bg-stone-50/70 p-3 sm:p-4 xl:p-3.5">
                     <button
@@ -852,24 +1034,68 @@ export default function FarmingChecklistsPage() {
                           </span>
                         </div>
                       </div>
-                      <span className="mt-1 shrink-0 text-stone-500">
-                        {isFolderOpen ? (
-                          <ChevronDown className="h-5 w-5" />
-                        ) : (
-                          <ChevronRight className="h-5 w-5" />
-                        )}
-                      </span>
+                      <motion.span
+                        className="mt-1 shrink-0 text-stone-500 inline-flex"
+                        animate={{ rotate: isFolderOpen ? 90 : 0 }}
+                        transition={
+                          prefersReducedMotion
+                            ? { duration: 0.01 }
+                            : { duration: 0.18, ease: [0.16, 1, 0.3, 1] }
+                        }
+                      >
+                        <ChevronRight className="h-5 w-5" />
+                      </motion.span>
                     </button>
+
+                    {linkedPlots.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-[11px]">
+                        <span className="inline-flex items-center gap-1 font-bold text-sky-900">
+                          <Link2 className="h-3.5 w-3.5" />
+                          <span>แปลงที่เชื่อมในแฟ้มนี้:</span>
+                        </span>
+                        {linkedPlots.map((lp) => (
+                          <button
+                            key={lp.id}
+                            type="button"
+                            onClick={() => {
+                              setHiddenPlotIds((prev) => prev.filter((id) => id !== lp.id));
+                              setOpenFolderPlots((prev) => ({ ...prev, [lp.id]: true }));
+                              window.setTimeout(() => {
+                                document.getElementById(`plot-${lp.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                              }, 80);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-white px-2 py-0.5 font-bold text-sky-900 hover:bg-sky-100"
+                          >
+                            <span
+                              className="inline-block h-2 w-2 rounded-full"
+                              style={{ backgroundColor: lp.color }}
+                            />
+                            <span>{lp.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
                     <div className="hidden flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-200/70 sm:flex">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Link
-                          href={`/?plotId=${plot.id}`}
-                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
-                        >
-                          <MapPin className="h-3.5 w-3.5 text-emerald-800" />
-                          <span>ดูบนแผนที่ & GPS</span>
-                        </Link>
+                        {linkedPlots.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setMapChoiceTarget({ primary: plot, linked: linkedPlots })}
+                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
+                          >
+                            <MapPin className="h-3.5 w-3.5 text-emerald-800" />
+                            <span>ดูบนแผนที่ & GPS ({linkedPlots.length + 1})</span>
+                          </button>
+                        ) : (
+                          <Link
+                            href={`/?plotId=${encodeURIComponent(plot.id)}#village-gis-map-section`}
+                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
+                          >
+                            <MapPin className="h-3.5 w-3.5 text-emerald-800" />
+                            <span>ดูบนแผนที่ & GPS</span>
+                          </Link>
+                        )}
                         <button
                           type="button"
                           onClick={() => toggleStarPlot(plot.id)}
@@ -897,17 +1123,48 @@ export default function FarmingChecklistsPage() {
                             <span>เก็บแฟ้มเข้าคลัง</span>
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => toggleHidePlotFolder(plot.id, plot.name)}
+                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-700 hover:bg-stone-100"
+                          title="ซ่อนแฟ้มที่ไม่อยากเห็นชั่วคราว"
+                        >
+                          <EyeOff className="h-3.5 w-3.5 text-stone-600" />
+                          <span>ซ่อนแฟ้ม</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLinkingPlotId(plot.id)}
+                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-3 text-xs font-bold text-sky-900 hover:bg-sky-100"
+                          title="เชื่อมแฟ้มแปลงอื่นมาไว้ด้วยกัน (เช่น 1 แฟ้ม 2 แปลง)"
+                        >
+                          <Link2 className="h-3.5 w-3.5 text-sky-700" />
+                          <span>เชื่อมแปลง ({linkedPlots.length})</span>
+                        </button>
+                        {(canDeletePlotPerm || isPlotOwnerOrAdmin) && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeletePlot(plot)}
+                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-3 text-xs font-bold text-rose-800 hover:bg-rose-100"
+                            title="ลบแฟ้มแปลงนานี้ถาวร (ไม่สามารถกู้คืนได้)"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-rose-700" />
+                            <span>ลบแฟ้มถาวร</span>
+                          </button>
+                        )}
                         <Lock className="h-3.5 w-3.5 text-emerald-800" />
                         <select
                           aria-label={`ระดับสิทธิ์การแชร์ของ ${plot.name}`}
                           disabled={!isPlotOwnerOrAdmin}
                           value={visibilityMode}
-                          onChange={(e) =>
-                            handleChangePlotVisibility(
-                              e.target.value as CanonicalVisibilityMode,
-                              plot.id
-                            )
-                          }
+                          onChange={(e) => {
+                            const nextMode = e.target.value as CanonicalVisibilityMode;
+                            if (visibilityMode === 'PUBLIC' && nextMode !== 'PUBLIC') {
+                              setConfirmCancelPublicShare({ plot, nextMode });
+                            } else {
+                              void handleChangePlotVisibility(nextMode, plot.id);
+                            }
+                          }}
                           className="min-h-11 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-900 disabled:opacity-55"
                         >
                           <option value="PRIVATE">
@@ -943,12 +1200,22 @@ export default function FarmingChecklistsPage() {
                         <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
                       </summary>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <Link
-                          href={`/?plotId=${plot.id}`}
-                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950"
-                        >
-                          <MapPin className="h-3.5 w-3.5" /> ดูบนแผนที่ & GPS
-                        </Link>
+                        {linkedPlots.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setMapChoiceTarget({ primary: plot, linked: linkedPlots })}
+                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950"
+                          >
+                            <MapPin className="h-3.5 w-3.5" /> ดูบนแผนที่ & GPS ({linkedPlots.length + 1})
+                          </button>
+                        ) : (
+                          <Link
+                            href={`/?plotId=${encodeURIComponent(plot.id)}#village-gis-map-section`}
+                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950"
+                          >
+                            <MapPin className="h-3.5 w-3.5" /> ดูบนแผนที่ & GPS
+                          </Link>
+                        )}
                         <button
                           type="button"
                           onClick={() => toggleStarPlot(plot.id)}
@@ -966,11 +1233,41 @@ export default function FarmingChecklistsPage() {
                             <Archive className="h-3.5 w-3.5" /> เก็บแฟ้มเข้าคลัง
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => toggleHidePlotFolder(plot.id, plot.name)}
+                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-700"
+                        >
+                          <EyeOff className="h-3.5 w-3.5" /> ซ่อนแฟ้ม
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLinkingPlotId(plot.id)}
+                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-3 text-xs font-bold text-sky-900"
+                        >
+                          <Link2 className="h-3.5 w-3.5" /> เชื่อมแปลง ({linkedPlots.length})
+                        </button>
+                        {(canDeletePlotPerm || isPlotOwnerOrAdmin) && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeletePlot(plot)}
+                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-3 text-xs font-bold text-rose-800"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> ลบแฟ้มถาวร
+                          </button>
+                        )}
                         <select
                           aria-label={`ระดับสิทธิ์การแชร์ของ ${plot.name}`}
                           disabled={!isPlotOwnerOrAdmin}
                           value={visibilityMode}
-                          onChange={(e) => handleChangePlotVisibility(e.target.value as CanonicalVisibilityMode, plot.id)}
+                          onChange={(e) => {
+                            const nextMode = e.target.value as CanonicalVisibilityMode;
+                            if (visibilityMode === 'PUBLIC' && nextMode !== 'PUBLIC') {
+                              setConfirmCancelPublicShare({ plot, nextMode });
+                            } else {
+                              void handleChangePlotVisibility(nextMode, plot.id);
+                            }
+                          }}
                           className="min-h-11 min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 text-xs font-bold text-stone-900 disabled:opacity-80"
                         >
                           <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
@@ -990,8 +1287,21 @@ export default function FarmingChecklistsPage() {
                     </details>
                   </div>
 
-                  {isFolderOpen && (
-                    <div className="p-2 sm:p-3 space-y-2 sm:space-y-3">
+                  <AnimatePresence initial={false}>
+                    {isFolderOpen && (
+                      <motion.div
+                        key={`folder-body-${plot.id}`}
+                        initial={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                        animate={prefersReducedMotion ? { opacity: 1 } : { height: 'auto', opacity: 1 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                        transition={
+                          prefersReducedMotion
+                            ? { duration: 0.01 }
+                            : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }
+                        }
+                        className="overflow-hidden"
+                      >
+                        <div className="p-2 sm:p-3 space-y-2 sm:space-y-3">
 
                   {/* กรณีถูกจำกัดสิทธิ์ตามระดับ PRIVATE / GROUP_ONLY */}
                   {isPlotLockedByPrivacy ? (
@@ -1129,11 +1439,16 @@ export default function FarmingChecklistsPage() {
                                 <span>แนบรูปภาพ</span>
                                 <input
                                   type="file"
-                                  accept="image/*"
+                                  accept="image/jpeg,image/png,image/webp"
                                   onChange={handlePhotoUpload}
                                   className="hidden"
                                 />
                               </label>
+                              {photoUploadError && (
+                                <p className="w-full rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-800" role="alert">
+                                  {photoUploadError}
+                                </p>
+                              )}
                               <label className="flex cursor-pointer items-center gap-1.5 text-xs font-bold text-stone-700">
                                 <input
                                   type="checkbox"
@@ -1165,6 +1480,51 @@ export default function FarmingChecklistsPage() {
                       )}
 
                       {/* รายการเช็กลิสต์ของแปลงนี้ */}
+                      {isPlotOwnerOrAdmin && displayedLogs.length > 0 && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
+                          <label className="inline-flex items-center gap-2 font-bold text-stone-800 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={
+                                displayedLogs.length > 0 &&
+                                displayedLogs.every((l) => selectedLogIds.includes(l.id))
+                              }
+                              onChange={(e) => {
+                                const plotLogIds = displayedLogs.map((l) => l.id);
+                                setSelectedLogIds((prev) =>
+                                  e.target.checked
+                                    ? Array.from(new Set([...prev, ...plotLogIds]))
+                                    : prev.filter((id) => !plotLogIds.includes(id))
+                                );
+                              }}
+                              className="h-4 w-4 accent-emerald-800"
+                            />
+                            <span>เลือกบันทึกทั้งหมดในแปลงนี้ ({displayedLogs.length} รายการ)</span>
+                          </label>
+                          {displayedLogs.some((l) => selectedLogIds.includes(l.id)) && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const targets = displayedLogs
+                                  .filter((l) => selectedLogIds.includes(l.id))
+                                  .map((l) => l.id);
+                                for (const id of targets) {
+                                  await handleDeleteActivityLog(id);
+                                }
+                                setSelectedLogIds((prev) =>
+                                  prev.filter((id) => !targets.includes(id))
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md bg-rose-700 px-3 py-1.5 font-bold text-white hover:bg-rose-800"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>
+                                ลบบันทึกที่เลือก ({displayedLogs.filter((l) => selectedLogIds.includes(l.id)).length})
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                       <div className="space-y-2.5">
                         {displayedLogs.length === 0 ? (
                           <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-6 text-center text-sm text-stone-600">
@@ -1182,6 +1542,21 @@ export default function FarmingChecklistsPage() {
                             >
                               <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
                                 <div className="flex w-full min-w-0 items-start gap-3 sm:flex-1">
+                                  {isPlotOwnerOrAdmin && (
+                                    <input
+                                      type="checkbox"
+                                      aria-label={`เลือกบันทึก ${log.title}`}
+                                      checked={selectedLogIds.includes(log.id)}
+                                      onChange={(e) =>
+                                        setSelectedLogIds((prev) =>
+                                          e.target.checked
+                                            ? [...prev, log.id]
+                                            : prev.filter((id) => id !== log.id)
+                                        )
+                                      }
+                                      className="mt-1 h-4 w-4 shrink-0 accent-emerald-800"
+                                    />
+                                  )}
                                   <button
                                     type="button"
                                     disabled={!isPlotOwnerOrAdmin}
@@ -1327,9 +1702,12 @@ export default function FarmingChecklistsPage() {
                       </div>
                     </>
                   )}
-                    </div>
-                  )}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </section>
+                </div>
               );
             })}
           </div>
@@ -1498,7 +1876,19 @@ export default function FarmingChecklistsPage() {
                     key={post.id}
                     className="rounded-xl border border-stone-200 bg-stone-50 p-3.5 space-y-1.5"
                   >
-                    <h3 className="text-sm font-bold text-stone-950">{post.topic}</h3>
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-sm font-bold text-stone-950">{post.topic}</h3>
+                      {canDeleteKnowledgePost(post) && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteKnowledgePost(post)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>ลบ</span>
+                        </button>
+                      )}
+                    </div>
                     <p className="text-xs leading-relaxed text-stone-700">{post.content}</p>
                     <div className="flex items-center justify-between text-[11px] text-stone-500">
                       <span>{post.author}</span>
@@ -1510,6 +1900,7 @@ export default function FarmingChecklistsPage() {
             </section>
           </aside>
         </div>
+        )}
       </div>
 
       {lightboxPhoto && (
@@ -1735,18 +2126,282 @@ export default function FarmingChecklistsPage() {
                         เจ้าของ: {plot.ownerName} • {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void onArchiveOrRestorePlot(plot, false)}
-                      className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg bg-emerald-800 px-3 py-1.5 font-bold text-white hover:bg-emerald-900"
-                    >
-                      <ArchiveRestore className="h-3.5 w-3.5" />
-                      <span>กู้คืนแฟ้ม</span>
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void onArchiveOrRestorePlot(plot, false)}
+                        className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg bg-emerald-800 px-3 py-1.5 font-bold text-white hover:bg-emerald-900"
+                      >
+                        <ArchiveRestore className="h-3.5 w-3.5" />
+                        <span>กู้คืนแฟ้ม</span>
+                      </button>
+                      {(canDeletePlotPerm || canManagePlot(activeActor, plot)) && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeletePlot(plot)}
+                          className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 font-bold text-rose-800 hover:bg-rose-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>ลบแฟ้มถาวร</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {showHiddenModal && (
+        <div
+          className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/65 p-4"
+          onClick={() => setShowHiddenModal(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-xl border border-stone-200 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div className="flex items-center gap-2">
+                <EyeOff className="h-5 w-5 text-stone-700" />
+                <h3 className="font-heading text-base font-bold text-stone-950">
+                  แฟ้มที่ซ่อนไว้ ({hiddenPlotIds.length})
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHiddenModal(false)}
+                className="rounded-md p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {hiddenPlotIds.length === 0 ? (
+              <p className="py-4 text-center text-xs text-stone-600">
+                ยังไม่มีแฟ้มที่ซ่อนไว้ — กดปุ่ม &ldquo;ซ่อนแฟ้ม&rdquo; บนแฟ้มที่ไม่อยากเห็นได้ตลอดเวลา
+              </p>
+            ) : (
+              <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+                {plots
+                  .filter((p) => hiddenPlotIds.includes(p.id))
+                  .map((plot) => (
+                    <div
+                      key={plot.id}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-stone-200 bg-stone-50 p-3 text-xs"
+                    >
+                      <div>
+                        <div className="font-bold text-stone-950">{plot.name}</div>
+                        <div className="text-stone-600">
+                          เจ้าของ: {plot.ownerName} • {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => toggleHidePlotFolder(plot.id, plot.name)}
+                        className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg bg-emerald-800 px-3 py-1.5 font-bold text-white hover:bg-emerald-900"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>นำกลับมาแสดง</span>
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {linkingPlotId && (() => {
+        const sourcePlot = plots.find((p) => p.id === linkingPlotId);
+        if (!sourcePlot) return null;
+        const linkedIds = linkedPlotIdsByPlotId[sourcePlot.id] ?? [];
+        const otherPlots = plots.filter(
+          (p) => p.id !== sourcePlot.id && !p.archived && p.memberId === sourcePlot.memberId
+        );
+        return (
+          <div
+            className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/65 p-4"
+            onClick={() => setLinkingPlotId(null)}
+          >
+            <div
+              className="w-full max-w-lg rounded-xl border border-stone-200 bg-white p-5 shadow-2xl space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <Link2 className="h-5 w-5 text-sky-700" />
+                  <div>
+                    <h3 className="font-heading text-base font-bold text-stone-950">
+                      เชื่อมแปลงเข้ากับแฟ้มนี้
+                    </h3>
+                    <p className="text-[11px] text-stone-500">
+                      แฟ้มหลัก: {sourcePlot.name} (เฉพาะแปลงของเจ้าของเดียวกัน)
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLinkingPlotId(null)}
+                  className="rounded-md p-1 text-stone-500 hover:bg-stone-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              {otherPlots.length === 0 ? (
+                <p className="py-4 text-center text-xs text-stone-600">
+                  ยังไม่มีแปลงนาอื่นของเจ้าของเดียวกันให้เชื่อมเข้าแฟ้มนี้
+                </p>
+              ) : (
+                <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+                  {otherPlots.map((candidate) => {
+                    const isLinked = linkedIds.includes(candidate.id);
+                    return (
+                      <div
+                        key={candidate.id}
+                        className="flex items-center justify-between gap-3 rounded-lg border border-stone-200 bg-stone-50 p-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-stone-950 truncate">{candidate.name}</div>
+                          <div className="text-stone-600 truncate">
+                            {candidate.ownerName} • {candidate.rai} ไร่ {candidate.ngan} งาน {candidate.wah} ตร.ว.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => toggleLinkPlots(sourcePlot.id, candidate.id)}
+                          className={`inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-3 py-1.5 font-bold ${
+                            isLinked
+                              ? 'border border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                              : 'bg-sky-700 text-white hover:bg-sky-800'
+                          }`}
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                          <span>{isLinked ? 'ยกเลิกเชื่อม' : 'เชื่อมเข้าแฟ้ม'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+      {mapChoiceTarget && (
+        <div
+          className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/65 p-4"
+          onClick={() => setMapChoiceTarget(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-stone-200 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div className="flex items-center gap-2">
+                <MapPin className="h-5 w-5 text-emerald-700" />
+                <div>
+                  <h3 className="font-heading text-base font-bold text-stone-950">
+                    เลือกแปลงที่จะดูบนแผนที่ & GPS
+                  </h3>
+                  <p className="text-[11px] text-stone-500">
+                    แฟ้มนี้มีแปลงที่เชื่อมอยู่ {mapChoiceTarget.linked.length + 1} แปลง
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMapChoiceTarget(null)}
+                className="rounded-md p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+              {[mapChoiceTarget.primary, ...mapChoiceTarget.linked].map((targetPlot, idx) => (
+                <Link
+                  key={targetPlot.id}
+                  href={`/?plotId=${encodeURIComponent(targetPlot.id)}#village-gis-map-section`}
+                  onClick={() => setMapChoiceTarget(null)}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-stone-200 bg-stone-50 p-3 text-xs hover:border-emerald-400 hover:bg-emerald-50/70 transition"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 font-bold text-stone-950">
+                      <span
+                        className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: targetPlot.color }}
+                      />
+                      <span className="truncate">{targetPlot.name}</span>
+                      {idx === 0 && (
+                        <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-900">
+                          แปลงหลัก
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-stone-600 truncate">
+                      {targetPlot.riceVariety} • {targetPlot.rai} ไร่ {targetPlot.ngan} งาน {targetPlot.wah} ตร.ว.
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-800 px-2.5 py-1.5 font-bold text-white">
+                    <MapPin className="h-3.5 w-3.5" />
+                    <span>เปิดแผนที่</span>
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      {confirmCancelPublicShare && (
+        <div
+          className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/65 p-4"
+          onClick={() => setConfirmCancelPublicShare(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-stone-200 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Lock className="h-5 w-5 text-amber-600" />
+                <h3 className="font-heading text-base font-bold text-stone-950">
+                  ยืนยันการยกเลิกแชร์แบบเปิดเผย
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmCancelPublicShare(null)}
+                className="rounded-md p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-stone-700 leading-relaxed">
+              ท่านต้องการยกเลิกการแชร์แบบเปิดเผยของแฟ้ม{' '}
+              <strong>&ldquo;{confirmCancelPublicShare.plot.name}&rdquo;</strong>{' '}
+              และเปลี่ยนเป็น{' '}
+              <strong>{HISTORY_VISIBILITY_META[confirmCancelPublicShare.nextMode].shortLabel}</strong>{' '}
+              ใช่หรือไม่?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmCancelPublicShare(null)}
+                className="rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-bold text-stone-700"
+              >
+                คงแบบเปิดเผยไว้
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = confirmCancelPublicShare;
+                  setConfirmCancelPublicShare(null);
+                  await handleChangePlotVisibility(target.nextMode, target.plot.id);
+                }}
+                className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700"
+              >
+                ยืนยันยกเลิกแชร์เปิดเผย
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1798,6 +2453,77 @@ export default function FarmingChecklistsPage() {
                 className="rounded-lg bg-rose-700 px-4 py-2 text-xs font-bold text-white hover:bg-rose-800"
               >
                 ยืนยันลบ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {confirmDeletePlot && (
+        <div
+          className="fixed inset-0 z-[1250] flex items-center justify-center bg-stone-950/70 p-4"
+          onClick={() => !isDeletingPlot && setConfirmDeletePlot(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border-2 border-rose-400 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-5 w-5 text-rose-700" />
+                <h3 className="font-heading text-base font-bold text-stone-950">
+                  ยืนยันการลบแฟ้มแปลงนาถาวร
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={isDeletingPlot}
+                onClick={() => setConfirmDeletePlot(null)}
+                className="rounded-md p-1 text-stone-500 hover:bg-stone-100 disabled:opacity-50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs text-stone-700 leading-relaxed">
+              <p>
+                ท่านต้องการลบแฟ้มแปลงนา <strong>&ldquo;{confirmDeletePlot.name}&rdquo;</strong> (เจ้าของ:{' '}
+                {confirmDeletePlot.ownerName}) ออกจากระบบอย่างถาวรใช่หรือไม่?
+              </p>
+              <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 font-semibold text-rose-900">
+                คำเตือน: การลบถาวรจะลบข้อมูลแปลงนาและบันทึกกิจกรรมทั้งหมดในแฟ้มนี้ และไม่สามารถกู้คืนได้
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeletingPlot}
+                onClick={() => {
+                  setConfirmDeletePlot(null);
+                  setStatusBanner('ยกเลิกการลบแฟ้มแปลงนาแล้ว');
+                }}
+                className="rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-bold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingPlot}
+                onClick={async () => {
+                  const target = confirmDeletePlot;
+                  setIsDeletingPlot(true);
+                  try {
+                    const ok = await handleDeletePlot(target.id);
+                    if (ok) {
+                      setArchivedPlots((prev) => prev.filter((item) => item.id !== target.id));
+                      setConfirmDeletePlot(null);
+                    }
+                  } finally {
+                    setIsDeletingPlot(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-4 py-2 text-xs font-bold text-white hover:bg-rose-800 disabled:opacity-60"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{isDeletingPlot ? 'กำลังลบ...' : 'ยืนยันลบถาวร'}</span>
               </button>
             </div>
           </div>

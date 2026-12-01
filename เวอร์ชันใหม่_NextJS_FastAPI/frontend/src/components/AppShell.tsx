@@ -88,6 +88,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [guideOpen, setGuideOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [toastEnabled, setToastEnabled] = useState(true);
+  const toastEnabledRef = useRef(true);
   const isFirstBannerRef = useRef(true);
 
   const {
@@ -113,7 +114,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       document.documentElement.classList.toggle('dark', Boolean(prefersDark));
       const savedToast = window.localStorage.getItem('thunglom_toast_enabled');
       if (savedToast === 'false') {
+        toastEnabledRef.current = false;
         setToastEnabled(false);
+      }
+      const savedDismissed = window.sessionStorage.getItem('thunglom_dismissed_issue_alert_count');
+      if (savedDismissed) {
+        const parsed = Number.parseInt(savedDismissed, 10);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          setDismissedAlertCount(parsed);
+        }
       }
     } catch {
       // ignore
@@ -121,20 +130,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleToastEnabled = () => {
-    setToastEnabled((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem('thunglom_toast_enabled', next ? 'true' : 'false');
-      } catch {
-        // ignore
-      }
-      if (!next) {
-        toast.dismiss();
-      } else {
-        toast.success('เปิดการแจ้งเตือนมุมจอแล้ว', { duration: 2200 });
-      }
-      return next;
-    });
+    const next = !toastEnabled;
+    toastEnabledRef.current = next;
+    setToastEnabled(next);
+    try {
+      window.localStorage.setItem('thunglom_toast_enabled', next ? 'true' : 'false');
+    } catch {
+      // ignore
+    }
+    if (!next) {
+      toast.dismiss();
+    } else {
+      toast.success('เปิดการแจ้งเตือนมุมจอแล้ว', { id: 'toast-toggle', duration: 2200 });
+    }
   };
 
   const toggleDarkMode = () => {
@@ -168,9 +176,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       isFirstBannerRef.current = false;
       return;
     }
-    if (!statusBanner || !toastEnabled) return;
-    toast.success(statusBanner, { duration: 3600 });
-  }, [statusBanner, toastEnabled]);
+    if (!statusBanner || !toastEnabledRef.current) return;
+    toast.success(statusBanner, { id: 'status-banner', duration: 3600 });
+  }, [statusBanner]);
 
   const actorInitials = activeActor.name
     .replace(/^(นาย|นางสาว|นาง|น\.ส\.)/, '')
@@ -178,23 +186,23 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     .slice(0, 2);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#faf9f5] dark:bg-[#0f1411] text-stone-800">
+    <div className="min-h-screen flex flex-col bg-[#faf9f5] dark:bg-[#0f1411] text-stone-800 dark:text-stone-200">
       {/* ======================================================== */}
       {/* TOP APP NAVIGATION BAR                                   */}
       {/* ======================================================== */}
-      <header className="sticky top-0 z-[1100] bg-[#faf9f5]/[0.92] dark:bg-[#0f1411]/[0.92] backdrop-blur-md border-b border-stone-200/80 print:hidden">
+      <header className="sticky top-0 z-[1100] bg-[#faf9f5]/[0.92] dark:bg-[#0f1411]/[0.92] backdrop-blur-md border-b border-stone-200/80 dark:border-stone-800/80 print:hidden transition-colors">
         <div className="max-w-screen-2xl mx-auto px-3 sm:px-5 lg:px-6 h-16 flex items-center justify-between gap-3">
           {/* Brand Identity */}
-          <Link href="/" className="flex items-center gap-2.5 min-w-[40px] flex-1 overflow-hidden">
-            <div className="w-9 h-9 rounded-xl bg-emerald-900 flex items-center justify-center text-emerald-50 shrink-0">
+          <Link href="/" className="flex items-center gap-2.5 min-w-[40px] flex-1 overflow-hidden group">
+            <div className="w-9 h-9 rounded-xl bg-emerald-900 dark:bg-emerald-800 flex items-center justify-center text-emerald-50 shrink-0 shadow-2xs group-hover:bg-emerald-950 transition-colors">
               <Sprout className="w-5 h-5" />
             </div>
             <div className="min-w-0 flex-1 overflow-hidden">
-              <span className="font-heading font-bold text-xs sm:text-sm tracking-tight text-stone-900 block leading-tight truncate">
+              <span className="font-heading font-bold text-xs sm:text-sm tracking-tight text-stone-900 dark:text-stone-100 block leading-tight truncate">
                 กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9
               </span>
-              <span className="hidden xl:block text-[11px] text-stone-500 font-medium truncate">
-                ระบบสารสนเทศพื้นที่เพาะปลูกและบริการชุมชน
+              <span className="hidden xl:block text-[11px] text-stone-500 dark:text-stone-400 font-medium truncate">
+                ระบบสารสนเทศการรับแจ้งปัญหาการทำนาและบริการชุมชน
               </span>
             </div>
           </Link>
@@ -212,20 +220,20 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`px-2.5 py-1.5 2xl:px-3 2xl:py-2 rounded-lg flex items-center space-x-1.5 whitespace-nowrap shrink-0 transition ${
+                  className={`px-2.5 py-1.5 2xl:px-3 2xl:py-2 rounded-lg flex items-center space-x-1.5 whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.98] ${
                     isActive
-                      ? 'bg-emerald-900 text-white shadow-xs'
-                      : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                      ? 'bg-emerald-900 dark:bg-emerald-800 text-white shadow-xs'
+                      : 'text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800/60 hover:text-stone-950 dark:hover:text-stone-100'
                   }`}
                 >
                   <Icon
-                    className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-200' : 'text-stone-600'}`}
+                    className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-200' : 'text-stone-600 dark:text-stone-400'}`}
                   />
                   <span>{item.label}</span>
                   {item.href === '/reports' && canReceiveIssueAlert && pendingIssueCount > 0 && (
                     <span
                       title="มีเรื่องแจ้งปัญหาใหม่รอดำเนินการ"
-                      className="ml-0.5 inline-flex h-4 min-w-4 2xl:h-5 2xl:min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-extrabold text-white"
+                      className="ml-0.5 inline-flex h-4 min-w-4 2xl:h-5 2xl:min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-extrabold text-white animate-pulse"
                     >
                       {pendingIssueCount}
                     </span>
@@ -238,10 +246,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className={`px-2.5 py-1.5 2xl:px-3 2xl:py-2 rounded-lg flex items-center space-x-1.5 whitespace-nowrap shrink-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 ${
+                  className={`px-2.5 py-1.5 2xl:px-3 2xl:py-2 rounded-lg flex items-center space-x-1.5 whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 ${
                     ['/varieties', '/weather', '/admin', '/profile'].includes(pathname)
-                      ? 'bg-emerald-900 text-white shadow-xs'
-                      : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                      ? 'bg-emerald-900 dark:bg-emerald-800 text-white shadow-xs'
+                      : 'text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800/60 hover:text-stone-950 dark:hover:text-stone-100'
                   }`}
                 >
                   <MoreHorizontal className="w-4 h-4 shrink-0" />
@@ -472,7 +480,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               </Link>
               <button
                 type="button"
-                onClick={() => setDismissedAlertCount(pendingIssueCount)}
+                onClick={() => {
+                  setDismissedAlertCount(pendingIssueCount);
+                  try {
+                    window.sessionStorage.setItem('thunglom_dismissed_issue_alert_count', String(pendingIssueCount));
+                  } catch {
+                    // ignore
+                  }
+                }}
                 className="inline-flex min-h-11 items-center rounded-md border border-stone-200 bg-stone-50 px-3 font-semibold text-stone-700 hover:bg-stone-100 transition"
                 aria-label="ซ่อนแจ้งเตือนปัญหาใหม่"
               >
@@ -643,7 +658,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Bottom Tab Bar (กดด้วยนิ้วโป้งง่ายบนมือถือ < md) */}
       <nav
         aria-label="แถบเมนูหลักบนมือถือ"
-        className="xl:hidden fixed bottom-0 inset-x-0 z-[1050] border-t border-stone-200 bg-white/95 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.06)] print:hidden"
+        className="xl:hidden fixed bottom-0 inset-x-0 z-[1050] border-t border-stone-200 dark:border-stone-800 bg-white/95 dark:bg-[#121714]/95 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.06)] print:hidden transition-colors pb-[max(0.25rem,env(safe-area-inset-bottom))]"
       >
         <div className="grid grid-cols-5 h-16">
           {NAV_ITEMS.filter((item) =>
@@ -658,20 +673,20 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 key={item.href}
                 href={item.href}
                 onClick={() => setMobileMoreOpen(false)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-all duration-150 active:scale-[0.95] ${
                   isActive
-                    ? 'text-emerald-800'
-                    : 'text-stone-600 hover:text-stone-900'
+                    ? 'text-emerald-800 dark:text-emerald-400'
+                    : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
                 }`}
               >
                 <div
-                  className={`relative flex h-7 w-11 items-center justify-center rounded-full transition ${
-                    isActive ? 'bg-emerald-100 text-emerald-900' : ''
+                  className={`relative flex h-7 w-12 items-center justify-center rounded-full transition-all duration-200 ${
+                    isActive ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-900 dark:text-emerald-200' : ''
                   }`}
                 >
                   <Icon className="h-4 w-4" />
                   {item.href === '/reports' && canReceiveIssueAlert && pendingIssueCount > 0 && (
-                    <span className="absolute -top-0.5 right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-extrabold text-white">
+                    <span className="absolute -top-0.5 right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-extrabold text-white animate-pulse">
                       {pendingIssueCount}
                     </span>
                   )}
@@ -684,16 +699,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => setMobileMoreOpen((prev) => !prev)}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition ${
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold transition-all duration-150 active:scale-[0.95] ${
               mobileMoreOpen || ['/varieties', '/weather', '/admin'].includes(pathname)
-                ? 'text-emerald-800'
-                : 'text-stone-600 hover:text-stone-900'
+                ? 'text-emerald-800 dark:text-emerald-400'
+                : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
             }`}
           >
             <div
-              className={`flex h-7 w-11 items-center justify-center rounded-full transition ${
+              className={`flex h-7 w-12 items-center justify-center rounded-full transition-all duration-200 ${
                 mobileMoreOpen || ['/varieties', '/weather', '/admin'].includes(pathname)
-                  ? 'bg-emerald-100 text-emerald-900'
+                  ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-900 dark:text-emerald-200'
                   : ''
               }`}
             >

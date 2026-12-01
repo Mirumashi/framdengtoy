@@ -43,7 +43,27 @@ import {
   normalizeVisibilityMode,
 } from '../../types/thunglom';
 
-type AdminTab = 'PLOTS_AUDIT' | 'REPORTS_AUDIT' | 'PINS_AUDIT' | 'VARIETY_SYSTEM' | 'USERS_AUDIT';
+type AdminTab = 'PLOTS_AUDIT' | 'REPORTS_AUDIT' | 'PINS_AUDIT' | 'VARIETY_SYSTEM' | 'USERS_AUDIT' | 'SYSTEM_HEALTH';
+
+interface SystemAuditLog {
+  id: string;
+  actor_name: string;
+  actor_role: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  detail: string;
+  created_at: string;
+}
+
+interface StorageStatusInfo {
+  supabase_configured: boolean;
+  active_mode: string;
+  active_mode_label: string;
+  supabase_url_host: string;
+  storage_bucket: string;
+  sqlite_path: string;
+}
 type ReportCategoryFilter = 'ALL' | 'LOG' | 'POST' | 'PIN' | 'ISSUE';
 
 interface AdminUserAccount {
@@ -59,6 +79,9 @@ interface AdminUserAccount {
   pending_avatar_url: string;
   profile_approval_status: 'APPROVED' | 'PENDING' | 'REJECTED';
   profile_approved_by: string;
+  account_status?: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
+  account_approved_by?: string;
+  is_suspended?: boolean;
 }
 
 const ROLE_DEFAULT_LABELS: Record<UserRole, string> = {
@@ -83,6 +106,8 @@ export default function AdminAuditDashboardPage() {
     handleSelectPlot,
     handleApprovePlot,
     handleSetPlotArchived,
+    handleDeletePlot,
+    handleDeleteIssueReport,
     handleApproveServicePin,
     handleDeleteServicePin,
     handleMemberReviewIssue,
@@ -102,6 +127,14 @@ export default function AdminAuditDashboardPage() {
   const [userAccounts, setUserAccounts] = useState<AdminUserAccount[]>([]);
   const [pendingProfiles, setPendingProfiles] = useState<AdminUserAccount[]>([]);
   const [isRefreshingAdminData, setIsRefreshingAdminData] = useState<boolean>(false);
+  const [selectedPlotIds, setSelectedPlotIds] = useState<string[]>([]);
+  const [selectedIssueIds, setSelectedIssueIds] = useState<string[]>([]);
+  const [selectedPinIds, setSelectedPinIds] = useState<string[]>([]);
+  const [auditLogs, setAuditLogs] = useState<SystemAuditLog[]>([]);
+  const [storageStatus, setStorageStatus] = useState<StorageStatusInfo | null>(null);
+  const [isSyncingSupabase, setIsSyncingSupabase] = useState<boolean>(false);
+  const [supabaseSyncMessage, setSupabaseSyncMessage] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
+  const [isExportingBackup, setIsExportingBackup] = useState<boolean>(false);
 
   const isAdmin = activeActor.role === 'ADMIN';
   const isExecutiveOrAdmin = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role);
@@ -113,10 +146,16 @@ export default function AdminAuditDashboardPage() {
     setIsRefreshingAdminData(true);
     try {
       const headers = buildActorHeaders(activeActor);
-      const [pendingRes, usersRes, archivedRes] = await Promise.allSettled([
+      const [pendingRes, usersRes, archivedRes, auditRes, storageRes] = await Promise.allSettled([
         fetch(`${API_BASE_URL}/api/v1/profile/pending/list`, { headers }),
         fetch(`${API_BASE_URL}/api/v1/admin/users`, { headers }),
         apiClient.listFarmPlots(undefined, { includeArchived: true, actor: activeActor }),
+        isExecutiveOrAdmin
+          ? fetch(`${API_BASE_URL}/api/v1/admin/audit-logs`, { headers })
+          : Promise.resolve(null),
+        isExecutiveOrAdmin
+          ? fetch(`${API_BASE_URL}/api/v1/admin/storage-status`, { headers })
+          : Promise.resolve(null),
       ]);
 
       if (pendingRes.status === 'fulfilled' && pendingRes.value.ok) {
@@ -127,6 +166,18 @@ export default function AdminAuditDashboardPage() {
       if (usersRes.status === 'fulfilled' && usersRes.value.ok) {
         const list = await usersRes.value.json();
         if (Array.isArray(list)) setUserAccounts(list);
+      }
+
+      if (auditRes.status === 'fulfilled' && auditRes.value && auditRes.value.ok) {
+        const logs = await auditRes.value.json();
+        if (Array.isArray(logs)) setAuditLogs(logs);
+      }
+
+      if (storageRes.status === 'fulfilled' && storageRes.value && storageRes.value.ok) {
+        const statusData = (await storageRes.value.json()) as StorageStatusInfo;
+        if (statusData && typeof statusData.active_mode === 'string') {
+          setStorageStatus(statusData);
+        }
       }
 
       if (
@@ -212,6 +263,137 @@ export default function AdminAuditDashboardPage() {
     } catch {
       setStatusBanner('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อปรับระดับสิทธิ์ผู้ใช้ได้');
     }
+  };
+
+  const pendingAccounts = useMemo(
+    () => userAccounts.filter((u) => u.account_status === 'PENDING_APPROVAL'),
+    [userAccounts]
+  );
+
+  const handleApproveUserAccount = async (userId: string, decision: 'APPROVED' | 'REJECTED') => {
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/v1/admin/users/${encodeURIComponent(userId)}/account-approval`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildActorHeaders(activeActor),
+          },
+          body: JSON.stringify({ decision }),
+        }
+      );
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
+        setStatusBanner(err.detail || `อนุมัติบัญชีไม่สำเร็จ (HTTP ${res.status})`);
+        return;
+      }
+      const updated = (await res.json()) as AdminUserAccount;
+      setUserAccounts((prev) =>
+        prev.map((u) => (u.user_id === userId ? { ...u, ...updated } : u))
+      );
+      setStatusBanner(
+        decision === 'APPROVED'
+          ? `อนุมัติบัญชี "${updated.name}" เข้าใช้งานเรียบร้อยแล้ว`
+          : `ปฏิเสธคำขอสมัครใช้งานของ "${updated.name}" แล้ว`
+      );
+    } catch {
+      setStatusBanner('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่ออนุมัติผู้สมัครใช้งานได้');
+    }
+  };
+
+  const handleToggleUserSuspend = async (user: AdminUserAccount) => {
+    const nextSuspended = !user.is_suspended;
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/v1/admin/users/${encodeURIComponent(user.user_id)}/suspend`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildActorHeaders(activeActor),
+          },
+          body: JSON.stringify({ suspended: nextSuspended }),
+        }
+      );
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
+        setStatusBanner(err.detail || `ปรับสถานะบัญชีไม่สำเร็จ (HTTP ${res.status})`);
+        return;
+      }
+      const updated = (await res.json()) as AdminUserAccount;
+      setUserAccounts((prev) =>
+        prev.map((u) => (u.user_id === user.user_id ? { ...u, ...updated } : u))
+      );
+      setStatusBanner(
+        nextSuspended
+          ? `ระงับการใช้งานบัญชี "${updated.name}" ชั่วคราวแล้ว`
+          : `ปลดระงับบัญชี "${updated.name}" เรียบร้อยแล้ว`
+      );
+      void loadAdminBackendData();
+    } catch {
+      setStatusBanner('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อระงับบัญชีได้');
+    }
+  };
+
+  const handleExportSystemBackup = async () => {
+    setIsExportingBackup(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/admin/export-backup`, {
+        headers: buildActorHeaders(activeActor),
+      });
+      if (!res.ok) {
+        setStatusBanner(`สำรองข้อมูลไม่สำเร็จ (HTTP ${res.status})`);
+        return;
+      }
+      const data = await res.json();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `thunglom-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setStatusBanner('ดาวน์โหลดไฟล์สำรองข้อมูลระบบ (JSON) เรียบร้อยแล้ว');
+      void loadAdminBackendData();
+    } catch {
+      setStatusBanner('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อสำรองข้อมูลได้');
+    } finally {
+      setIsExportingBackup(false);
+    }
+  };
+
+  const handleBulkDeletePlots = async () => {
+    if (!isExecutiveOrAdmin || selectedPlotIds.length === 0) return;
+    let deletedCount = 0;
+    for (const id of selectedPlotIds) {
+      if (await handleDeletePlot(id)) deletedCount += 1;
+    }
+    setArchivedPlots((prev) => prev.filter((p) => !selectedPlotIds.includes(p.id)));
+    setSelectedPlotIds([]);
+    setStatusBanner(`ลบแปลงนาที่เลือก ${deletedCount} รายการเรียบร้อยแล้ว`);
+  };
+
+  const handleBulkDeleteIssues = async () => {
+    if (!isExecutiveOrAdmin || selectedIssueIds.length === 0) return;
+    let deletedCount = 0;
+    for (const id of selectedIssueIds) {
+      if (await handleDeleteIssueReport(id)) deletedCount += 1;
+    }
+    setSelectedIssueIds([]);
+    setStatusBanner(`ลบรายการแจ้งปัญหาที่เลือก ${deletedCount} รายการเรียบร้อยแล้ว`);
+  };
+
+  const handleBulkDeletePins = async () => {
+    if (!isExecutiveOrAdmin || selectedPinIds.length === 0) return;
+    let deletedCount = 0;
+    for (const id of selectedPinIds) {
+      if (await handleDeleteServicePin(id)) deletedCount += 1;
+    }
+    setSelectedPinIds([]);
+    setStatusBanner(`ลบหมุดบริการที่เลือก ${deletedCount} รายการเรียบร้อยแล้ว`);
   };
 
   const handleAdminArchiveToggle = async (plot: FarmPlot, nextArchived: boolean) => {
@@ -574,10 +756,69 @@ export default function AdminAuditDashboardPage() {
               }`}
             >
               <Users className="h-4 w-4" />
-              <span>จัดการสมาชิก & โปรไฟล์ ({pendingProfiles.length} รออนุมัติ)</span>
+              <span>จัดการสมาชิก & โปรไฟล์ ({pendingAccounts.length + pendingProfiles.length} รออนุมัติ)</span>
             </button>
+            {isExecutiveOrAdmin && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('SYSTEM_HEALTH')}
+                className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3.5 py-2 transition ${
+                  activeTab === 'SYSTEM_HEALTH'
+                    ? 'bg-emerald-900 text-white'
+                    : 'border border-stone-300 bg-stone-50 text-stone-800 hover:bg-stone-100'
+                }`}
+              >
+                <ShieldCheck className="h-4 w-4" />
+                <span>ประวัติ &amp; สำรองข้อมูล ({auditLogs.length})</span>
+              </button>
+            )}
           </div>
         </section>
+
+        {/* คิวอนุมัติผู้สมัครใช้งานใหม่ (ประธาน / รองประธาน / แอดมิน ช่วยกันอนุมัติได้) */}
+        {isExecutiveOrAdmin && pendingAccounts.length > 0 && (
+          <section className="rounded-xl border border-emerald-300 bg-emerald-50/70 p-4 sm:p-5 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="font-heading text-sm text-emerald-950">
+                ผู้สมัครใช้งานใหม่รออนุมัติเข้าสู่ระบบ ({pendingAccounts.length} บัญชี)
+              </strong>
+              <span className="font-semibold text-emerald-900">
+                ประธาน รองประธาน และแอดมินสามารถช่วยกันอนุมัติได้
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {pendingAccounts.map((acc) => (
+                <div
+                  key={acc.user_id}
+                  className="rounded-lg border border-emerald-200 bg-white p-3 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div>
+                    <div className="font-bold text-stone-950">{acc.name}</div>
+                    <div className="text-[11px] text-stone-600">
+                      {acc.role_label} ({acc.member_id}) • โทร {acc.phone || '-'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleApproveUserAccount(acc.user_id, 'APPROVED')}
+                      className="rounded-md bg-emerald-800 px-3 py-1.5 font-bold text-white hover:bg-emerald-900"
+                    >
+                      อนุมัติเข้าใช้งาน
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleApproveUserAccount(acc.user_id, 'REJECTED')}
+                      className="rounded-md border border-rose-300 bg-rose-50 px-3 py-1.5 font-bold text-rose-700 hover:bg-rose-100"
+                    >
+                      ไม่อนุมัติ
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* คิวอนุมัติการแก้ไขชื่อและรูปโปรไฟล์ (แสดงเตือนด้านบนทุกแท็บเมื่อมีรายการค้าง) */}
         {pendingProfiles.length > 0 && (
@@ -697,10 +938,43 @@ export default function AdminAuditDashboardPage() {
               </div>
             </div>
 
+            {isExecutiveOrAdmin && selectedPlotIds.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs">
+                <span className="font-bold text-rose-900">
+                  เลือกแปลงนาไว้ {selectedPlotIds.length} รายการ
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleBulkDeletePlots()}
+                  className="inline-flex items-center gap-1 rounded-md bg-rose-700 px-3 py-1.5 font-bold text-white hover:bg-rose-800"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>ลบแปลงนาที่เลือก ({selectedPlotIds.length})</span>
+                </button>
+              </div>
+            )}
             <div className="overflow-x-auto rounded-xl border border-stone-200">
               <table className="w-full border-collapse text-left text-xs">
                 <thead className="bg-stone-100 text-stone-700 font-bold">
                   <tr>
+                    {isExecutiveOrAdmin && (
+                      <th className="px-3 py-3 w-10">
+                        <input
+                          type="checkbox"
+                          aria-label="เลือกแปลงนาทั้งหมด"
+                          checked={
+                            combinedPlotsForAudit.length > 0 &&
+                            combinedPlotsForAudit.every((pl) => selectedPlotIds.includes(pl.id))
+                          }
+                          onChange={(e) =>
+                            setSelectedPlotIds(
+                              e.target.checked ? combinedPlotsForAudit.map((pl) => pl.id) : []
+                            )
+                          }
+                          className="h-4 w-4 accent-emerald-800"
+                        />
+                      </th>
+                    )}
                     <th className="px-3.5 py-3">ชื่อแปลงนา</th>
                     <th className="px-3.5 py-3">เจ้าของแปลง</th>
                     <th className="px-3.5 py-3">พันธุ์ข้าว</th>
@@ -728,6 +1002,23 @@ export default function AdminAuditDashboardPage() {
                       const canManageThisPlot = canManagePlot(activeActor, plot);
                       return (
                         <tr key={plot.id} className="hover:bg-stone-50">
+                          {isExecutiveOrAdmin && (
+                            <td className="px-3 py-3">
+                              <input
+                                type="checkbox"
+                                aria-label={`เลือก ${plot.name}`}
+                                checked={selectedPlotIds.includes(plot.id)}
+                                onChange={(e) =>
+                                  setSelectedPlotIds((prev) =>
+                                    e.target.checked
+                                      ? [...prev, plot.id]
+                                      : prev.filter((id) => id !== plot.id)
+                                  )
+                                }
+                                className="h-4 w-4 accent-emerald-800"
+                              />
+                            </td>
+                          )}
                           <td className="px-3.5 py-3">
                             <div className="flex items-center gap-2 font-bold text-stone-950">
                               <span
@@ -908,6 +1199,36 @@ export default function AdminAuditDashboardPage() {
               ))}
             </div>
 
+            {isExecutiveOrAdmin && filteredReports.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
+                <label className="inline-flex items-center gap-2 font-bold text-stone-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={
+                      filteredReports.length > 0 &&
+                      filteredReports.every(({ item }) => selectedIssueIds.includes(item.id))
+                    }
+                    onChange={(e) =>
+                      setSelectedIssueIds(
+                        e.target.checked ? filteredReports.map(({ item }) => item.id) : []
+                      )
+                    }
+                    className="h-4 w-4 accent-emerald-800"
+                  />
+                  <span>เลือกทั้งหมด ({filteredReports.length} รายการ)</span>
+                </label>
+                {selectedIssueIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleBulkDeleteIssues()}
+                    className="inline-flex items-center gap-1 rounded-md bg-rose-700 px-3 py-1.5 font-bold text-white hover:bg-rose-800"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>ลบที่เลือก ({selectedIssueIds.length})</span>
+                  </button>
+                )}
+              </div>
+            )}
             <div className="space-y-3">
               {filteredReports.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-8 text-center text-sm text-stone-600">
@@ -930,6 +1251,21 @@ export default function AdminAuditDashboardPage() {
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
+                          {isExecutiveOrAdmin && (
+                            <input
+                              type="checkbox"
+                              aria-label={`เลือก ${item.issueType}`}
+                              checked={selectedIssueIds.includes(item.id)}
+                              onChange={(e) =>
+                                setSelectedIssueIds((prev) =>
+                                  e.target.checked
+                                    ? [...prev, item.id]
+                                    : prev.filter((id) => id !== item.id)
+                                )
+                              }
+                              className="h-4 w-4 accent-emerald-800"
+                            />
+                          )}
                           <span className="rounded-md bg-stone-900 px-2.5 py-1 font-bold text-white">
                             {sourceLabel}
                           </span>
@@ -1046,6 +1382,36 @@ export default function AdminAuditDashboardPage() {
               </div>
             </div>
 
+            {isExecutiveOrAdmin && filteredPins.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
+                <label className="inline-flex items-center gap-2 font-bold text-stone-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={
+                      filteredPins.length > 0 &&
+                      filteredPins.every((pin) => selectedPinIds.includes(pin.id))
+                    }
+                    onChange={(e) =>
+                      setSelectedPinIds(
+                        e.target.checked ? filteredPins.map((pin) => pin.id) : []
+                      )
+                    }
+                    className="h-4 w-4 accent-emerald-800"
+                  />
+                  <span>เลือกหมุดบริการทั้งหมด ({filteredPins.length} รายการ)</span>
+                </label>
+                {selectedPinIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleBulkDeletePins()}
+                    className="inline-flex items-center gap-1 rounded-md bg-rose-700 px-3 py-1.5 font-bold text-white hover:bg-rose-800"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>ลบหมุดที่เลือก ({selectedPinIds.length})</span>
+                  </button>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {filteredPins.map((pin) => (
                 <article
@@ -1053,7 +1419,23 @@ export default function AdminAuditDashboardPage() {
                   className="rounded-xl border border-stone-200 bg-stone-50/70 p-4 space-y-2 text-xs"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-emerald-900">{pin.categoryLabel}</span>
+                    <label className="inline-flex items-center gap-2 font-bold text-emerald-900 cursor-pointer">
+                      {isExecutiveOrAdmin && (
+                        <input
+                          type="checkbox"
+                          checked={selectedPinIds.includes(pin.id)}
+                          onChange={(e) =>
+                            setSelectedPinIds((prev) =>
+                              e.target.checked
+                                ? [...prev, pin.id]
+                                : prev.filter((id) => id !== pin.id)
+                            )
+                          }
+                          className="h-4 w-4 accent-emerald-800"
+                        />
+                      )}
+                      <span>{pin.categoryLabel}</span>
+                    </label>
                     <span
                       className={`rounded-md border px-2 py-0.5 font-bold ${
                         pin.approvalStatus === 'APPROVED'
@@ -1229,6 +1611,163 @@ export default function AdminAuditDashboardPage() {
         )}
 
         {/* แท็บ 5: จัดการบัญชีสมาชิก บทบาท และคำขอโปรไฟล์ */}
+        {/* แท็บ 6: สถานะระบบ ประวัติการทำงาน (Audit Log) และสำรองข้อมูล */}
+        {activeTab === 'SYSTEM_HEALTH' && isExecutiveOrAdmin && (
+          <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-6 shadow-2xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-3">
+              <div>
+                <h2 className="font-heading text-lg font-bold text-stone-950">
+                  สถานะระบบ ประวัติการทำงาน (Audit Log) และสำรองข้อมูล
+                </h2>
+                <p className="text-xs text-stone-600">
+                  ตรวจสอบความพร้อมของฐานข้อมูล ย้อนดูประวัติการอนุมัติ/ลบข้อมูล และดาวน์โหลดไฟล์สำรอง
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isExportingBackup}
+                onClick={() => void handleExportSystemBackup()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-950 disabled:opacity-50"
+              >
+                <span>{isExportingBackup ? 'กำลังส่งออก...' : 'ดาวน์โหลดสำรองข้อมูล (JSON)'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <div className="text-stone-500">เซิร์ฟเวอร์ FastAPI</div>
+                <div className="mt-1 font-bold text-emerald-800">
+                  {isBackendOnline ? 'เชื่อมต่อปกติ (Online)' : 'ออฟไลน์'}
+                </div>
+              </div>
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <div className="text-stone-500">ฐานข้อมูล SQLite</div>
+                <div className="mt-1 font-bold text-stone-900">
+                  {plots.length} แปลงนา • {userAccounts.length} บัญชี
+                </div>
+              </div>
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+                <div className="text-stone-500">บันทึก Audit Log ล่าสุด</div>
+                <div className="mt-1 font-bold text-stone-900">{auditLogs.length} รายการ</div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-stone-200 bg-stone-50 p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="text-stone-500 font-semibold">สถานะฐานข้อมูลและคลังรูปภาพ (Supabase / Local)</div>
+                  <div className="text-sm font-bold text-stone-900">
+                    {storageStatus?.active_mode_label || (isBackendOnline ? 'กำลังตรวจสอบสถานะ...' : 'ออฟไลน์ (ยังไม่ได้เชื่อมต่อ Backend)')}
+                  </div>
+                  <div className="text-[11px] text-stone-600 flex flex-wrap gap-x-3 gap-y-1">
+                    <span>โหมด: {storageStatus?.active_mode || '-'}</span>
+                    <span>Supabase Host: {storageStatus?.supabase_url_host || '-'}</span>
+                    <span>Storage Bucket: {storageStatus?.storage_bucket || '-'}</span>
+                    <span>SQLite: {storageStatus?.sqlite_path || '-'}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSyncingSupabase || !storageStatus?.supabase_configured}
+                  onClick={async () => {
+                    setSupabaseSyncMessage(null);
+                    if (!storageStatus?.supabase_configured) {
+                      const msg = 'กรุณาใส่คีย์ Supabase ใน backend/.env ก่อนโอนข้อมูล';
+                      setSupabaseSyncMessage({ type: 'error', text: msg });
+                      setStatusBanner(msg);
+                      return;
+                    }
+                    setIsSyncingSupabase(true);
+                    try {
+                      const res = await fetch(`${API_BASE_URL}/api/v1/admin/sync-supabase`, {
+                        method: 'POST',
+                        headers: buildActorHeaders(activeActor),
+                      });
+                      const data = (await res.json().catch(() => ({}))) as { message?: string; detail?: string };
+                      if (!res.ok) {
+                        const errText = data.detail || 'ไม่สามารถโอนข้อมูลขึ้น Supabase ได้';
+                        setSupabaseSyncMessage({ type: 'error', text: errText });
+                        setStatusBanner(errText);
+                        return;
+                      }
+                      const okText = data.message || 'โอนข้อมูลขึ้น Supabase สำเร็จแล้ว';
+                      setSupabaseSyncMessage({ type: 'info', text: okText });
+                      setStatusBanner(okText);
+                      await loadAdminBackendData();
+                    } catch {
+                      const errText = 'ไม่สามารถเชื่อมต่อ Backend เพื่อโอนข้อมูลขึ้น Supabase ได้';
+                      setSupabaseSyncMessage({ type: 'error', text: errText });
+                      setStatusBanner(errText);
+                    } finally {
+                      setIsSyncingSupabase(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-stone-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-stone-800 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSupabase ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingSupabase ? 'กำลังโอนข้อมูล...' : 'โอนข้อมูลขึ้น Supabase'}</span>
+                </button>
+              </div>
+
+              {!storageStatus?.supabase_configured && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+                  ยังไม่ได้ตั้งค่าคีย์ Supabase บนเซิร์ฟเวอร์ — กรุณาใส่ <code className="font-mono font-bold">SUPABASE_URL</code> และ <code className="font-mono font-bold">SUPABASE_SERVICE_ROLE_KEY</code> ใน <code className="font-mono font-bold">backend/.env</code> ก่อนกดโอนข้อมูล
+                </div>
+              )}
+
+              {supabaseSyncMessage && (
+                <div
+                  className={`rounded-lg border px-3 py-2 text-xs font-medium ${
+                    supabaseSyncMessage.type === 'error'
+                      ? 'border-rose-200 bg-rose-50 text-rose-900'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  }`}
+                >
+                  {supabaseSyncMessage.text}
+                </div>
+              )}
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-stone-200">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="bg-stone-100 text-stone-700 font-bold">
+                  <tr>
+                    <th className="px-3.5 py-2.5">เวลา (UTC)</th>
+                    <th className="px-3.5 py-2.5">ผู้ดำเนินการ</th>
+                    <th className="px-3.5 py-2.5">กิจกรรม</th>
+                    <th className="px-3.5 py-2.5">รายละเอียด</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-200 bg-white">
+                  {auditLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="px-4 py-6 text-center text-stone-500">
+                        ยังไม่มีบันทึกประวัติการทำงานในรอบนี้
+                      </td>
+                    </tr>
+                  ) : (
+                    auditLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-stone-50">
+                        <td className="px-3.5 py-2.5 font-mono text-[11px] text-stone-500 whitespace-nowrap">
+                          {log.created_at.replace('T', ' ').slice(0, 19)}
+                        </td>
+                        <td className="px-3.5 py-2.5 font-bold text-stone-900">
+                          {log.actor_name} <span className="text-stone-500 font-normal">({log.actor_role})</span>
+                        </td>
+                        <td className="px-3.5 py-2.5 font-mono text-[11px] text-emerald-900">
+                          {log.action}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-stone-700">{log.detail}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {/* แท็บ 5: จัดการสมาชิก & อนุมัติโปรไฟล์ */}
         {activeTab === 'USERS_AUDIT' && (
           <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-6 shadow-2xs space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3">
@@ -1301,12 +1840,36 @@ export default function AdminAuditDashboardPage() {
                                 : 'border-emerald-300 bg-emerald-50 text-emerald-900'
                             }`}
                           >
-                            {user.profile_approval_status === 'PENDING'
+                            {user.is_suspended
+                              ? 'ถูกระงับชั่วคราว'
+                              : user.account_status === 'PENDING_APPROVAL'
+                              ? 'รออนุมัติสมัครใหม่'
+                              : user.account_status === 'REJECTED'
+                              ? 'ไม่อนุมัติบัญชี'
+                              : user.profile_approval_status === 'PENDING'
                               ? 'รออนุมัติโปรไฟล์'
                               : user.profile_approval_status === 'REJECTED'
                               ? 'ไม่ผ่านอนุมัติ'
                               : 'ปกติ'}
                           </span>
+                          {isExecutiveOrAdmin && user.account_status === 'PENDING_APPROVAL' && (
+                            <div className="mt-1.5 flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleApproveUserAccount(user.user_id, 'APPROVED')}
+                                className="rounded bg-emerald-800 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-900"
+                              >
+                                อนุมัติ
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleApproveUserAccount(user.user_id, 'REJECTED')}
+                                className="rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 hover:bg-rose-100"
+                              >
+                                ปฏิเสธ
+                              </button>
+                            </div>
+                          )}
                         </td>
                         <td className="px-3.5 py-3 font-bold text-emerald-900">
                           {user.role_label} ({user.role})
@@ -1333,6 +1896,20 @@ export default function AdminAuditDashboardPage() {
                                 <option value="ADMIN">แอดมินระบบ (ADMIN)</option>
                               )}
                             </select>
+                            {isExecutiveOrAdmin && user.user_id !== activeActor.userId && (
+                              <button
+                                type="button"
+                                disabled={user.role === 'ADMIN' && !isAdmin}
+                                onClick={() => void handleToggleUserSuspend(user)}
+                                className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold transition disabled:opacity-40 ${
+                                  user.is_suspended
+                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+                                    : 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                                }`}
+                              >
+                                {user.is_suspended ? 'ปลดระงับ' : 'ระงับ'}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>

@@ -30,6 +30,7 @@ interface ProfileAccountData {
   pending_avatar_url: string;
   profile_approval_status: 'APPROVED' | 'PENDING' | 'REJECTED';
   profile_approved_by: string;
+  auth_provider?: string;
 }
 
 export default function ProfilePage() {
@@ -52,6 +53,9 @@ export default function ProfilePage() {
   // 3. Contact information
   const [phoneInput, setPhoneInput] = useState<string>(activeActor.phone ?? '');
   const [emailInput, setEmailInput] = useState<string>(activeActor.email ?? '');
+  const [emailOtpPending, setEmailOtpPending] = useState<boolean>(false);
+  const [emailOtpCode, setEmailOtpCode] = useState<string>('');
+  const [isSendingEmailOtp, setIsSendingEmailOtp] = useState<boolean>(false);
 
   const loadProfile = useCallback(async () => {
     setLoading(true);
@@ -90,20 +94,21 @@ export default function ProfilePage() {
     void loadProfile();
   }, [loadProfile]);
 
-  const handleAvatarFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 1.5 * 1024 * 1024) {
-      setFeedback({ type: 'err', text: 'ขนาดรูปโปรไฟล์ต้องไม่เกิน 1.5 MB' });
+    const { validateAndReadImageFile } = await import('../../lib/imageValidation');
+    const result = await validateAndReadImageFile(file, {
+      allowedFormats: ['JPEG', 'PNG', 'WEBP'],
+      maxSizeMb: 1.5,
+    });
+    if (!result.valid || !result.dataUrl) {
+      setFeedback({ type: 'err', text: result.error || 'ไฟล์ภาพไม่ถูกต้อง' });
+      e.target.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setEditAvatarUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    setEditAvatarUrl(result.dataUrl);
+    setFeedback(null);
   };
 
   const handleRequestProfileUpdate = async (e: React.FormEvent) => {
@@ -183,9 +188,14 @@ export default function ProfilePage() {
     }
   };
 
-  const handleSaveContact = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const isEmailLocked =
+    profile?.auth_provider === 'GOOGLE' || profile?.auth_provider === 'EMAIL';
+
+  const saveContactField = async (field: 'phone' | 'email') => {
+    if (field === 'email' && isEmailLocked) return;
     setFeedback(null);
+    const nextPhone = field === 'phone' ? phoneInput.trim() : (profile?.phone ?? phoneInput.trim());
+    const nextEmail = field === 'email' ? emailInput.trim() : (profile?.email ?? emailInput.trim());
     try {
       const res = await fetch(
         `${API_BASE_URL}/api/v1/profile/${encodeURIComponent(activeActor.userId)}/contact`,
@@ -196,21 +206,121 @@ export default function ProfilePage() {
             ...buildActorHeaders(activeActor),
           },
           body: JSON.stringify({
-            phone: phoneInput.trim(),
-            email: emailInput.trim(),
+            phone: nextPhone,
+            email: nextEmail,
           }),
         }
       );
       const data = await res.json();
       if (!res.ok) {
-        setFeedback({ type: 'err', text: data?.detail || 'บันทึกเบอร์มือถือและอีเมลไม่สำเร็จ' });
+        setFeedback({
+          type: 'err',
+          text: data?.detail || (field === 'phone' ? 'บันทึกเบอร์มือถือไม่สำเร็จ' : 'บันทึกอีเมลไม่สำเร็จ'),
+        });
         return;
       }
-      setProfile(data as ProfileAccountData);
+      const updated = data as ProfileAccountData;
+      setProfile(updated);
+      setPhoneInput(updated.phone || '');
+      setEmailInput(updated.email || '');
+      switchActor({
+        ...activeActor,
+        phone: updated.phone || undefined,
+        email: updated.email || undefined,
+      });
+      const okMsg =
+        field === 'phone' ? 'บันทึกเบอร์มือถือเรียบร้อยแล้ว' : 'บันทึกอีเมลเรียบร้อยแล้ว';
+      setFeedback({ type: 'ok', text: okMsg });
+      setStatusBanner(okMsg);
+    } catch {
+      setFeedback({ type: 'err', text: 'ไม่สามารถเชื่อมต่อ Backend ได้' });
+    }
+  };
+
+  const handleSavePhone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveContactField('phone');
+  };
+
+  const handleRequestEmailOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isEmailLocked || isSendingEmailOtp) return;
+    const targetEmail = emailInput.trim();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      setFeedback({ type: 'err', text: 'กรุณากรอกอีเมลให้ถูกต้อง' });
+      return;
+    }
+    setFeedback(null);
+    setIsSendingEmailOtp(true);
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/v1/profile/${encodeURIComponent(activeActor.userId)}/email/request-otp`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildActorHeaders(activeActor),
+          },
+          body: JSON.stringify({ email: targetEmail }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: 'err', text: data?.detail || 'ส่งรหัส OTP ยืนยันอีเมลไม่สำเร็จ' });
+        return;
+      }
+      setEmailOtpPending(true);
+      setEmailOtpCode('');
       setFeedback({
         type: 'ok',
-        text: 'บันทึกเบอร์โทรและอีเมลเรียบร้อยแล้ว',
+        text: data?.message || `ส่งรหัส OTP ไปยัง ${targetEmail} แล้ว`,
       });
+    } catch {
+      setFeedback({ type: 'err', text: 'ไม่สามารถเชื่อมต่อ Backend ได้' });
+    } finally {
+      setIsSendingEmailOtp(false);
+    }
+  };
+
+  const handleConfirmEmailOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isEmailLocked) return;
+    if (!emailOtpCode.trim()) {
+      setFeedback({ type: 'err', text: 'กรุณากรอกรหัส OTP 6 หลัก' });
+      return;
+    }
+    setFeedback(null);
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/v1/profile/${encodeURIComponent(activeActor.userId)}/email/confirm-otp`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildActorHeaders(activeActor),
+          },
+          body: JSON.stringify({
+            email: emailInput.trim(),
+            otp_code: emailOtpCode.trim(),
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: 'err', text: data?.detail || 'รหัส OTP ไม่ถูกต้องหรือหมดอายุ' });
+        return;
+      }
+      const updated = data as ProfileAccountData;
+      setProfile(updated);
+      setEmailInput(updated.email || '');
+      setEmailOtpPending(false);
+      setEmailOtpCode('');
+      switchActor({
+        ...activeActor,
+        email: updated.email || undefined,
+      });
+      setFeedback({ type: 'ok', text: 'ยืนยันและบันทึกอีเมลเรียบร้อยแล้ว' });
+      setStatusBanner('ยืนยันและบันทึกอีเมลเรียบร้อยแล้ว');
     } catch {
       setFeedback({ type: 'err', text: 'ไม่สามารถเชื่อมต่อ Backend ได้' });
     }
@@ -420,38 +530,106 @@ export default function ProfilePage() {
                 <p className="text-[11px] text-stone-500 mt-0.5">แก้ไขเบอร์โทรและอีเมลที่ใช้ติดต่อได้ที่นี่ โดยเบอร์โทรไม่ต้องยืนยัน OTP</p>
               </div>
 
-              <form onSubmit={handleSaveContact} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                <div>
-                  <FieldLabel className="text-stone-800">เบอร์มือถือ</FieldLabel>
-                  <Input
-                    type="tel"
-                    required
-                    value={phoneInput}
-                    onChange={(e) => setPhoneInput(e.target.value)}
-                    placeholder="08X-XXX-XXXX"
-                    className="w-full rounded-lg border border-stone-300 px-3 py-2 text-stone-900"
-                  />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <form onSubmit={handleSavePhone} className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-end">
+                  <div className="flex-1">
+                    <FieldLabel className="text-stone-800">เบอร์มือถือ</FieldLabel>
+                    <Input
+                      type="tel"
+                      required
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(e.target.value)}
+                      placeholder="08X-XXX-XXXX"
+                      className="w-full rounded-lg border border-stone-300 px-3 py-2 text-stone-900"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="min-h-[44px] sm:min-h-[38px] shrink-0 rounded-lg border border-emerald-700 bg-emerald-50 px-4 py-2 font-bold text-emerald-900 hover:bg-emerald-100"
+                  >
+                    บันทึกเบอร์มือถือ
+                  </button>
+                </form>
+
+                <div className="space-y-2.5">
+                  <form onSubmit={handleRequestEmailOtp} className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-end">
+                    <div className="flex-1">
+                      <label className="block font-bold text-stone-800 mb-1 flex items-center gap-1.5 flex-wrap">
+                        <Mail className="h-3.5 w-3.5 text-stone-500" />
+                        <span>อีเมลที่เชื่อมไว้ (ล็อกอินผ่านอีเมลได้)</span>
+                        {isEmailLocked && (
+                          <span className="rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-700">
+                            {profile?.auth_provider === 'GOOGLE' ? 'ผูกกับ Google (แก้ไม่ได้)' : 'อีเมลหลัก (แก้ไม่ได้)'}
+                          </span>
+                        )}
+                      </label>
+                      <Input
+                        type="email"
+                        value={emailInput}
+                        disabled={isEmailLocked || emailOtpPending}
+                        readOnly={isEmailLocked}
+                        onChange={(e) => setEmailInput(e.target.value)}
+                        placeholder="name@example.com"
+                        className={`w-full rounded-lg border px-3 py-2 ${
+                          isEmailLocked
+                            ? 'border-stone-200 bg-stone-100 text-stone-500 cursor-not-allowed'
+                            : 'border-stone-300 text-stone-900'
+                        }`}
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isEmailLocked || isSendingEmailOtp}
+                      className={`min-h-[44px] sm:min-h-[38px] shrink-0 rounded-lg border px-4 py-2 font-bold ${
+                        isEmailLocked
+                          ? 'border-stone-200 bg-stone-100 text-stone-400 cursor-not-allowed'
+                          : 'border-emerald-700 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+                      }`}
+                    >
+                      {isEmailLocked
+                        ? 'ล็อกอีเมลแล้ว'
+                        : isSendingEmailOtp
+                        ? 'กำลังส่ง OTP...'
+                        : emailOtpPending
+                        ? 'ส่ง OTP ใหม่'
+                        : 'ส่งรหัสยืนยันเมล'}
+                    </button>
+                  </form>
+
+                  {emailOtpPending && !isEmailLocked && (
+                    <form onSubmit={handleConfirmEmailOtp} className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5">
+                      <Input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        value={emailOtpCode}
+                        onChange={(e) => setEmailOtpCode(e.target.value)}
+                        placeholder="กรอกรหัส OTP 6 หลักจากอีเมล"
+                        className="flex-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-stone-900"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="submit"
+                          className="min-h-[38px] rounded-lg bg-emerald-800 px-3.5 py-1.5 font-bold text-white hover:bg-emerald-900"
+                        >
+                          ยืนยัน OTP และบันทึกอีเมล
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmailOtpPending(false);
+                            setEmailOtpCode('');
+                          }}
+                          className="min-h-[38px] rounded-lg border border-stone-300 bg-white px-3 py-1.5 font-bold text-stone-700"
+                        >
+                          ยกเลิก
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </div>
-                <div>
-                  <label className="block font-bold text-stone-800 mb-1 flex items-center gap-1">
-                    <Mail className="h-3.5 w-3.5 text-stone-500" />
-                    <span>อีเมลที่เชื่อมไว้ (ล็อกอินผ่านอีเมลได้)</span>
-                  </label>
-                  <Input
-                    type="email"
-                    value={emailInput}
-                    onChange={(e) => setEmailInput(e.target.value)}
-                    placeholder="name@example.com"
-                    className="w-full rounded-lg border border-stone-300 px-3 py-2 text-stone-900"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="min-h-[44px] sm:min-h-0 rounded-lg border border-emerald-700 bg-emerald-50 px-4 py-2 font-bold text-emerald-900 hover:bg-emerald-100"
-                >
-                  บันทึกเบอร์และอีเมล
-                </button>
-              </form>
+              </div>
 
 
             </div>

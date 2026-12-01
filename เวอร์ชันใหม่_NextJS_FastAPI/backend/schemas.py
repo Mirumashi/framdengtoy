@@ -406,6 +406,11 @@ class UserAccountResponse(BaseModel):
     pending_avatar_url: str = ""
     profile_approval_status: Literal["APPROVED", "PENDING", "REJECTED"] = "APPROVED"
     profile_approved_by: str = ""
+    account_status: Literal["PENDING_APPROVAL", "APPROVED", "REJECTED"] = "APPROVED"
+    account_approved_by: str = ""
+    account_approved_at: str = ""
+    account_rejection_reason: str = ""
+    is_suspended: bool = False
     auth_provider: str = "STANDARD"
     created_at: str
     updated_at: str
@@ -444,9 +449,45 @@ class ProfileApprovalRequest(BaseModel):
     decision: Literal["APPROVED", "REJECTED"]
 
 
+class EmailOtpRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=150)
+
+
+class EmailOtpConfirmRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=150)
+    otp_code: str = Field(..., min_length=4, max_length=12)
+
+
 class AdminUserRoleUpdateRequest(BaseModel):
     role: Literal["FARMER", "MEMBER", "VICE_PRESIDENT", "PRESIDENT", "ADMIN"]
     role_label: Optional[str] = Field(default=None, max_length=150)
+
+
+class AdminAccountApprovalRequest(BaseModel):
+    decision: Literal["APPROVED", "REJECTED"]
+    reason: Optional[str] = Field(default="", max_length=500)
+
+
+class AdminUserSuspendRequest(BaseModel):
+    suspended: bool
+    reason: Optional[str] = Field(default="", max_length=300)
+
+
+class RiceMarketItem(BaseModel):
+    key: str = Field(..., min_length=1, max_length=32)
+    name: str = Field(..., min_length=1, max_length=120)
+    days: int = Field(default=110, ge=60, le=240)
+    priceToday: int = Field(..., ge=1000, le=100000)
+    priceTomorrow: int = Field(..., ge=1000, le=100000)
+    priceMin: int = Field(..., ge=1000, le=100000)
+    priceMax: int = Field(..., ge=1000, le=100000)
+    moistureStd: str = Field(default="ความชื้นไม่เกิน 15%", max_length=120)
+    marketNote: str = Field(default="", max_length=500)
+
+
+class RiceMarketUpdateRequest(BaseModel):
+    items: List[RiceMarketItem]
+    mode: Literal["AUTO", "MANUAL"] = "MANUAL"
 
 
 class PasswordChangeRequest(BaseModel):
@@ -460,6 +501,7 @@ class ContactUpdateRequest(BaseModel):
 
 
 class GoogleAuthRequest(BaseModel):
+    supabase_access_token: Optional[str] = Field(default=None, max_length=8000)
     id_token: Optional[str] = Field(default=None, max_length=4000)
     email: Optional[str] = Field(default=None, max_length=150)
     name: Optional[str] = Field(default=None, max_length=150)

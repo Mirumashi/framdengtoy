@@ -2,6 +2,8 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import { API_BASE_URL, buildActorHeaders } from '../types/thunglom';
+import { getSupabaseClient } from '../lib/supabaseClient';
 import {
   ActorSession,
   AnyHistoryVisibilityMode,
@@ -265,6 +267,7 @@ interface ThungLomContextValue {
   handleDeleteVertexAt: (vertexIndex: number) => void;
   handleRemoveLastPin: () => void;
   handleShiftFrame: (dLat: number, dLng: number, directionLabel: string) => void;
+  handleMovePlotByDelta: (dLat: number, dLng: number) => void;
   handleUndoPin: () => void;
   handleRedoPin: () => void;
   handleCreateNewPlot: (plotName: string, riceVariety: string) => Promise<void>;
@@ -287,7 +290,9 @@ interface ThungLomContextValue {
   handleRollbackPlot: (plotId: string, historyId: string) => Promise<boolean>;
   handleApprovePlot: (plotId: string, decision: PinApprovalStatus) => void;
   handleChangePlotVisibility: (mode: AnyHistoryVisibilityMode, plotId?: string) => Promise<void>;
-  handleSetPlotArchived: (plotId: string, archived: boolean) => Promise<FarmPlot | undefined>;
+  handleSetPlotArchived: (plotId: string, archived: boolean, plotHint?: FarmPlot) => Promise<FarmPlot | undefined>;
+  handleDeletePlot: (plotId: string) => Promise<boolean>;
+  handleDeleteIssueReport: (issueId: string) => Promise<boolean>;
   handleToggleSingleLogVisibility: (log: FarmingActivityLog) => Promise<void>;
   handleToggleLogDone: (logId: string) => Promise<void>;
   handleAddActivityLog: (payload: {
@@ -397,13 +402,31 @@ function ThungLomRouteSessionSync({
   const pathname = usePathname();
   const router = useRouter();
 
-  // 2. โหลดเซสชันผู้ใช้งานจาก localStorage และจัดการเส้นทาง /login
+  // 2. โหลดเซสชันผู้ใช้งานจาก localStorage และจัดการเส้นทาง /login และ /welcome
   useEffect(() => {
     try {
       const explicitLogout = window.sessionStorage.getItem(EXPLICIT_LOGOUT_SESSION_KEY);
-      const savedSessionRaw = window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
-      if (explicitLogout === 'true' && !savedSessionRaw && pathname !== '/login') {
+      const savedSessionRaw =
+        window.sessionStorage.getItem(ACTIVE_SESSION_STORAGE_KEY) ||
+        window.localStorage.getItem(ACTIVE_SESSION_STORAGE_KEY);
+
+      if (
+        explicitLogout === 'true' &&
+        !savedSessionRaw &&
+        pathname !== '/login' &&
+        pathname !== '/auth/callback' &&
+        pathname !== '/welcome'
+      ) {
         router.replace('/login');
+        return;
+      }
+      if (
+        !savedSessionRaw &&
+        pathname !== '/login' &&
+        pathname !== '/auth/callback' &&
+        pathname !== '/welcome'
+      ) {
+        router.replace('/welcome');
         return;
       }
       if (savedSessionRaw) {
@@ -709,8 +732,10 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
   };
 
   const handleLogout = () => {
+    void getSupabaseClient()?.auth.signOut().catch(() => {});
     try {
       window.localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+      window.sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
       window.sessionStorage.setItem(EXPLICIT_LOGOUT_SESSION_KEY, 'true');
     } catch {
       // ignore storage errors
@@ -894,6 +919,14 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
       Number((lng + dLng).toFixed(6)),
     ]);
     updatePlotPoints(shifted, `ขยับกรอบหมุดแปลงนาไปทาง${directionLabel}`);
+  };
+
+  const handleMovePlotByDelta = (dLat: number, dLng: number) => {
+    const shifted = selectedPlot.points.map<LatLngTuple>(([lat, lng]) => [
+      Number((lat + dLat).toFixed(6)),
+      Number((lng + dLng).toFixed(6)),
+    ]);
+    updatePlotPoints(shifted, 'ลากย้ายตำแหน่งแปลงนาทั้งแปลง');
   };
 
   const handleUndoPin = () => {
@@ -1286,9 +1319,13 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
-  const handleSetPlotArchived = async (plotId: string, archived: boolean): Promise<FarmPlot | undefined> => {
-    const target = plots.find((plot) => plot.id === plotId);
-    if (!target || !canManagePlot(activeActor, target)) {
+  const handleSetPlotArchived = async (
+    plotId: string,
+    archived: boolean,
+    plotHint?: FarmPlot
+  ): Promise<FarmPlot | undefined> => {
+    const target = plots.find((plot) => plot.id === plotId) ?? plotHint;
+    if (target && !canManagePlot(activeActor, target)) {
       setStatusBanner('เฉพาะเจ้าของแฟ้มหรือแอดมินเท่านั้นที่เก็บหรือกู้คืนแฟ้มได้');
       return undefined;
     }
@@ -1297,11 +1334,13 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
       setStatusBanner(result.errorMessage || 'บันทึกสถานะแฟ้มไม่สำเร็จ');
       return undefined;
     }
-    setPlots((previous) => archived
-      ? previous.filter((plot) => plot.id !== plotId)
-      : [...previous.filter((plot) => plot.id !== plotId), normalizeStoredPlot(result.data!)]
+    const plotName = target?.name ?? result.data.name ?? plotId;
+    setPlots((previous) =>
+      archived
+        ? previous.filter((plot) => plot.id !== plotId)
+        : [...previous.filter((plot) => plot.id !== plotId), normalizeStoredPlot(result.data!)]
     );
-    setStatusBanner(archived ? `เก็บแฟ้ม "${target.name}" เข้าคลังแล้ว` : `กู้คืนแฟ้ม "${target.name}" แล้ว`);
+    setStatusBanner(archived ? `เก็บแฟ้ม "${plotName}" เข้าคลังแล้ว` : `กู้คืนแฟ้ม "${plotName}" แล้ว`);
     return result.data;
   };
 
@@ -1550,6 +1589,64 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     setServicePins((prev) => prev.filter((p) => p.id !== pinId));
     setStatusBanner(`ลบหมุดบริการ "${targetPin.name}" เรียบร้อยแล้ว`);
     return true;
+  };
+
+  const handleDeletePlot = async (plotId: string): Promise<boolean> => {
+    const targetPlot = plots.find((p) => p.id === plotId);
+    const isAdminTier = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role);
+    const isOwner = targetPlot ? canManagePlot(activeActor, targetPlot) : false;
+    if (!isAdminTier && !isOwner) {
+      setStatusBanner('เฉพาะเจ้าของแปลง ประธาน รองประธาน หรือแอดมินเท่านั้นที่ลบแปลงนาได้');
+      return false;
+    }
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/plots/${encodeURIComponent(plotId)}`, {
+        method: 'DELETE',
+        headers: buildActorHeaders(activeActor),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setStatusBanner(err.detail || `ลบแปลงนาไม่สำเร็จ (HTTP ${res.status})`);
+        return false;
+      }
+      setPlots((prev) => {
+        const remaining = prev.filter((p) => p.id !== plotId);
+        if (selectedPlotId === plotId && remaining[0]) {
+          setSelectedPlotId(remaining[0].id);
+        }
+        return remaining;
+      });
+      setActivityLogs((prev) => prev.filter((l) => l.plotId !== plotId));
+      setStatusBanner('ลบแปลงนาเรียบร้อยแล้ว');
+      return true;
+    } catch {
+      setStatusBanner('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อลบแปลงนาได้');
+      return false;
+    }
+  };
+
+  const handleDeleteIssueReport = async (issueId: string): Promise<boolean> => {
+    if (!['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role)) {
+      setStatusBanner('เฉพาะประธาน รองประธาน หรือแอดมินเท่านั้นที่ลบเรื่องร้องเรียนได้');
+      return false;
+    }
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/issues/${encodeURIComponent(issueId)}`, {
+        method: 'DELETE',
+        headers: buildActorHeaders(activeActor),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setStatusBanner(err.detail || `ลบเรื่องร้องเรียนไม่สำเร็จ (HTTP ${res.status})`);
+        return false;
+      }
+      setIssueReports((prev) => prev.filter((iss) => iss.id !== issueId));
+      setStatusBanner('ลบเรื่องร้องเรียนเรียบร้อยแล้ว');
+      return true;
+    } catch {
+      setStatusBanner('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์เพื่อลบเรื่องร้องเรียนได้');
+      return false;
+    }
   };
 
   // --- R2 Issue Workflow Handlers ---
@@ -2110,6 +2207,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     handleDeleteVertexAt,
     handleRemoveLastPin,
     handleShiftFrame,
+    handleMovePlotByDelta,
     handleUndoPin,
     handleRedoPin,
     handleCreateNewPlot,
@@ -2123,6 +2221,8 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     handleApprovePlot,
     handleChangePlotVisibility,
     handleSetPlotArchived,
+    handleDeletePlot,
+    handleDeleteIssueReport,
     handleToggleSingleLogVisibility,
     handleToggleLogDone,
     handleAddActivityLog,

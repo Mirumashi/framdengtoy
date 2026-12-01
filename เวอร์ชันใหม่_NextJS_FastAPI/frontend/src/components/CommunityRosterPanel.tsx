@@ -848,6 +848,85 @@ export default function CommunityRosterPanel({
         historySummary: 'ลงทะเบียนสมาชิกใหม่เข้าสู่ระบบกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9',
       });
       existingNames.add(cleanName);
+      if (acc.memberId) existingIds.add(acc.memberId);
+    });
+
+    const addDynamicMember = (params: {
+      memberId: string;
+      userId?: string;
+      name: string;
+      role: string;
+      roleLabel: string;
+      phone?: string;
+      summary: string;
+    }) => {
+      const cleanName = params.name.split(' (')[0].trim();
+      if (!cleanName || existingNames.has(cleanName) || (params.memberId && existingIds.has(params.memberId))) {
+        return;
+      }
+      const roleGroup: RosterRoleGroup =
+        params.role === 'ADMIN'
+          ? 'ADMIN'
+          : params.role === 'PRESIDENT' || params.role === 'VICE_PRESIDENT'
+          ? 'BOARD'
+          : params.role === 'MEMBER'
+          ? 'MEMBER'
+          : 'FARMER';
+      const ownedPlots = plots.filter(
+        (p) =>
+          (params.memberId && p.memberId === params.memberId) ||
+          (params.userId && p.userId === params.userId) ||
+          p.ownerName.trim() === cleanName
+      );
+      const totalWah = ownedPlots.reduce((sum, p) => sum + p.rai * 400 + p.ngan * 100 + p.wah, 0);
+      fromRegistered.push({
+        id: params.memberId || `M-LIVE-${cleanName}`,
+        code: `TL-${params.memberId || 'LIVE'}`,
+        name: cleanName,
+        roleGroup,
+        roleTitle: params.roleLabel || 'เกษตรกรเครือข่าย',
+        phone: params.phone || '08X-XXX-XXXX',
+        plotName: ownedPlots[0]?.name || 'แปลงนาสมาชิก ม.9',
+        rai: Math.floor(totalWah / 400),
+        ngan: Math.floor((totalWah % 400) / 100),
+        decimalRai: Number((totalWah / 400).toFixed(2)),
+        riceVariety: ownedPlots[0]?.riceVariety || 'KDML105',
+        issueStatus: 'ปกติ',
+        issueDetail: 'ไม่พบปัญหาในแปลงเพาะปลูก',
+        verifiedForSale: true,
+        historySummary: params.summary,
+      });
+      existingNames.add(cleanName);
+      if (params.memberId) existingIds.add(params.memberId);
+    };
+
+    if (currentSession && currentSession.name) {
+      addDynamicMember({
+        memberId: currentSession.memberId,
+        userId: currentSession.userId,
+        name: currentSession.name,
+        role: currentSession.role,
+        roleLabel: currentSession.roleLabel,
+        phone: currentSession.phone,
+        summary: 'ผู้ใช้งานปัจจุบันในระบบกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9',
+      });
+    }
+
+    plots.forEach((p) => {
+      addDynamicMember({
+        memberId: p.memberId,
+        userId: p.userId,
+        name: p.ownerName,
+        role: p.ownerRole?.includes('แอดมิน')
+          ? 'ADMIN'
+          : p.ownerRole?.includes('ประธาน')
+          ? 'PRESIDENT'
+          : p.ownerRole?.includes('สมาชิก')
+          ? 'MEMBER'
+          : 'FARMER',
+        roleLabel: p.ownerRole || 'เกษตรกรเครือข่าย',
+        summary: 'เจ้าของแปลงนาในระบบสารสนเทศกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9',
+      });
     });
 
     // ซิงค์พื้นที่แปลงนาจากแผนที่ (plots) ให้สมาชิกที่มีอยู่แล้วหากมีการเพิ่ม/แก้ไขแปลง
@@ -871,7 +950,7 @@ export default function CommunityRosterPanel({
     });
 
     return merged;
-  }, [customRosterMembers, registeredAccounts, plots]);
+  }, [customRosterMembers, registeredAccounts, plots, currentSession]);
 
   const handleAddMemberToRoster = (e: React.FormEvent) => {
     e.preventDefault();

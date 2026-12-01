@@ -18,7 +18,7 @@ const ibmPlexSansThai = IBM_Plex_Sans_Thai({
 });
 
 export const metadata: Metadata = {
-  title: 'ระบบสารสนเทศกลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9 | Next.js GIS Workspace',
+  title: 'ระบบสารสนเทศการรับแจ้งปัญหาการทำนาและบริการชุมชน | Next.js GIS Workspace',
   description:
     'ระบบตรวจสอบข้อมูลพื้นที่เพาะปลูกรายแปลง บันทึกกิจกรรมการทำนาตามระยะการเพาะปลูก และบริหารจัดการกลุ่มเมล็ดพันธุ์ข้าว',
 };
