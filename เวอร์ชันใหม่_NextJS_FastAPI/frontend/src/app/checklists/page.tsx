@@ -228,6 +228,9 @@ export default function FarmingChecklistsPage() {
   const [newFolderName, setNewFolderName] = useState<string>('');
   const [newFolderDesc, setNewFolderDesc] = useState<string>('');
   const [newFolderVisibility, setNewFolderVisibility] = useState<CanonicalVisibilityMode>('PRIVATE');
+  const [newFolderSelectedPlotIds, setNewFolderSelectedPlotIds] = useState<string[]>([]);
+  const [newFolderError, setNewFolderError] = useState<string | null>(null);
+  const [isCreatingFolder, setIsCreatingFolder] = useState<boolean>(false);
   const [isInboxFormOpen, setIsInboxFormOpen] = useState<boolean>(false);
   const [newNoteTitle, setNewNoteTitle] = useState<string>('');
   const [newNoteBody, setNewNoteBody] = useState<string>('');
@@ -242,13 +245,40 @@ export default function FarmingChecklistsPage() {
   useEffect(() => {
     let active = true;
     void (async () => {
+      let localFolders: NoteFolder[] = [];
+      let localNotes: QuickNote[] = [];
+      try {
+        const rawFolders = window.localStorage.getItem('thunglom_local_note_folders_v1');
+        if (rawFolders) {
+          const parsed = JSON.parse(rawFolders);
+          if (Array.isArray(parsed)) localFolders = parsed;
+        }
+        const rawNotes = window.localStorage.getItem('thunglom_local_quick_notes_v1');
+        if (rawNotes) {
+          const parsed = JSON.parse(rawNotes);
+          if (Array.isArray(parsed)) localNotes = parsed;
+        }
+      } catch {
+        // ignore localStorage read errors
+      }
       const [fldRes, noteRes] = await Promise.all([
         apiClient.listNoteFolders(activeActor),
         apiClient.listQuickNotes(activeActor),
       ]);
       if (!active) return;
-      if (fldRes.ok && fldRes.data) setNoteFolders(fldRes.data);
-      if (noteRes.ok && noteRes.data) setQuickNotes(noteRes.data);
+      const apiFolders = fldRes.ok && fldRes.data ? fldRes.data : [];
+      const mergedFolders = [
+        ...apiFolders,
+        ...localFolders.filter((lf) => !apiFolders.some((af) => af.id === lf.id)),
+      ];
+      setNoteFolders(mergedFolders);
+
+      const apiNotes = noteRes.ok && noteRes.data ? noteRes.data : [];
+      const mergedNotes = [
+        ...apiNotes,
+        ...localNotes.filter((ln) => !apiNotes.some((an) => an.id === ln.id)),
+      ];
+      setQuickNotes(mergedNotes);
     })();
     return () => {
       active = false;
@@ -258,21 +288,82 @@ export default function FarmingChecklistsPage() {
   const handleCreateCustomFolder = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = newFolderName.trim();
-    if (!name) return;
-    const res = await apiClient.createNoteFolder(
-      { name, description: newFolderDesc.trim(), visibilityMode: newFolderVisibility },
-      activeActor
-    );
-    if (res.ok && res.data) {
-      const created = res.data;
-      setNoteFolders((prev) => [created, ...prev]);
-      setOpenFolderPlots((prev) => ({ ...prev, [created.id]: true }));
-      setNewFolderName('');
-      setNewFolderDesc('');
-      setIsCreateFolderOpen(false);
-      setStatusBanner(`สร้างแฟ้มใหม่ "${created.name}" (${HISTORY_VISIBILITY_META[created.visibilityMode].shortLabel}) เรียบร้อยแล้ว`);
-    } else {
-      setStatusBanner(res.errorMessage || 'ไม่สามารถสร้างแฟ้มใหม่ได้ (กรุณาเข้าสู่ระบบ)');
+    if (!name) {
+      setNewFolderError('กรุณากรอกชื่อแฟ้มก่อนกดสร้าง');
+      return;
+    }
+    if (!activeActor.memberId) {
+      setNewFolderError('กรุณาสลับบัญชีเข้าสู่ระบบด้านบนก่อนสร้างแฟ้ม');
+      return;
+    }
+    setNewFolderError(null);
+    setIsCreatingFolder(true);
+    try {
+      const res = await apiClient.createNoteFolder(
+        { name, description: newFolderDesc.trim(), visibilityMode: newFolderVisibility },
+        activeActor
+      );
+      let created: NoteFolder | null = res.ok && res.data ? res.data : null;
+      let savedLocally = false;
+
+      if (!created) {
+        // Fallback to localStorage when backend is unavailable or returns transient failure
+        const nowIso = new Date().toISOString();
+        created = {
+          id: `local-folder-${Date.now()}`,
+          name,
+          description: newFolderDesc.trim(),
+          color: '#047857',
+          ownerMemberId: activeActor.memberId,
+          ownerName: activeActor.name.split(' (')[0],
+          visibilityMode: newFolderVisibility,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        savedLocally = true;
+        try {
+          const raw = window.localStorage.getItem('thunglom_local_note_folders_v1');
+          const existing: NoteFolder[] = raw ? JSON.parse(raw) : [];
+          window.localStorage.setItem(
+            'thunglom_local_note_folders_v1',
+            JSON.stringify([created, ...(Array.isArray(existing) ? existing : [])])
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+
+      if (created) {
+        const createdId = created.id;
+        setNoteFolders((prev) => [created!, ...prev]);
+        setOpenFolderPlots((prev) => ({ ...prev, [createdId]: true }));
+        if (newFolderSelectedPlotIds.length > 0) {
+          setLinkedPlotIdsByPlotId((prev) => {
+            const next = { ...prev, [createdId]: [...newFolderSelectedPlotIds] };
+            try {
+              window.localStorage.setItem('thunglom_linked_folders_v1', JSON.stringify(next));
+            } catch {
+              // ignore storage quota errors
+            }
+            return next;
+          });
+        }
+        const attachedCount = newFolderSelectedPlotIds.length;
+        setNewFolderName('');
+        setNewFolderDesc('');
+        setNewFolderSelectedPlotIds([]);
+        setNewFolderError(null);
+        setIsCreateFolderOpen(false);
+        setStatusBanner(
+          `สร้างแฟ้มใหม่ "${created.name}" (${HISTORY_VISIBILITY_META[created.visibilityMode].shortLabel})${
+            attachedCount > 0 ? ` พร้อมแนบ ${attachedCount} แปลง` : ''
+          }${savedLocally ? ' (บันทึกในเครื่อง)' : ' เรียบร้อยแล้ว'}`
+        );
+      }
+    } catch (err) {
+      setNewFolderError(err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการสร้างแฟ้ม');
+    } finally {
+      setIsCreatingFolder(false);
     }
   };
 
@@ -2860,12 +2951,21 @@ export default function FarmingChecklistsPage() {
         const sourceName = sourcePlot ? sourcePlot.name : sourceCustomFolder!.name;
         const ownerMemberId = sourcePlot ? sourcePlot.memberId : sourceCustomFolder!.ownerMemberId;
         const linkedIds = linkedPlotIdsByPlotId[sourceId] ?? [];
-        const otherPlots = plots.filter(
-          (p) =>
-            p.id !== sourceId &&
-            !p.archived &&
-            (activeActor.role === 'ADMIN' || p.memberId === ownerMemberId)
-        );
+        const isLeaderOrAdmin = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role);
+        const otherPlots = plots
+          .filter(
+            (p) =>
+              p.id !== sourceId &&
+              !p.archived &&
+              (isLeaderOrAdmin ||
+                (Boolean(activeActor.memberId) && p.memberId === activeActor.memberId) ||
+                p.memberId === ownerMemberId)
+          )
+          .sort((a, b) => {
+            const aOwn = Boolean(activeActor.memberId) && a.memberId === activeActor.memberId ? 0 : 1;
+            const bOwn = Boolean(activeActor.memberId) && b.memberId === activeActor.memberId ? 0 : 1;
+            return aOwn - bOwn;
+          });
         return (
           <div
             className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/65 p-4"
@@ -2883,7 +2983,7 @@ export default function FarmingChecklistsPage() {
                       แนบแปลงนาเข้ากับแฟ้มนี้
                     </h3>
                     <p className="text-[11px] text-stone-500">
-                      แฟ้ม: {sourceName} (เลือกแนบแปลงของตนเองได้หลายแปลง)
+                      แฟ้ม: {sourceName} (เลือกแนบได้หลายแปลง)
                     </p>
                   </div>
                 </div>
@@ -2896,20 +2996,42 @@ export default function FarmingChecklistsPage() {
                 </button>
               </div>
               {otherPlots.length === 0 ? (
-                <p className="py-4 text-center text-xs text-stone-600">
-                  ยังไม่มีแปลงนาอื่นของเจ้าของเดียวกันให้แนบเข้าแฟ้มนี้
-                </p>
+                <div className="py-4 text-center space-y-2.5">
+                  <p className="text-xs text-stone-600">
+                    ยังไม่มีแปลงนาอื่นให้แนบเข้าแฟ้มนี้ (ตรวจสอบว่าได้เข้าสู่ระบบสมาชิกที่มีแปลงนาแล้ว)
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setLinkingPlotId(null);
+                      setIsCreateFolderOpen(true);
+                    }}
+                  >
+                    <FolderPlus className="mr-1.5 h-3.5 w-3.5" />
+                    <span>สร้างแฟ้มอิสระใหม่</span>
+                  </Button>
+                </div>
               ) : (
                 <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
                   {otherPlots.map((candidate) => {
                     const isLinked = linkedIds.includes(candidate.id);
+                    const isOwnPlot = Boolean(activeActor.memberId) && candidate.memberId === activeActor.memberId;
                     return (
                       <div
                         key={candidate.id}
                         className="flex items-center justify-between gap-3 rounded-lg border border-stone-200 bg-stone-50 p-3 text-xs"
                       >
                         <div className="min-w-0">
-                          <div className="font-bold text-stone-950 truncate">{candidate.name}</div>
+                          <div className="flex items-center gap-1.5 font-bold text-stone-950">
+                            <span className="truncate">{candidate.name}</span>
+                            {isOwnPlot && (
+                              <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                แปลงของคุณ
+                              </span>
+                            )}
+                          </div>
                           <div className="text-stone-600 truncate">
                             {candidate.ownerName} • {candidate.rai} ไร่ {candidate.ngan} งาน {candidate.wah} ตร.ว.
                           </div>
@@ -3183,63 +3305,130 @@ export default function FarmingChecklistsPage() {
           </div>
         </div>
       )}
-      {/* Modal: สร้างแฟ้มใหม่ (อิสระ + สิทธิ์ 3 ระดับ) */}
-      {isCreateFolderOpen && (
-        <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3">
-            <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
-              <h3 className="font-heading text-base font-bold text-stone-950 flex items-center gap-2">
-                <FolderPlus className="h-4 w-4 text-emerald-800" />
-                <span>สร้างแฟ้มบันทึกใหม่</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setIsCreateFolderOpen(false)}
-                className="rounded-lg p-1 text-stone-500 hover:bg-stone-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={(e) => void handleCreateCustomFolder(e)} className="space-y-3 text-xs">
-              <div>
-                <FieldLabel>ชื่อแฟ้ม *</FieldLabel>
-                <Input
-                  required
-                  value={newFolderName}
-                  onChange={(e) => setNewFolderName(e.target.value)}
-                  placeholder="เช่น บัญชีปุ๋ย-ยา ปี 2569 / แผนเก็บเกี่ยว"
-                />
-              </div>
-              <div>
-                <FieldLabel>คำอธิบายสั้นๆ</FieldLabel>
-                <Input
-                  value={newFolderDesc}
-                  onChange={(e) => setNewFolderDesc(e.target.value)}
-                  placeholder="รายละเอียดเพิ่มเติม (ไม่บังคับ)"
-                />
-              </div>
-              <div>
-                <FieldLabel>ระดับสิทธิ์การมองเห็น (3 ระดับ)</FieldLabel>
-                <select
-                  value={newFolderVisibility}
-                  onChange={(e) => setNewFolderVisibility(e.target.value as CanonicalVisibilityMode)}
-                  className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+      {/* Modal: สร้างแฟ้มใหม่ (อิสระ + สิทธิ์ 3 ระดับ + แนบแปลงได้ทันที) */}
+      {isCreateFolderOpen && (() => {
+        const isLeaderOrAdmin = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role);
+        const attachablePlots = plots
+          .filter(
+            (p) =>
+              !p.archived &&
+              (isLeaderOrAdmin || (Boolean(activeActor.memberId) && p.memberId === activeActor.memberId))
+          )
+          .sort((a, b) => {
+            const aOwn = Boolean(activeActor.memberId) && a.memberId === activeActor.memberId ? 0 : 1;
+            const bOwn = Boolean(activeActor.memberId) && b.memberId === activeActor.memberId ? 0 : 1;
+            return aOwn - bOwn;
+          });
+        return (
+          <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4">
+            <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3">
+              <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
+                <h3 className="font-heading text-base font-bold text-stone-950 flex items-center gap-2">
+                  <FolderPlus className="h-4 w-4 text-emerald-800" />
+                  <span>สร้างแฟ้มบันทึกใหม่</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewFolderError(null);
+                    setIsCreateFolderOpen(false);
+                  }}
+                  className="rounded-lg p-1 text-stone-500 hover:bg-stone-100"
                 >
-                  <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel} — เห็นเฉพาะตนเอง</option>
-                  <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel} — เห็นเฉพาะกลุ่ม</option>
-                  <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel} — สาธารณะ</option>
-                </select>
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <Button type="button" variant="outline" onClick={() => setIsCreateFolderOpen(false)}>
-                  ยกเลิก
-                </Button>
-                <Button type="submit">สร้างแฟ้ม</Button>
-              </div>
-            </form>
+              <form onSubmit={(e) => void handleCreateCustomFolder(e)} className="space-y-3 text-xs">
+                {newFolderError && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                    {newFolderError}
+                  </div>
+                )}
+                <div>
+                  <FieldLabel>ชื่อแฟ้ม *</FieldLabel>
+                  <Input
+                    required
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    placeholder="เช่น บัญชีปุ๋ย-ยา ปี 2569 / แผนเก็บเกี่ยว"
+                  />
+                </div>
+                <div>
+                  <FieldLabel>คำอธิบายสั้นๆ</FieldLabel>
+                  <Input
+                    value={newFolderDesc}
+                    onChange={(e) => setNewFolderDesc(e.target.value)}
+                    placeholder="รายละเอียดเพิ่มเติม (ไม่บังคับ)"
+                  />
+                </div>
+                <div>
+                  <FieldLabel>ระดับสิทธิ์การมองเห็น (3 ระดับ)</FieldLabel>
+                  <select
+                    value={newFolderVisibility}
+                    onChange={(e) => setNewFolderVisibility(e.target.value as CanonicalVisibilityMode)}
+                    className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                  >
+                    <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel} — เห็นเฉพาะตนเอง</option>
+                    <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel} — เห็นเฉพาะกลุ่ม</option>
+                    <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel} — สาธารณะ</option>
+                  </select>
+                </div>
+                {attachablePlots.length > 0 && (
+                  <div>
+                    <FieldLabel>แนบแปลงนาเข้าแฟ้มนี้ (เลือกได้หลายแปลง)</FieldLabel>
+                    <div className="max-h-36 overflow-y-auto space-y-1.5 rounded-lg border border-stone-200 bg-stone-50 p-2">
+                      {attachablePlots.map((p) => {
+                        const checked = newFolderSelectedPlotIds.includes(p.id);
+                        const isOwn = Boolean(activeActor.memberId) && p.memberId === activeActor.memberId;
+                        return (
+                          <label
+                            key={p.id}
+                            className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 hover:bg-white"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setNewFolderSelectedPlotIds((prev) =>
+                                    prev.includes(p.id) ? prev.filter((id) => id !== p.id) : [...prev, p.id]
+                                  )
+                                }
+                                className="h-4 w-4 rounded border-stone-300 text-emerald-700"
+                              />
+                              <span className="truncate font-semibold text-stone-900">{p.name}</span>
+                            </span>
+                            {isOwn && (
+                              <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                ของคุณ
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setNewFolderError(null);
+                      setIsCreateFolderOpen(false);
+                    }}
+                  >
+                    ยกเลิก
+                  </Button>
+                  <Button type="submit" disabled={isCreatingFolder}>
+                    {isCreatingFolder ? 'กำลังสร้าง...' : 'สร้างแฟ้ม'}
+                  </Button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Modal: ส่งแจ้งเตือนบนคอม/มือถือ และอีเมล */}
       {alertModalOpen && (
