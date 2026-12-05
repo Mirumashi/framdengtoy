@@ -212,6 +212,9 @@ export default function FarmingChecklistsPage() {
   const [hiddenHydrated, setHiddenHydrated] = useState<boolean>(false);
   const [showHiddenModal, setShowHiddenModal] = useState<boolean>(false);
   const [linkedPlotIdsByPlotId, setLinkedPlotIdsByPlotId] = useState<Record<string, string[]>>({});
+  const [selectedLinkedPlotByFolder, setSelectedLinkedPlotByFolder] = useState<Record<string, string>>({});
+  const [customFolderAddLogId, setCustomFolderAddLogId] = useState<string | null>(null);
+  const [customFolderTargetPlotId, setCustomFolderTargetPlotId] = useState<string>('');
   const [linkingPlotId, setLinkingPlotId] = useState<string | null>(null);
   const [mapChoiceTarget, setMapChoiceTarget] = useState<{
     primary: FarmPlot | null;
@@ -1562,6 +1565,17 @@ export default function FarmingChecklistsPage() {
                 (Boolean(activeActor.memberId) && activeActor.memberId === folder.ownerMemberId);
               const folderLinkedIds = linkedPlotIdsByPlotId[folder.id] ?? [];
               const folderLinkedPlots = plots.filter((p) => folderLinkedIds.includes(p.id) && !p.archived);
+              const manageableLinkedPlots = folderLinkedPlots.filter((p) => canManagePlot(activeActor, p));
+              const activeLinkedFilter = selectedLinkedPlotByFolder[folder.id] ?? 'ALL';
+              const filteredLinkedPlots =
+                activeLinkedFilter === 'ALL'
+                  ? folderLinkedPlots
+                  : folderLinkedPlots.filter((p) => p.id === activeLinkedFilter);
+              const linkedPlotLogs = activityLogs.filter((log) => {
+                const targetPlot = filteredLinkedPlots.find((p) => p.id === log.plotId);
+                if (!targetPlot) return false;
+                return canViewActivityLog(activeActor, targetPlot, log);
+              });
               return (
                 <section
                   key={folder.id}
@@ -1669,6 +1683,27 @@ export default function FarmingChecklistsPage() {
                             <Plus className="h-3.5 w-3.5 mr-1" />
                             <span>เพิ่มโน้ต</span>
                           </Button>
+                          {manageableLinkedPlots.length > 0 && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                const defaultPlotId =
+                                  activeLinkedFilter !== 'ALL' &&
+                                  manageableLinkedPlots.some((p) => p.id === activeLinkedFilter)
+                                    ? activeLinkedFilter
+                                    : manageableLinkedPlots[0].id;
+                                setCustomFolderTargetPlotId(defaultPlotId);
+                                setOpenFolderPlots((prev) => ({ ...prev, [folder.id]: true }));
+                                setCustomFolderAddLogId((prev) => (prev === folder.id ? null : folder.id));
+                              }}
+                              className="min-h-9 rounded-lg border-emerald-700 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-50"
+                            >
+                              <Plus className="h-3.5 w-3.5 mr-1" />
+                              <span>เพิ่มบันทึกแปลง</span>
+                            </Button>
+                          )}
                           <button
                             type="button"
                             title="ลบแฟ้มนี้"
@@ -1685,24 +1720,171 @@ export default function FarmingChecklistsPage() {
                       <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-[11px]">
                         <span className="inline-flex items-center gap-1 font-bold text-sky-900">
                           <Link2 className="h-3.5 w-3.5" />
-                          <span>แปลงที่แนบในแฟ้มนี้:</span>
+                          <span>แปลงที่แนบในแฟ้มนี้ (กดเลือกดูบันทึกได้):</span>
                         </span>
-                        {folderLinkedPlots.map((lp) => (
-                          <Link
-                            key={lp.id}
-                            href={`/?plotId=${encodeURIComponent(lp.id)}#village-gis-map-section`}
-                            className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-white px-2 py-0.5 font-bold text-sky-900 hover:bg-sky-100"
-                          >
-                            <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: lp.color }} />
-                            <span>{lp.name}</span>
-                          </Link>
-                        ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedLinkedPlotByFolder((prev) => ({ ...prev, [folder.id]: 'ALL' }))
+                          }
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-bold transition ${
+                            activeLinkedFilter === 'ALL'
+                              ? 'border-sky-700 bg-sky-700 text-white'
+                              : 'border-sky-300 bg-white text-sky-900 hover:bg-sky-100'
+                          }`}
+                        >
+                          <span>ทั้งหมดที่แนบ ({folderLinkedPlots.length})</span>
+                        </button>
+                        {folderLinkedPlots.map((lp) => {
+                          const isSelected = activeLinkedFilter === lp.id;
+                          return (
+                            <span
+                              key={lp.id}
+                              className={`inline-flex items-center rounded-md border transition ${
+                                isSelected
+                                  ? 'border-sky-700 bg-sky-700 text-white'
+                                  : 'border-sky-300 bg-white text-sky-900'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedLinkedPlotByFolder((prev) => ({
+                                    ...prev,
+                                    [folder.id]: isSelected ? 'ALL' : lp.id,
+                                  }))
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-0.5 font-bold hover:opacity-90"
+                              >
+                                <span
+                                  className="inline-block h-2 w-2 rounded-full"
+                                  style={{ backgroundColor: lp.color }}
+                                />
+                                <span>{lp.name}</span>
+                              </button>
+                              <Link
+                                href={`/?plotId=${encodeURIComponent(lp.id)}#village-gis-map-section`}
+                                title={`ดูพิกัดแปลง ${lp.name} บนแผนที่`}
+                                className={`border-l px-1.5 py-0.5 hover:opacity-80 ${
+                                  isSelected ? 'border-sky-500 text-white' : 'border-sky-200 text-sky-700'
+                                }`}
+                              >
+                                <MapPin className="h-3 w-3" />
+                              </Link>
+                            </span>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
 
                   {isOpen && (
-                    <div className="space-y-2 p-3.5">
+                    <div className="space-y-3 p-3.5">
+                      {customFolderAddLogId === folder.id && manageableLinkedPlots.length > 0 && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const targetPlotId = customFolderTargetPlotId || manageableLinkedPlots[0].id;
+                            if (!newLogTitle.trim() || !targetPlotId) return;
+                            void handleAddActivityLog({
+                              plotId: targetPlotId,
+                              stage: newLogStage,
+                              date: newLogDate,
+                              title: newLogTitle.trim(),
+                              note: newLogNote.trim(),
+                              done: newLogDone,
+                              isPublic: newLogIsPublic,
+                              photoUrl: newLogPhotoUrl || undefined,
+                            });
+                            setNewLogTitle('');
+                            setNewLogNote('');
+                            setNewLogPhotoUrl('');
+                            setCustomFolderAddLogId(null);
+                          }}
+                          className="space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-emerald-950">
+                              เพิ่มบันทึกการทำนาเข้าแปลงที่แนบ
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setCustomFolderAddLogId(null)}
+                              className="rounded px-2 py-0.5 text-[11px] font-semibold text-stone-600 hover:bg-white"
+                            >
+                              ปิด
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                            <select
+                              aria-label="เลือกแปลงที่แนบ"
+                              value={customFolderTargetPlotId || manageableLinkedPlots[0].id}
+                              onChange={(e) => setCustomFolderTargetPlotId(e.target.value)}
+                              className="min-h-9 rounded-lg border border-stone-300 bg-white px-2 text-xs font-bold text-stone-900"
+                            >
+                              {manageableLinkedPlots.map((mp) => (
+                                <option key={mp.id} value={mp.id}>
+                                  แปลง: {mp.name}
+                                </option>
+                              ))}
+                            </select>
+                            <select
+                              aria-label="ระยะการทำนา"
+                              value={newLogStage}
+                              onChange={(e) => setNewLogStage(e.target.value)}
+                              className="min-h-9 rounded-lg border border-stone-300 bg-white px-2 text-xs font-semibold text-stone-900"
+                            >
+                              <option value="ระยะเตรียมดินและเพาะกล้า">ระยะเตรียมดินและเพาะกล้า</option>
+                              <option value="ระยะปักดำ">ระยะปักดำ</option>
+                              <option value="ระยะแตกกอ">ระยะแตกกอ</option>
+                              <option value="ระยะตั้งท้องและออกรวง">ระยะตั้งท้องและออกรวง</option>
+                              <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
+                            </select>
+                            <Input
+                              type="date"
+                              value={newLogDate}
+                              onChange={(e) => setNewLogDate(e.target.value)}
+                            />
+                          </div>
+                          <Input
+                            required
+                            value={newLogTitle}
+                            onChange={(e) => setNewLogTitle(e.target.value)}
+                            placeholder="หัวข้อบันทึก เช่น ใส่ปุ๋ยแต่งหน้า / ตรวจระดับน้ำ..."
+                          />
+                          <Textarea
+                            rows={2}
+                            value={newLogNote}
+                            onChange={(e) => setNewLogNote(e.target.value)}
+                            placeholder="รายละเอียดเพิ่มเติม..."
+                          />
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-stone-800">
+                              <input
+                                type="checkbox"
+                                checked={newLogIsPublic}
+                                onChange={(e) => setNewLogIsPublic(e.target.checked)}
+                                className="h-4 w-4 accent-emerald-800"
+                              />
+                              <span>เปิดเผยเป็นสาธารณะ (ทุกคนดูได้)</span>
+                            </label>
+                            <div className="flex items-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setCustomFolderAddLogId(null)}
+                              >
+                                ยกเลิก
+                              </Button>
+                              <Button type="submit" size="sm">
+                                บันทึกเข้าแปลง
+                              </Button>
+                            </div>
+                          </div>
+                        </form>
+                      )}
+
                       {folderNotes.length === 0 ? (
                         <div className="rounded-lg border border-dashed border-stone-200 bg-stone-50 px-3 py-3 text-xs text-stone-500">
                           ยังไม่มีโน้ตในแฟ้มนี้ — ลากโน้ตจากด้านบนมาวางที่นี่ หรือกด &ldquo;เพิ่มโน้ต&rdquo;
@@ -1732,10 +1914,28 @@ export default function FarmingChecklistsPage() {
                                   {note.title}
                                 </div>
                                 {note.note && <div className="text-[11px] text-stone-600">{note.note}</div>}
+                                <div className="mt-0.5 text-[10px] text-stone-500">
+                                  {note.ownerName} • {HISTORY_VISIBILITY_META[note.visibilityMode].shortLabel}
+                                </div>
                               </div>
                             </div>
                             {isOwnerOrAdmin && (
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <select
+                                  aria-label={`สิทธิ์การมองเห็นของโน้ต ${note.title}`}
+                                  value={note.visibilityMode}
+                                  onChange={(e) =>
+                                    void handleChangeQuickNoteVisibility(
+                                      note.id,
+                                      e.target.value as CanonicalVisibilityMode
+                                    )
+                                  }
+                                  className="h-8 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-bold text-stone-800"
+                                >
+                                  <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
+                                  <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
+                                  <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
+                                </select>
                                 <button
                                   type="button"
                                   onClick={() => void handleMoveQuickNote(note.id, '')}
@@ -1754,6 +1954,112 @@ export default function FarmingChecklistsPage() {
                             )}
                           </div>
                         ))
+                      )}
+
+                      {folderLinkedPlots.length > 0 && (
+                        <div className="space-y-2 border-t border-stone-200 pt-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-stone-900">
+                              บันทึกการทำนาจากแปลงที่แนบ ({linkedPlotLogs.length} รายการ)
+                            </span>
+                            {activeLinkedFilter !== 'ALL' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedLinkedPlotByFolder((prev) => ({
+                                    ...prev,
+                                    [folder.id]: 'ALL',
+                                  }))
+                                }
+                                className="text-[11px] font-bold text-sky-700 underline-offset-2 hover:underline"
+                              >
+                                แสดงทุกแปลงที่แนบ
+                              </button>
+                            )}
+                          </div>
+                          {linkedPlotLogs.length === 0 ? (
+                            <div className="rounded-lg border border-dashed border-stone-200 bg-stone-50 px-3 py-3 text-xs text-stone-500">
+                              ยังไม่มีบันทึกที่เปิดให้ดูได้ในแปลงที่เลือก
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              {linkedPlotLogs.map((log) => {
+                                const lp = folderLinkedPlots.find((p) => p.id === log.plotId);
+                                if (!lp) return null;
+                                const canManageThisPlot = canManagePlot(activeActor, lp);
+                                return (
+                                  <div
+                                    key={log.id}
+                                    className={`rounded-lg border bg-white p-3 text-xs ${
+                                      log.done
+                                        ? 'border-stone-200'
+                                        : 'border-stone-200 border-l-4 border-l-amber-500'
+                                    }`}
+                                  >
+                                    <div className="flex flex-wrap items-start justify-between gap-2">
+                                      <div className="flex min-w-0 flex-1 items-start gap-2">
+                                        <button
+                                          type="button"
+                                          disabled={!canManageThisPlot}
+                                          onClick={() => handleToggleLogDone(log.id)}
+                                          aria-label={log.done ? 'ยกเลิกสถานะทำเสร็จ' : 'ทำเครื่องหมายรายการเสร็จ'}
+                                          className="mt-0.5 shrink-0 disabled:opacity-50"
+                                        >
+                                          {log.done ? (
+                                            <CheckSquare className="h-4 w-4 text-emerald-700" />
+                                          ) : (
+                                            <Square className="h-4 w-4 text-amber-600" />
+                                          )}
+                                        </button>
+                                        <div className="min-w-0 space-y-1">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10.5px] font-bold text-sky-900">
+                                              <span
+                                                className="inline-block h-2 w-2 rounded-full"
+                                                style={{ backgroundColor: lp.color }}
+                                              />
+                                              <span>{lp.name}</span>
+                                            </span>
+                                            <span
+                                              className={`rounded-md px-2 py-0.5 text-[10.5px] font-bold ${
+                                                log.done
+                                                  ? 'bg-emerald-700 text-white'
+                                                  : 'bg-amber-600 text-white'
+                                              }`}
+                                            >
+                                              {log.done ? 'ทำเสร็จแล้ว' : 'ยังไม่เสร็จ'}
+                                            </span>
+                                            <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[10.5px] font-semibold text-stone-700">
+                                              {log.stage}
+                                            </span>
+                                            <span className="text-[10.5px] text-stone-500">{log.date}</span>
+                                          </div>
+                                          <div className="font-bold text-stone-950">{log.title}</div>
+                                          {log.note && <div className="text-stone-600">{log.note}</div>}
+                                          <div className="text-[10.5px] text-stone-500">
+                                            {log.isPublic ? 'เปิดเผยสาธารณะ' : 'เปิดเผยตามสิทธิ์แปลง'}
+                                          </div>
+                                        </div>
+                                      </div>
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        {Boolean(activeActor.memberId) && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setSharingLog({ log, plotName: lp.name })}
+                                            className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-800 hover:bg-stone-100"
+                                          >
+                                            <Share2 className="h-3 w-3 text-emerald-700" />
+                                            <span>แชร์</span>
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
                   )}
