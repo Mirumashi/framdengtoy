@@ -189,6 +189,7 @@ export default function FarmingChecklistsPage() {
   const [statusTab, setStatusTab] = useState<ChecklistStatusTab>('ALL');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
   const [selectedLogIds, setSelectedLogIds] = useState<string[]>([]);
+  const [deleteModePlotId, setDeleteModePlotId] = useState<string | null>(null);
   const [photoUploadError, setPhotoUploadError] = useState<string>('');
   const [starredOnly, setStarredOnly] = useState<boolean>(false);
   const [openAddPlotId, setOpenAddPlotId] = useState<string | null>(null);
@@ -2284,51 +2285,88 @@ export default function FarmingChecklistsPage() {
                       {/* รายการเช็กลิสต์ของแปลงนี้ */}
                       {isPlotOwnerOrAdmin && displayedLogs.length > 0 && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
-                          <label className="inline-flex items-center gap-2 font-bold text-stone-800 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={
-                                displayedLogs.length > 0 &&
-                                displayedLogs.every((l) => selectedLogIds.includes(l.id))
-                              }
-                              onChange={(e) => {
-                                const plotLogIds = displayedLogs.map((l) => l.id);
-                                setSelectedLogIds((prev) =>
-                                  e.target.checked
-                                    ? Array.from(new Set([...prev, ...plotLogIds]))
-                                    : prev.filter((id) => !plotLogIds.includes(id))
-                                );
-                              }}
-                              className="h-4 w-4 accent-emerald-800"
-                            />
-                            <span>เลือกบันทึกทั้งหมดในแปลงนี้ ({displayedLogs.length} รายการ)</span>
-                          </label>
-                          {displayedLogs.some((l) => selectedLogIds.includes(l.id)) && (
-                            <Button
-                              type="button"
-                              variant="destructive"
-                              onClick={async () => {
-                                const targets = displayedLogs
-                                  .filter((l) => selectedLogIds.includes(l.id))
-                                  .map((l) => l.id);
-                                if (targets.length === 0) return;
-                                if (!window.confirm(`ยืนยันลบบันทึกที่เลือกทั้งหมด ${targets.length} รายการ?`)) {
-                                  return;
-                                }
-                                for (const id of targets) {
-                                  await handleDeleteActivityLog(id);
-                                }
-                                setSelectedLogIds((prev) =>
-                                  prev.filter((id) => !targets.includes(id))
-                                );
-                              }}
-                              className="min-h-11 rounded-lg px-3 text-xs"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              <span>
-                                ลบบันทึกที่เลือก ({displayedLogs.filter((l) => selectedLogIds.includes(l.id)).length})
+                          {deleteModePlotId === plot.id ? (
+                            <>
+                              <label className="inline-flex items-center gap-2 font-bold text-stone-800 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={
+                                    displayedLogs.length > 0 &&
+                                    displayedLogs.every((l) => selectedLogIds.includes(l.id))
+                                  }
+                                  onChange={(e) => {
+                                    const plotLogIds = displayedLogs.map((l) => l.id);
+                                    setSelectedLogIds((prev) =>
+                                      e.target.checked
+                                        ? Array.from(new Set([...prev, ...plotLogIds]))
+                                        : prev.filter((id) => !plotLogIds.includes(id))
+                                    );
+                                  }}
+                                  className="h-4 w-4 accent-emerald-800"
+                                />
+                                <span>เลือกบันทึกทั้งหมดในแปลงนี้ ({displayedLogs.length} รายการ)</span>
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <Button
+                                  type="button"
+                                  variant="destructive"
+                                  disabled={!displayedLogs.some((l) => selectedLogIds.includes(l.id))}
+                                  onClick={async () => {
+                                    const targets = displayedLogs
+                                      .filter((l) => selectedLogIds.includes(l.id))
+                                      .map((l) => l.id);
+                                    if (targets.length === 0) return;
+                                    if (!window.confirm(`ยืนยันลบบันทึกที่เลือกทั้งหมด ${targets.length} รายการ?`)) {
+                                      return;
+                                    }
+                                    for (const id of targets) {
+                                      await handleDeleteActivityLog(id);
+                                    }
+                                    setSelectedLogIds((prev) =>
+                                      prev.filter((id) => !targets.includes(id))
+                                    );
+                                    setDeleteModePlotId(null);
+                                  }}
+                                  className="min-h-10 rounded-lg px-3 text-xs"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <span>
+                                    ยืนยันลบ ({displayedLogs.filter((l) => selectedLogIds.includes(l.id)).length})
+                                  </span>
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  onClick={() => {
+                                    setDeleteModePlotId(null);
+                                    setSelectedLogIds((prev) =>
+                                      prev.filter((id) => !displayedLogs.some((l) => l.id === id))
+                                    );
+                                  }}
+                                  className="min-h-10 rounded-lg px-3 text-xs"
+                                >
+                                  ยกเลิก
+                                </Button>
+                              </div>
+                            </>
+                          ) : (
+                            <div className="flex w-full items-center justify-between gap-2">
+                              <span className="font-semibold text-stone-600">
+                                รายการบันทึก ({displayedLogs.length} รายการ)
                               </span>
-                            </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => {
+                                  setSelectedLogIds([]);
+                                  setDeleteModePlotId(plot.id);
+                                }}
+                                className="min-h-9 rounded-lg border-rose-200 px-3 text-xs font-bold text-rose-700 hover:bg-rose-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>เลือกลบบันทึก</span>
+                              </Button>
+                            </div>
                           )}
                         </div>
                       )}
@@ -2349,7 +2387,7 @@ export default function FarmingChecklistsPage() {
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div className="flex min-w-0 flex-1 items-start gap-2">
-                                  {isPlotOwnerOrAdmin && (
+                                  {isPlotOwnerOrAdmin && deleteModePlotId === plot.id && (
                                     <label className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-stone-100">
                                       <input
                                         type="checkbox"
@@ -2472,7 +2510,7 @@ export default function FarmingChecklistsPage() {
                                       </Button>
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="end" className="w-48">
-                                      {isPlotOwnerOrAdmin && (
+                                      {isPlotOwnerOrAdmin && deleteModePlotId === plot.id && (
                                         <>
                                           <DropdownMenuItem
                                             onClick={() => {
@@ -2502,7 +2540,7 @@ export default function FarmingChecklistsPage() {
                                         <AlertTriangle className="h-4 w-4 text-amber-600" />
                                         <span>รายงานปัญหา</span>
                                       </DropdownMenuItem>
-                                      {isPlotOwnerOrAdmin && (
+                                      {isPlotOwnerOrAdmin && deleteModePlotId === plot.id && (
                                         <>
                                           <DropdownMenuSeparator />
                                           <DropdownMenuItem

@@ -1479,154 +1479,7 @@ export default function UnifiedVillageGisMap({
           </div>
         )}
 
-        {/* แผ่นพับวาดแปลงนาใหม่ (ลอยบนแผนที่ พับ/กางและลากย้ายหลบจุดมุมได้ ไม่ดันแผนที่) */}
-        <AnimatePresence>
-          {isDrawNewPlotMode && (
-            <motion.form
-              key="floating-draw-bar"
-              drag
-              dragControls={drawBarDragControls}
-              dragListener={false}
-              dragConstraints={mapWrapperRef}
-              dragMomentum={false}
-              initial={prefersReducedMotion ? false : { opacity: 0, y: -8, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.98 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              onSubmit={handleSaveDraftPlot}
-              onClick={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-              onMouseDown={(e) => e.stopPropagation()}
-              onTouchStart={(e) => e.stopPropagation()}
-              className="absolute left-2.5 right-2.5 top-14 sm:left-12 sm:right-auto z-[660] sm:w-[460px] sm:max-w-[calc(100%-4rem)] rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] text-xs shadow-lg"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2">
-                <div
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    drawBarDragControls.start(e);
-                  }}
-                  className="inline-flex min-w-0 flex-1 touch-none cursor-grab active:cursor-grabbing items-center gap-2 select-none"
-                  title="ลากย้ายแถบวาดแปลงนา"
-                >
-                  <GripHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" />
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
-                  <span className="truncate font-semibold text-[var(--ink-primary)] tabular-nums">
-                    ปักแล้ว {draftPlotPoints.length}/3 จุด
-                    {draftPlotPoints.length >= 3
-                      ? ` (${draftArea.rai} ไร่ ${draftArea.ngan} งาน ${draftArea.wah} ตร.ว.)`
-                      : ''}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setIsFreehandDraw((p) => !p)}
-                    className={`inline-flex min-h-[32px] items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors ${
-                      isFreehandDraw
-                        ? 'border-[var(--accent-paddy)] bg-[var(--accent-paddy)] text-white'
-                        : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--ink-primary)] hover:bg-[var(--surface-hover)]'
-                    }`}
-                  >
-                    <PenTool className="h-3 w-3" />
-                    <span>{isFreehandDraw ? 'ลากอิสระ (เปิด)' : 'ลากตามลูกศร'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={draftPlotPoints.length === 0}
-                    onClick={() => setDraftPlotPoints((prev) => prev.slice(0, -1))}
-                    className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-hover)] disabled:border-[var(--disabled-border)] disabled:bg-[var(--disabled-bg)] disabled:text-[var(--disabled-ink)] disabled:cursor-not-allowed"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>ย้อน 1 จุด</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={draftPlotPoints.length === 0}
-                    onClick={() => setDraftPlotPoints([])}
-                    className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 transition-colors hover:bg-rose-50 dark:hover:bg-rose-950/30 disabled:border-[var(--disabled-border)] disabled:bg-[var(--disabled-bg)] disabled:text-[var(--disabled-ink)] disabled:cursor-not-allowed"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    <span>ล้างจุด</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsDrawBarFolded((p) => !p)}
-                    title={isDrawBarFolded ? 'กางช่องตั้งชื่อแปลง' : 'พับช่องตั้งชื่อแปลง'}
-                    className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-                  >
-                    {isDrawBarFolded ? (
-                      <>
-                        <span>กาง</span>
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      </>
-                    ) : (
-                      <>
-                        <span>พับ</span>
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <AnimatePresence initial={false}>
-                {!isDrawBarFolded && (isDrawFormOpen || draftPlotPoints.length >= 3) && (
-                  <motion.div
-                    key="draw-form-body"
-                    initial={prefersReducedMotion ? false : { opacity: 0, y: -4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
-                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                    className="grid grid-cols-1 gap-2 border-t border-[var(--border-hairline)] px-2.5 py-2 sm:grid-cols-12"
-                  >
-                    <Input
-                      density="compact"
-                      type="text"
-                      required
-                      value={draftPlotName}
-                      onChange={(e) => setDraftPlotName(e.target.value)}
-                      placeholder="ตั้งชื่อแปลงนาใหม่..."
-                      className="rounded-md border border-[var(--border-hairline)] bg-[var(--surface-paper)] px-2.5 py-1.5 text-xs sm:col-span-5"
-                    />
-                    <select
-                      value={draftVariety}
-                      onChange={(e) => setDraftVariety(e.target.value)}
-                      className="rounded-md border border-[var(--border-hairline)] bg-[var(--surface-paper)] px-2.5 py-1.5 text-xs sm:col-span-4"
-                    >
-                      {riceVarieties.map((v) => (
-                        <option key={v.code} value={v.code}>
-                          {v.nameTh}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="submit"
-                      disabled={draftPlotPoints.length < 3 || !draftPlotName.trim()}
-                      className="inline-flex items-center justify-center gap-1 rounded-md bg-[var(--accent-paddy)] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[var(--accent-paddy-hover)] disabled:border disabled:border-[var(--disabled-border)] disabled:bg-[var(--disabled-bg)] disabled:text-[var(--disabled-ink)] disabled:cursor-not-allowed sm:col-span-3"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      <span>บันทึกแปลงนา</span>
-                    </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {!isDrawBarFolded && !isDrawFormOpen && draftPlotPoints.length < 3 && (
-                <div className="flex items-center justify-between border-t border-[var(--border-hairline)] px-2.5 py-1.5 text-[11px] text-[var(--ink-muted)]">
-                  <span>แตะมุมแปลงบนแผนที่อย่างน้อย 3 จุด แล้วช่องบันทึกจะเปิดให้อัตโนมัติ</span>
-                  <button
-                    type="button"
-                    onClick={() => setIsDrawFormOpen(true)}
-                    className="font-semibold text-[var(--ink-secondary)] underline-offset-2 hover:underline"
-                  >
-                    ตั้งชื่อล่วงหน้า
-                  </button>
-                </div>
-              )}
-            </motion.form>
-          )}
-        </AnimatePresence>
+        {/* แถบวาดแปลงใหม่ย้ายไปรวมอยู่ใน "แผ่นพับข้อมูล & เครื่องมือ" แล้ว */}
 
         {/* ป้ายคำนวณพื้นที่แปลงนาสดบนแผนที่ */}
         {mode === 'MEASURE_PLOT' && !isDrawNewPlotMode && (
@@ -1943,7 +1796,125 @@ export default function UnifiedVillageGisMap({
                         ))}
                       </div>
                       <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 space-y-2">
-                        {mapFloatingPanels[activeFloatingTab]}
+                        {isDrawNewPlotMode && activeFloatingTab === 'tools' ? (
+                          <div className="space-y-2.5">
+                            <form
+                              onSubmit={handleSaveDraftPlot}
+                              className="space-y-2 rounded-xl border border-amber-400/50 bg-[var(--surface-subtle)] p-2.5 text-xs"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+                                  <span className="truncate font-bold text-[var(--ink-primary)] tabular-nums">
+                                    วาดแปลงใหม่: ปักแล้ว {draftPlotPoints.length}/3 จุด
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsDrawNewPlotMode(false);
+                                    setDraftPlotPoints([]);
+                                  }}
+                                  className="rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10.5px] font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                                >
+                                  ยกเลิกวาด
+                                </button>
+                              </div>
+                              {draftPlotPoints.length >= 3 && (
+                                <div className="rounded-md bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                                  พื้นที่คำนวณได้: {draftArea.rai} ไร่ {draftArea.ngan} งาน {draftArea.wah} ตร.ว.
+                                </div>
+                              )}
+                              <div className="flex flex-wrap items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setIsFreehandDraw((p) => !p)}
+                                  className={`inline-flex min-h-[30px] items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                                    isFreehandDraw
+                                      ? 'border-[var(--accent-paddy)] bg-[var(--accent-paddy)] text-white'
+                                      : 'border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-primary)] hover:bg-[var(--surface-hover)]'
+                                  }`}
+                                >
+                                  <PenTool className="h-3 w-3" />
+                                  <span>{isFreehandDraw ? 'ลากอิสระ (เปิด)' : 'ลากตามลูกศร'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={draftPlotPoints.length === 0}
+                                  onClick={() => setDraftPlotPoints((prev) => prev.slice(0, -1))}
+                                  className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  <span>ย้อน 1 จุด</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={draftPlotPoints.length === 0}
+                                  onClick={() => setDraftPlotPoints([])}
+                                  className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  <span>ล้างจุด</span>
+                                </button>
+                              </div>
+                              {(isDrawFormOpen || draftPlotPoints.length >= 3) ? (
+                                <div className="space-y-1.5 border-t border-[var(--border-hairline)] pt-2">
+                                  <Input
+                                    density="compact"
+                                    type="text"
+                                    required
+                                    value={draftPlotName}
+                                    onChange={(e) => setDraftPlotName(e.target.value)}
+                                    placeholder="ตั้งชื่อแปลงนาใหม่..."
+                                    className="w-full rounded-md border border-[var(--border-hairline)] bg-[var(--surface-paper)] px-2.5 py-1.5 text-xs"
+                                  />
+                                  <select
+                                    value={draftVariety}
+                                    onChange={(e) => setDraftVariety(e.target.value)}
+                                    className="w-full rounded-md border border-[var(--border-hairline)] bg-[var(--surface-paper)] px-2.5 py-1.5 text-xs"
+                                  >
+                                    {riceVarieties.map((v) => (
+                                      <option key={v.code} value={v.code}>
+                                        {v.nameTh}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="submit"
+                                    disabled={draftPlotPoints.length < 3 || !draftPlotName.trim()}
+                                    className="inline-flex w-full items-center justify-center gap-1 rounded-md bg-[var(--accent-paddy)] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[var(--accent-paddy-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                    <span>บันทึกแปลงนา</span>
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-1.5 text-[11px] text-[var(--ink-muted)]">
+                                  <span>แตะมุมแปลงบนแผนที่อย่างน้อย 3 จุด</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsDrawFormOpen(true)}
+                                    className="shrink-0 font-semibold text-[var(--ink-secondary)] underline-offset-2 hover:underline"
+                                  >
+                                    ตั้งชื่อล่วงหน้า
+                                  </button>
+                                </div>
+                              )}
+                            </form>
+
+                            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                              กำลังวาดแปลงใหม่ — สร้างและบันทึกแปลงให้เสร็จก่อน จึงจะใช้เครื่องมือขยับกรอบ ปรับขนาด และเปลี่ยนสีแปลงด้านล่างได้
+                            </div>
+                            <div
+                              aria-disabled="true"
+                              className="pointer-events-none select-none opacity-35"
+                            >
+                              {mapFloatingPanels[activeFloatingTab]}
+                            </div>
+                          </div>
+                        ) : (
+                          mapFloatingPanels[activeFloatingTab]
+                        )}
                       </div>
                     </>
                   ) : fullscreenSidePanel ? (
@@ -2017,6 +1988,8 @@ export default function UnifiedVillageGisMap({
                     setIsDrawNewPlotMode(true);
                     setDraftPlotPoints([]);
                     setDraftPlotName(`แปลงนาใหม่ของ ${activeActor.name.split(' (')[0]}`);
+                    setIsFloatingMinimized(false);
+                    setActiveFloatingTab('tools');
                   }}
                   title="เริ่มวาดแปลงนาใหม่"
                   className="inline-flex min-h-11 sm:min-h-[36px] items-center justify-center gap-1 rounded-xl bg-emerald-700 px-2 sm:px-3 py-1.5 text-[11px] font-bold text-white whitespace-nowrap hover:bg-emerald-800"
@@ -2072,7 +2045,7 @@ export default function UnifiedVillageGisMap({
               <button
                 type="button"
                 aria-label="ย้อนกลับ"
-                disabled={!hasEditPermission || undoCount === 0}
+                disabled={isDrawNewPlotMode || !hasEditPermission || undoCount === 0}
                 onClick={() => onUndoPin?.()}
                 title="ย้อนกลับ"
                 className="inline-flex min-h-11 sm:min-h-[36px] items-center justify-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2 sm:px-2.5 py-1.5 text-[11px] font-bold text-stone-800 whitespace-nowrap hover:bg-stone-100 disabled:opacity-40"
@@ -2085,9 +2058,10 @@ export default function UnifiedVillageGisMap({
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
+                    disabled={isDrawNewPlotMode}
                     aria-label="เครื่องมือเพิ่มเติมสำหรับวัดและแก้ไขแปลง"
                     title="เครื่องมือเพิ่ม"
-                    className={`relative inline-flex min-h-11 min-w-11 sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl border px-2 sm:px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap transition-colors ${
+                    className={`relative inline-flex min-h-11 min-w-11 sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl border px-2 sm:px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap transition-colors disabled:opacity-40 disabled:pointer-events-none ${
                       isMapPinsLocked || isMoveWholePlot
                         ? 'border-amber-500 bg-amber-50 text-amber-900 dark:border-amber-500/60 dark:bg-amber-950/50 dark:text-amber-200'
                         : 'border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100'
