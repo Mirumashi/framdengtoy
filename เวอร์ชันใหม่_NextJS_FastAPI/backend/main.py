@@ -38,6 +38,7 @@ from backend.schemas import (
     AdminUpdateUserRequest,
     AdminUserRoleUpdateRequest,
     AdminUserSuspendRequest,
+    EmailAlertRequest,
     EmailOtpConfirmRequest,
     EmailOtpRequest,
     AuthLoginRequest,
@@ -62,7 +63,13 @@ from backend.schemas import (
     IssueReportResponse,
     IssueReplyCreate,
     IssueStatusUpdate,
+    NoteFolderCreate,
+    NoteFolderResponse,
+    NoteFolderUpdate,
     PasswordChangeRequest,
+    QuickNoteCreate,
+    QuickNoteResponse,
+    QuickNoteUpdate,
     ProfileApprovalRequest,
     ProfileUpdateRequest,
     RiceMarketUpdateRequest,
@@ -111,8 +118,8 @@ def normalize_role_tier(role: Optional[str]) -> str:
 
 ROLE_LABELS_TH: Dict[str, str] = {
     "ADMIN": "แอดมินดูแลระบบ",
-    "PRESIDENT": "ประธานกลุ่มเมล็ดพันธุ์ข้าว",
-    "VICE_PRESIDENT": "รองประธานกลุ่มเมล็ดพันธุ์ข้าว",
+    "PRESIDENT": "ประธาน / รองประธาน",
+    "VICE_PRESIDENT": "ประธาน / รองประธาน",
     "MEMBER": "สมาชิกองค์กร",
     "FARMER": "เกษตรกรเครือข่าย",
     "PUBLIC": "บุคคลทั่วไป",
@@ -233,8 +240,8 @@ def _record_plot_history_before_edit(plot: dict, actor: ActorContext, change_sum
     }
     role_labels = {
         "ADMIN": "แอดมินระบบ",
-        "PRESIDENT": "ประธานกลุ่ม",
-        "VICE_PRESIDENT": "รองประธานกลุ่ม",
+        "PRESIDENT": "ประธาน / รองประธาน",
+        "VICE_PRESIDENT": "ประธาน / รองประธาน",
         "MEMBER": "สมาชิกกลุ่ม",
         "FARMER": "เกษตรกร",
         "PUBLIC": "บุคคลทั่วไป",
@@ -1393,13 +1400,13 @@ def approve_rice_variety_request(
     actor: ActorContext = Depends(get_actor_context),
 ) -> dict:
     """
-    การอนุมัติคู่โดยประธานกลุ่ม (PRESIDENT) และรองประธานกลุ่ม (VICE_PRESIDENT)
-    แต่ละตำแหน่งอนุมัติได้เฉพาะส่วนของตนเองเท่านั้น และห้ามแอดมินหรือสมาชิกอนุมัติแทน
+    การอนุมัติคู่โดยประธาน / รองประธาน (PRESIDENT และ VICE_PRESIDENT)
+    และอนุญาตให้ ADMIN กดอนุมัติแทนได้กรณีฉุกเฉินเมื่อฝ่ายบริหารไม่ครบ
     """
-    if actor.role_tier not in {"president", "vice_president"}:
+    if actor.role_tier not in {"president", "vice_president", "admin"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="การอนุมัติคำขอเพิ่มประเภทข้าวใหม่สงวนสิทธิ์เฉพาะประธานกลุ่มและรองประธานกลุ่มเท่านั้น",
+            detail="การอนุมัติคำขอเพิ่มประเภทข้าวใหม่สงวนสิทธิ์เฉพาะประธาน / รองประธาน หรือแอดมินกรณีฉุกเฉินเท่านั้น",
         )
 
     req = storage.get_rice_variety_request(req_id)
@@ -1425,7 +1432,7 @@ def approve_rice_variety_request(
                     "president_approved_at": now,
                 }
             )
-        else:
+        elif actor.role_tier == "vice_president":
             updates.update(
                 {
                     "vice_president_approved": False,
@@ -1433,6 +1440,24 @@ def approve_rice_variety_request(
                     "vice_president_approved_at": now,
                 }
             )
+        else:
+            # กรณีแอดมินปฏิเสธแทนในภาวะฉุกเฉิน ให้บันทึกในช่องที่ยังไม่อนุมัติ
+            if not req.get("president_approved"):
+                updates.update(
+                    {
+                        "president_approved": False,
+                        "president_approved_by": f"{actor_display} (แอดมินแทน)",
+                        "president_approved_at": now,
+                    }
+                )
+            else:
+                updates.update(
+                    {
+                        "vice_president_approved": False,
+                        "vice_president_approved_by": f"{actor_display} (แอดมินแทน)",
+                        "vice_president_approved_at": now,
+                    }
+                )
         updates["status"] = "REJECTED"
         updates["rejection_reason"] = (payload.reason or "").strip() or "ไม่ผ่านการอนุมัติจากผู้บริหารกลุ่ม"
     else:
@@ -1447,7 +1472,7 @@ def approve_rice_variety_request(
                     "president_approved_at": now,
                 }
             )
-        else:
+        elif actor.role_tier == "vice_president":
             next_vp = True
             updates.update(
                 {
@@ -1456,6 +1481,27 @@ def approve_rice_variety_request(
                     "vice_president_approved_at": now,
                 }
             )
+        else:
+            # แอดมินกดอนุมัติแทนได้กรณีฉุกเฉิน (เติมช่องที่ยังว่างอยู่ทีละช่อง)
+            admin_label = f"{actor_display} (แอดมินแทน)"
+            if not next_pres:
+                next_pres = True
+                updates.update(
+                    {
+                        "president_approved": True,
+                        "president_approved_by": admin_label,
+                        "president_approved_at": now,
+                    }
+                )
+            elif not next_vp:
+                next_vp = True
+                updates.update(
+                    {
+                        "vice_president_approved": True,
+                        "vice_president_approved_by": admin_label,
+                        "vice_president_approved_at": now,
+                    }
+                )
         updates["status"] = "READY_FOR_ADMIN" if (next_pres and next_vp) else "PENDING_APPROVAL"
 
     updated = storage.update_rice_variety_request(req_id, updates)
@@ -2538,3 +2584,254 @@ def admin_export_backup(actor: ActorContext = Depends(get_actor_context)) -> dic
         "users": storage.list_user_accounts(),
         "audit_logs": storage.list_system_audit_logs(limit=200),
     }
+
+
+# =============================================================================
+# Custom Note Folders, Inbox Quick Notes (Drag/Move), & Email/Browser Alerts
+# =============================================================================
+
+def _can_actor_view_3tier(visibility_mode: str, owner_member_id: str, actor: ActorContext) -> bool:
+    is_owner = bool(actor.member_code) and actor.member_code == owner_member_id
+    if actor.role_tier == "admin" or is_owner:
+        return True
+    if visibility_mode == "PRIVATE":
+        return False
+    if visibility_mode == "GROUP_ONLY":
+        return actor.role_tier in {"org_member", "president", "vice_president", "admin"}
+    return True
+
+
+def _verify_note_ownership_or_admin(owner_member_id: str, actor: ActorContext) -> None:
+    if actor.role_tier == "admin":
+        return
+    if not actor.member_code or actor.member_code != owner_member_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="คุณไม่มีสิทธิ์แก้ไขหรือลบแฟ้ม/โน้ตของผู้อื่น (สงวนสิทธิ์เฉพาะเจ้าของหรือแอดมิน)",
+        )
+
+
+@app.get(
+    "/api/v1/note-folders",
+    response_model=List[NoteFolderResponse],
+    tags=["Custom Folders & Quick Notes"],
+)
+def list_note_folders_endpoint(actor: ActorContext = Depends(get_actor_context)) -> List[dict]:
+    folders = storage.list_note_folders()
+    return [f for f in folders if _can_actor_view_3tier(f.get("visibility_mode", "PRIVATE"), f.get("owner_member_id", ""), actor)]
+
+
+@app.post(
+    "/api/v1/note-folders",
+    response_model=NoteFolderResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Custom Folders & Quick Notes"],
+)
+def create_note_folder_endpoint(
+    payload: NoteFolderCreate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนสร้างแฟ้มใหม่")
+    return storage.insert_note_folder(
+        {
+            "id": _new_id("FLD"),
+            "name": payload.name.strip(),
+            "description": (payload.description or "").strip(),
+            "owner_member_id": actor.member_code or actor.name,
+            "owner_name": actor.name.split(" (")[0],
+            "visibility_mode": payload.visibility_mode,
+            "color": (payload.color or "#1b5e20").strip(),
+        }
+    )
+
+
+@app.patch(
+    "/api/v1/note-folders/{folder_id}",
+    response_model=NoteFolderResponse,
+    tags=["Custom Folders & Quick Notes"],
+)
+def update_note_folder_endpoint(
+    folder_id: str,
+    payload: NoteFolderUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    folder = storage.get_note_folder(folder_id)
+    if not folder:
+        raise HTTPException(status_code=404, detail="ไม่พบแฟ้มที่ระบุ")
+    _verify_note_ownership_or_admin(folder["owner_member_id"], actor)
+    updated = storage.update_note_folder(folder_id, payload.model_dump(exclude_unset=True))
+    assert updated is not None
+    return updated
+
+
+@app.delete(
+    "/api/v1/note-folders/{folder_id}",
+    tags=["Custom Folders & Quick Notes"],
+)
+def delete_note_folder_endpoint(
+    folder_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    folder = storage.get_note_folder(folder_id)
+    if not folder:
+        raise HTTPException(status_code=404, detail="ไม่พบแฟ้มที่ระบุ")
+    _verify_note_ownership_or_admin(folder["owner_member_id"], actor)
+    storage.delete_note_folder(folder_id)
+    return {"deleted": True, "folder_id": folder_id}
+
+
+@app.get(
+    "/api/v1/quick-notes",
+    response_model=List[QuickNoteResponse],
+    tags=["Custom Folders & Quick Notes"],
+)
+def list_quick_notes_endpoint(actor: ActorContext = Depends(get_actor_context)) -> List[dict]:
+    notes = storage.list_quick_notes()
+    folders_by_id = {f["id"]: f for f in storage.list_note_folders()}
+    plots_by_id = {p["id"]: p for p in storage.list_plots(include_archived=True)}
+    results: List[dict] = []
+    for n in notes:
+        if not _can_actor_view_3tier(n.get("visibility_mode", "PRIVATE"), n.get("owner_member_id", ""), actor):
+            continue
+        fid = n.get("folder_id", "")
+        if fid and fid in folders_by_id:
+            fld = folders_by_id[fid]
+            if not _can_actor_view_3tier(fld.get("visibility_mode", "PRIVATE"), fld.get("owner_member_id", ""), actor):
+                continue
+        elif fid and fid in plots_by_id:
+            plt = plots_by_id[fid]
+            if not _can_actor_view_3tier(plt.get("visibility_mode", "PUBLIC"), plt.get("member_id", ""), actor):
+                continue
+        results.append(n)
+    return results
+
+
+@app.post(
+    "/api/v1/quick-notes",
+    response_model=QuickNoteResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Custom Folders & Quick Notes"],
+)
+def create_quick_note_endpoint(
+    payload: QuickNoteCreate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนจดโน้ต")
+    folder_id = (payload.folder_id or "").strip()
+    if folder_id:
+        fld = storage.get_note_folder(folder_id)
+        plt = storage.get_plot(folder_id)
+        if fld:
+            _verify_note_ownership_or_admin(fld["owner_member_id"], actor)
+        elif plt:
+            verify_plot_ownership_or_admin(plt, actor)
+        else:
+            raise HTTPException(status_code=404, detail="ไม่พบแฟ้มปลายทางที่ระบุ")
+    return storage.insert_quick_note(
+        {
+            "id": _new_id("QNT"),
+            "folder_id": folder_id,
+            "title": payload.title.strip(),
+            "note": (payload.note or "").strip(),
+            "stage": (payload.stage or "บันทึกทั่วไป").strip(),
+            "date": (payload.date or _now_iso()[:10]).strip(),
+            "visibility_mode": payload.visibility_mode,
+            "is_done": bool(payload.is_done),
+            "owner_member_id": actor.member_code or actor.name,
+            "owner_name": actor.name.split(" (")[0],
+        }
+    )
+
+
+@app.patch(
+    "/api/v1/quick-notes/{note_id}",
+    response_model=QuickNoteResponse,
+    tags=["Custom Folders & Quick Notes"],
+)
+def update_quick_note_endpoint(
+    note_id: str,
+    payload: QuickNoteUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    item = storage.get_quick_note(note_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="ไม่พบโน้ตที่ระบุ")
+    _verify_note_ownership_or_admin(item["owner_member_id"], actor)
+    updates = payload.model_dump(exclude_unset=True)
+    if "folder_id" in updates and updates["folder_id"]:
+        target_fid = str(updates["folder_id"]).strip()
+        fld = storage.get_note_folder(target_fid)
+        plt = storage.get_plot(target_fid)
+        if fld:
+            _verify_note_ownership_or_admin(fld["owner_member_id"], actor)
+        elif plt:
+            verify_plot_ownership_or_admin(plt, actor)
+        else:
+            raise HTTPException(status_code=404, detail="ไม่พบแฟ้มปลายทางที่ต้องการย้ายไป")
+        updates["folder_id"] = target_fid
+    updated = storage.update_quick_note(note_id, updates)
+    assert updated is not None
+    return updated
+
+
+@app.delete(
+    "/api/v1/quick-notes/{note_id}",
+    tags=["Custom Folders & Quick Notes"],
+)
+def delete_quick_note_endpoint(
+    note_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    item = storage.get_quick_note(note_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="ไม่พบโน้ตที่ระบุ")
+    _verify_note_ownership_or_admin(item["owner_member_id"], actor)
+    storage.delete_quick_note(note_id)
+    return {"deleted": True, "note_id": note_id}
+
+
+@app.post(
+    "/api/v1/notifications/send-email",
+    tags=["Notifications"],
+)
+def send_email_notification_endpoint(
+    payload: EmailAlertRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนส่งอีเมลแจ้งเตือน")
+    to_email = (payload.to_email or "").strip().lower()
+    if not to_email and actor.member_code:
+        for u in storage.list_user_accounts():
+            if u.get("member_id") == actor.member_code and u.get("email"):
+                to_email = str(u["email"]).strip().lower()
+                break
+    if not to_email:
+        raise HTTPException(status_code=400, detail="กรุณาระบุอีเมลปลายทางหรือตั้งค่าอีเมลในโปรไฟล์ก่อน")
+
+    smtp_host = os.environ.get("SMTP_HOST", "").strip()
+    smtp_user = os.environ.get("SMTP_USER", "").strip()
+    smtp_pass = os.environ.get("SMTP_PASS", "").strip()
+    smtp_port = int(os.environ.get("SMTP_PORT", "587") or 587)
+    if not (smtp_host and smtp_user and smtp_pass):
+        return {
+            "sent": False,
+            "configured": False,
+            "to_email": to_email,
+            "detail": "ยังไม่ได้ตั้งค่า SMTP (SMTP_HOST, SMTP_USER, SMTP_PASS) ในไฟล์ .env ของหลังบ้าน — ใช้แจ้งเตือนบนเบราว์เซอร์แทนได้ทันที",
+        }
+    try:
+        msg = EmailMessage()
+        msg["Subject"] = f"[ทุ่งล้อม ม.9] {payload.subject.strip()}"
+        msg["From"] = smtp_user
+        msg["To"] = to_email
+        msg.set_content(payload.body.strip())
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=8) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_pass)
+            server.send_message(msg)
+        return {"sent": True, "configured": True, "to_email": to_email, "detail": f"ส่งอีเมลแจ้งเตือนไปยัง {to_email} เรียบร้อยแล้ว"}
+    except Exception as exc:
+        return {"sent": False, "configured": True, "to_email": to_email, "detail": f"ส่งอีเมลไม่สำเร็จ: {exc}"}

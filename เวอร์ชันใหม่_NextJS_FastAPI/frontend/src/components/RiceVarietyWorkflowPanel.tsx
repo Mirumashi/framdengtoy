@@ -364,7 +364,7 @@ export default function RiceVarietyWorkflowPanel() {
                                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-900"
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
-                                <span>อนุมัติในฐานะประธานกลุ่ม</span>
+                                <span>อนุมัติในฐานะประธาน / รองประธาน</span>
                               </button>
                             )}
                             {isVicePresident && !req.vicePresidentApproved && (
@@ -376,7 +376,19 @@ export default function RiceVarietyWorkflowPanel() {
                                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-900"
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
-                                <span>อนุมัติในฐานะรองประธานกลุ่ม</span>
+                                <span>อนุมัติในฐานะประธาน / รองประธาน</span>
+                              </button>
+                            )}
+                            {isAdmin && (!req.presidentApproved || !req.vicePresidentApproved) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleApproveRiceVarietyRequest(req.id, 'APPROVE')
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>อนุมัติแทนกรณีฉุกเฉิน (แอดมิน)</span>
                               </button>
                             )}
                             <button

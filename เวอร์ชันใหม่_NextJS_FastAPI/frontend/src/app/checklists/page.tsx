@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
+  Bell,
   BookOpen,
   Calendar,
   Camera,
@@ -18,9 +19,12 @@ import {
   EyeOff,
   Folder,
   FolderOpen,
+  FolderPlus,
   Globe,
+  GripVertical,
   Link2,
   Lock,
+  Mail,
   MapPin,
   MoreHorizontal,
   Plus,
@@ -30,6 +34,7 @@ import {
   Sprout,
   Square,
   Star,
+  StickyNote,
   Trash2,
   Users,
   X,
@@ -52,6 +57,8 @@ import {
   FarmPlot,
   FarmingActivityLog,
   HISTORY_VISIBILITY_META,
+  NoteFolder,
+  QuickNote,
   canManagePlot,
   canViewActivityLog,
   normalizeVisibilityMode,
@@ -209,6 +216,204 @@ export default function FarmingChecklistsPage() {
     plot: FarmPlot;
     nextMode: CanonicalVisibilityMode;
   } | null>(null);
+
+  // แฟ้มอิสระ + โน้ตด่วนนอกแฟ้ม (ลากวาง/ย้ายเข้าแฟ้มได้ + สิทธิ์ 3 ระดับ) + แจ้งเตือนคอม/มือถือ & เมล
+  const [noteFolders, setNoteFolders] = useState<NoteFolder[]>([]);
+  const [quickNotes, setQuickNotes] = useState<QuickNote[]>([]);
+  const [draggedNoteId, setDraggedNoteId] = useState<string | null>(null);
+  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  const [isCreateFolderOpen, setIsCreateFolderOpen] = useState<boolean>(false);
+  const [newFolderName, setNewFolderName] = useState<string>('');
+  const [newFolderDesc, setNewFolderDesc] = useState<string>('');
+  const [newFolderVisibility, setNewFolderVisibility] = useState<CanonicalVisibilityMode>('PRIVATE');
+  const [isInboxFormOpen, setIsInboxFormOpen] = useState<boolean>(false);
+  const [newNoteTitle, setNewNoteTitle] = useState<string>('');
+  const [newNoteBody, setNewNoteBody] = useState<string>('');
+  const [newNoteVisibility, setNewNoteVisibility] = useState<CanonicalVisibilityMode>('PRIVATE');
+  const [newNoteTargetFolderId, setNewNoteTargetFolderId] = useState<string>('');
+  const [alertModalOpen, setAlertModalOpen] = useState<boolean>(false);
+  const [alertEmailTo, setAlertEmailTo] = useState<string>('');
+  const [alertSubject, setAlertSubject] = useState<string>('แจ้งเตือนงานทำนา กลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9');
+  const [alertBody, setAlertBody] = useState<string>('');
+  const [isSendingAlert, setIsSendingAlert] = useState<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const [fldRes, noteRes] = await Promise.all([
+        apiClient.listNoteFolders(activeActor),
+        apiClient.listQuickNotes(activeActor),
+      ]);
+      if (!active) return;
+      if (fldRes.ok && fldRes.data) setNoteFolders(fldRes.data);
+      if (noteRes.ok && noteRes.data) setQuickNotes(noteRes.data);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [apiClient, activeActor]);
+
+  const handleCreateCustomFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newFolderName.trim();
+    if (!name) return;
+    const res = await apiClient.createNoteFolder(
+      { name, description: newFolderDesc.trim(), visibilityMode: newFolderVisibility },
+      activeActor
+    );
+    if (res.ok && res.data) {
+      const created = res.data;
+      setNoteFolders((prev) => [created, ...prev]);
+      setOpenFolderPlots((prev) => ({ ...prev, [created.id]: true }));
+      setNewFolderName('');
+      setNewFolderDesc('');
+      setIsCreateFolderOpen(false);
+      setStatusBanner(`สร้างแฟ้มใหม่ "${created.name}" (${HISTORY_VISIBILITY_META[created.visibilityMode].shortLabel}) เรียบร้อยแล้ว`);
+    } else {
+      setStatusBanner(res.errorMessage || 'ไม่สามารถสร้างแฟ้มใหม่ได้ (กรุณาเข้าสู่ระบบ)');
+    }
+  };
+
+  const handleChangeCustomFolderVisibility = async (folderId: string, nextMode: CanonicalVisibilityMode) => {
+    const res = await apiClient.updateNoteFolder(folderId, { visibilityMode: nextMode }, activeActor);
+    if (res.ok && res.data) {
+      setNoteFolders((prev) => prev.map((f) => (f.id === folderId ? res.data! : f)));
+      setStatusBanner(`อัปเดตสิทธิ์แฟ้มเป็น "${HISTORY_VISIBILITY_META[nextMode].shortLabel}" แล้ว`);
+    } else {
+      setStatusBanner(res.errorMessage || 'ไม่สามารถเปลี่ยนสิทธิ์แฟ้มได้');
+    }
+  };
+
+  const handleDeleteCustomFolder = async (folderId: string, folderName: string) => {
+    const res = await apiClient.deleteNoteFolder(folderId, activeActor);
+    if (res.ok) {
+      setNoteFolders((prev) => prev.filter((f) => f.id !== folderId));
+      setQuickNotes((prev) => prev.map((n) => (n.folderId === folderId ? { ...n, folderId: '' } : n)));
+      setStatusBanner(`ลบแฟ้ม "${folderName}" แล้ว (โน้ตด้านในถูกย้ายกลับไปหน้าโน้ตนอกแฟ้ม)`);
+    } else {
+      setStatusBanner(res.errorMessage || 'ไม่สามารถลบแฟ้มได้');
+    }
+  };
+
+  const handleCreateQuickNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = newNoteTitle.trim();
+    if (!title) return;
+    const res = await apiClient.createQuickNote(
+      {
+        folderId: newNoteTargetFolderId,
+        title,
+        note: newNoteBody.trim(),
+        visibilityMode: newNoteVisibility,
+      },
+      activeActor
+    );
+    if (res.ok && res.data) {
+      setQuickNotes((prev) => [res.data!, ...prev]);
+      setNewNoteTitle('');
+      setNewNoteBody('');
+      setIsInboxFormOpen(false);
+      setStatusBanner(
+        newNoteTargetFolderId
+          ? `บันทึกโน้ต "${res.data.title}" ลงในแฟ้มเรียบร้อยแล้ว`
+          : `บันทึกโน้ตนอกแฟ้ม "${res.data.title}" แล้ว (ลากหรือกดย้ายเข้าแฟ้มได้)`
+      );
+    } else {
+      setStatusBanner(res.errorMessage || 'ไม่สามารถบันทึกโน้ตได้');
+    }
+  };
+
+  const handleMoveQuickNote = async (noteId: string, targetFolderId: string) => {
+    const res = await apiClient.updateQuickNote(noteId, { folderId: targetFolderId }, activeActor);
+    if (res.ok && res.data) {
+      setQuickNotes((prev) => prev.map((n) => (n.id === noteId ? res.data! : n)));
+      if (targetFolderId) {
+        setOpenFolderPlots((prev) => ({ ...prev, [targetFolderId]: true }));
+      }
+      const targetName =
+        targetFolderId === ''
+          ? 'หน้าโน้ตนอกแฟ้ม'
+          : noteFolders.find((f) => f.id === targetFolderId)?.name ??
+            plots.find((p) => p.id === targetFolderId)?.name ??
+            'แฟ้มที่เลือก';
+      setStatusBanner(`ย้ายโน้ตเข้า "${targetName}" เรียบร้อยแล้ว`);
+    } else {
+      setStatusBanner(res.errorMessage || 'ไม่สามารถย้ายโน้ตเข้าแฟ้มนี้ได้ (สงวนสิทธิ์เฉพาะเจ้าของแฟ้ม)');
+    }
+  };
+
+  const handleToggleQuickNoteDone = async (note: QuickNote) => {
+    const res = await apiClient.updateQuickNote(note.id, { isDone: !note.isDone }, activeActor);
+    if (res.ok && res.data) {
+      setQuickNotes((prev) => prev.map((n) => (n.id === note.id ? res.data! : n)));
+    }
+  };
+
+  const handleChangeQuickNoteVisibility = async (noteId: string, nextMode: CanonicalVisibilityMode) => {
+    const res = await apiClient.updateQuickNote(noteId, { visibilityMode: nextMode }, activeActor);
+    if (res.ok && res.data) {
+      setQuickNotes((prev) => prev.map((n) => (n.id === noteId ? res.data! : n)));
+      setStatusBanner(`ตั้งค่าสิทธิ์โน้ตเป็น "${HISTORY_VISIBILITY_META[nextMode].shortLabel}" แล้ว`);
+    }
+  };
+
+  const handleDeleteQuickNote = async (noteId: string) => {
+    const res = await apiClient.deleteQuickNote(noteId, activeActor);
+    if (res.ok) {
+      setQuickNotes((prev) => prev.filter((n) => n.id !== noteId));
+      setStatusBanner('ลบโน้ตเรียบร้อยแล้ว');
+    } else {
+      setStatusBanner(res.errorMessage || 'ไม่สามารถลบโน้ตได้');
+    }
+  };
+
+  const triggerDeviceNotification = async (title: string, body: string): Promise<boolean> => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return false;
+    let perm = Notification.permission;
+    if (perm === 'default') {
+      perm = await Notification.requestPermission();
+    }
+    if (perm === 'granted') {
+      new Notification(title, { body, icon: '/images/thunglom-logo.jpg' });
+      return true;
+    }
+    return false;
+  };
+
+  const handleSendAlertSubmit = async (e: React.FormEvent, withEmail: boolean) => {
+    e.preventDefault();
+    setIsSendingAlert(true);
+    try {
+      const notifSent = await triggerDeviceNotification(alertSubject, alertBody || 'แจ้งเตือนรายการบันทึกการทำนา');
+      if (withEmail) {
+        const res = await apiClient.sendEmailNotification(
+          {
+            toEmail: alertEmailTo.trim() || undefined,
+            subject: alertSubject,
+            body: alertBody || alertSubject,
+          },
+          activeActor
+        );
+        if (res.ok && res.data) {
+          setStatusBanner(
+            `${res.data.detail}${notifSent ? ' (และแจ้งเตือนบนอุปกรณ์แล้ว)' : ''}`
+          );
+          if (res.data.sent) setAlertModalOpen(false);
+        } else {
+          setStatusBanner(res.errorMessage || 'ส่งอีเมลแจ้งเตือนไม่สำเร็จ');
+        }
+      } else {
+        setStatusBanner(
+          notifSent
+            ? 'ส่งการแจ้งเตือนขึ้นหน้าจอคอม/มือถือเรียบร้อยแล้ว'
+            : 'เบราว์เซอร์ยังไม่อนุญาต Notification — กรุณากดอนุญาตในแถบที่อยู่ของเบราว์เซอร์'
+        );
+        if (notifSent) setAlertModalOpen(false);
+      }
+    } finally {
+      setIsSendingAlert(false);
+    }
+  };
   const [confirmDeleteLog, setConfirmDeleteLog] = useState<{
     id: string;
     title: string;
@@ -665,6 +870,30 @@ export default function FarmingChecklistsPage() {
                 </button>
               </div>
               <div className="flex items-center gap-2">
+                {Boolean(activeActor.memberId) && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setIsCreateFolderOpen(true)}
+                      className="min-h-11 whitespace-nowrap rounded-lg px-3 text-sm"
+                    >
+                      <FolderPlus className="h-4 w-4 sm:mr-1" />
+                      <span className="hidden sm:inline">สร้างแฟ้มใหม่</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      title="ส่งแจ้งเตือนบนคอม/มือถือ หรืออีเมล"
+                      aria-label="ส่งแจ้งเตือนบนคอม/มือถือ หรืออีเมล"
+                      onClick={() => setAlertModalOpen(true)}
+                      className="min-h-11 whitespace-nowrap rounded-lg px-3 text-sm"
+                    >
+                      <Bell className="h-4 w-4 sm:mr-1" />
+                      <span className="hidden md:inline">แจ้งเตือน</span>
+                    </Button>
+                  </>
+                )}
                 {searchablePlots.some((plot) => canManagePlot(activeActor, plot)) && (
                   <Button
                     type="button"
@@ -930,8 +1159,378 @@ export default function FarmingChecklistsPage() {
           />
         ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-          {/* ฝั่งซ้าย 8 คอลัมน์: แสดงแฟ้มเปิด-ปิดแยกตามแต่ละแปลงนา */}
+          {/* ฝั่งซ้าย 8 คอลัมน์: โน้ตนอกแฟ้ม + แฟ้มอิสระ + แฟ้มแปลงนา */}
           <div className="lg:col-span-8 xl:col-span-9 space-y-4">
+            {/* 1. หน้าโน้ตบันทึกนอกแฟ้ม (Inbox Notes — ลากไปวางในแฟ้มหรือกดย้ายได้) */}
+            {Boolean(activeActor.memberId) && (
+              <section
+                onDragOver={(e) => {
+                  if (!draggedNoteId) return;
+                  e.preventDefault();
+                  setDragOverFolderId('INBOX');
+                }}
+                onDragLeave={() => {
+                  if (dragOverFolderId === 'INBOX') setDragOverFolderId(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const nid = e.dataTransfer.getData('text/plain') || draggedNoteId;
+                  setDragOverFolderId(null);
+                  setDraggedNoteId(null);
+                  if (nid) void handleMoveQuickNote(nid, '');
+                }}
+                className={`rounded-xl border bg-white p-4 shadow-2xs transition ${
+                  dragOverFolderId === 'INBOX'
+                    ? 'border-emerald-700 ring-2 ring-emerald-600/40 bg-emerald-50/40'
+                    : 'border-stone-200'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <StickyNote className="h-4 w-4 text-amber-600" />
+                    <h2 className="font-heading text-sm font-bold text-stone-900">
+                      โน้ตด่วนนอกแฟ้ม ({quickNotes.filter((n) => !n.folderId).length})
+                    </h2>
+                    <span className="hidden sm:inline text-xs text-stone-500">
+                      — ลากไปวางบนแฟ้ม หรือเลือกย้ายเข้าแฟ้มได้
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setNewNoteTargetFolderId('');
+                        setIsInboxFormOpen((prev) => !prev);
+                      }}
+                      className="min-h-10 rounded-lg text-xs"
+                    >
+                      <Plus className="h-3.5 w-3.5 mr-1" />
+                      <span>จดโน้ตนอกแฟ้ม</span>
+                    </Button>
+                  </div>
+                </div>
+
+                {isInboxFormOpen && (
+                  <form onSubmit={(e) => void handleCreateQuickNote(e)} className="mt-3 space-y-2.5 rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <Input
+                        required
+                        value={newNoteTitle}
+                        onChange={(e) => setNewNoteTitle(e.target.value)}
+                        placeholder="หัวข้อโน้ต เช่น นัดตรวจน้ำแปลงเหนือ / ซื้อปุ๋ย"
+                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        <select
+                          aria-label="เลือกแฟ้มปลายทาง"
+                          value={newNoteTargetFolderId}
+                          onChange={(e) => setNewNoteTargetFolderId(e.target.value)}
+                          className="min-h-10 rounded-lg border border-stone-300 bg-white px-2 text-xs font-semibold text-stone-900"
+                        >
+                          <option value="">อยู่นอกแฟ้มก่อน (Inbox)</option>
+                          {noteFolders.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              แฟ้ม: {f.name}
+                            </option>
+                          ))}
+                          {memberPlots.filter((p) => canManagePlot(activeActor, p)).map((p) => (
+                            <option key={p.id} value={p.id}>
+                              แปลง: {p.name}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="ระดับสิทธิ์การมองเห็นของโน้ต"
+                          value={newNoteVisibility}
+                          onChange={(e) => setNewNoteVisibility(e.target.value as CanonicalVisibilityMode)}
+                          className="min-h-10 rounded-lg border border-stone-300 bg-white px-2 text-xs font-semibold text-stone-900"
+                        >
+                          <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
+                          <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
+                          <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
+                        </select>
+                      </div>
+                    </div>
+                    <Textarea
+                      rows={2}
+                      value={newNoteBody}
+                      onChange={(e) => setNewNoteBody(e.target.value)}
+                      placeholder="รายละเอียดเพิ่มเติม (ไม่บังคับ)..."
+                    />
+                    <div className="flex justify-end gap-2">
+                      <Button type="button" size="sm" variant="outline" onClick={() => setIsInboxFormOpen(false)}>
+                        ยกเลิก
+                      </Button>
+                      <Button type="submit" size="sm">
+                        บันทึกโน้ต
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                {quickNotes.filter((n) => !n.folderId).length > 0 && (
+                  <div className="mt-3 space-y-2">
+                    {quickNotes
+                      .filter((n) => !n.folderId)
+                      .map((note) => {
+                        const isOwnerOrAdmin =
+                          activeActor.role === 'ADMIN' ||
+                          (Boolean(activeActor.memberId) && activeActor.memberId === note.ownerMemberId);
+                        return (
+                          <div
+                            key={note.id}
+                            draggable={isOwnerOrAdmin}
+                            onDragStart={(e) => {
+                              setDraggedNoteId(note.id);
+                              e.dataTransfer.setData('text/plain', note.id);
+                            }}
+                            onDragEnd={() => {
+                              setDraggedNoteId(null);
+                              setDragOverFolderId(null);
+                            }}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50/70 px-3 py-2 text-xs hover:bg-stone-50"
+                          >
+                            <div className="flex min-w-0 flex-1 items-start gap-2">
+                              {isOwnerOrAdmin && (
+                                <GripVertical className="mt-0.5 h-4 w-4 shrink-0 cursor-grab text-stone-400" />
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => isOwnerOrAdmin && void handleToggleQuickNoteDone(note)}
+                                aria-label="ทำเครื่องหมายเสร็จแล้ว"
+                                className="mt-0.5 shrink-0 text-emerald-800"
+                              >
+                                {note.isDone ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4 text-stone-400" />}
+                              </button>
+                              <div className="min-w-0 flex-1">
+                                <div className={`font-bold text-stone-900 ${note.isDone ? 'line-through opacity-60' : ''}`}>
+                                  {note.title}
+                                </div>
+                                {note.note && <div className="text-[11px] text-stone-600">{note.note}</div>}
+                                <div className="mt-0.5 text-[10px] text-stone-500">
+                                  {note.ownerName} • {HISTORY_VISIBILITY_META[note.visibilityMode].shortLabel}
+                                </div>
+                              </div>
+                            </div>
+
+                            {isOwnerOrAdmin && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <select
+                                  aria-label={`ย้ายโน้ต ${note.title} เข้าแฟ้ม`}
+                                  value=""
+                                  onChange={(e) => {
+                                    if (e.target.value) void handleMoveQuickNote(note.id, e.target.value);
+                                  }}
+                                  className="min-h-9 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-bold text-stone-800"
+                                >
+                                  <option value="">ย้ายเข้าแฟ้ม...</option>
+                                  {noteFolders.map((f) => (
+                                    <option key={f.id} value={f.id}>
+                                      📁 {f.name}
+                                    </option>
+                                  ))}
+                                  {memberPlots.filter((p) => canManagePlot(activeActor, p)).map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      🌾 {p.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                <select
+                                  aria-label={`สิทธิ์การมองเห็นของ ${note.title}`}
+                                  value={note.visibilityMode}
+                                  onChange={(e) =>
+                                    void handleChangeQuickNoteVisibility(
+                                      note.id,
+                                      e.target.value as CanonicalVisibilityMode
+                                    )
+                                  }
+                                  className="min-h-9 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-semibold text-stone-700"
+                                >
+                                  <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
+                                  <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
+                                  <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
+                                </select>
+                                <button
+                                  type="button"
+                                  title="ส่งแจ้งเตือนโน้ตนี้"
+                                  onClick={() => {
+                                    setAlertSubject(`แจ้งเตือน: ${note.title}`);
+                                    setAlertBody(note.note || note.title);
+                                    setAlertModalOpen(true);
+                                  }}
+                                  className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
+                                >
+                                  <Bell className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="ลบโน้ต"
+                                  onClick={() => void handleDeleteQuickNote(note.id)}
+                                  className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 2. แฟ้มอิสระที่ผู้ใช้สร้างเอง (รองรับ Drag & Drop และสิทธิ์ 3 ระดับ) */}
+            {noteFolders.map((folder) => {
+              const folderNotes = quickNotes.filter((n) => n.folderId === folder.id);
+              const isOpen = openFolderPlots[folder.id] ?? true;
+              const isOwnerOrAdmin =
+                activeActor.role === 'ADMIN' ||
+                (Boolean(activeActor.memberId) && activeActor.memberId === folder.ownerMemberId);
+              return (
+                <section
+                  key={folder.id}
+                  onDragOver={(e) => {
+                    if (!draggedNoteId) return;
+                    e.preventDefault();
+                    setDragOverFolderId(folder.id);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverFolderId === folder.id) setDragOverFolderId(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const nid = e.dataTransfer.getData('text/plain') || draggedNoteId;
+                    setDragOverFolderId(null);
+                    setDraggedNoteId(null);
+                    if (nid) void handleMoveQuickNote(nid, folder.id);
+                  }}
+                  style={{ borderLeftColor: folder.color || '#1b5e20', borderLeftWidth: '5px' }}
+                  className={`overflow-hidden rounded-xl border bg-white shadow-sm transition ${
+                    dragOverFolderId === folder.id
+                      ? 'border-emerald-700 ring-2 ring-emerald-600/40'
+                      : 'border-stone-200'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 bg-stone-50/70 p-3.5">
+                    <button
+                      type="button"
+                      onClick={() => setOpenFolderPlots((prev) => ({ ...prev, [folder.id]: !isOpen }))}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                    >
+                      <FolderOpen className="h-5 w-5 shrink-0 text-emerald-800" />
+                      <div className="min-w-0">
+                        <h3 className="truncate font-heading text-base font-bold text-stone-950">
+                          {folder.name} ({folderNotes.length})
+                        </h3>
+                        <p className="truncate text-xs text-stone-600">
+                          {folder.ownerName} • {HISTORY_VISIBILITY_META[folder.visibilityMode].shortLabel}
+                          {folder.description ? ` · ${folder.description}` : ''}
+                        </p>
+                      </div>
+                    </button>
+
+                    {isOwnerOrAdmin && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label={`สิทธิ์ของแฟ้ม ${folder.name}`}
+                          value={folder.visibilityMode}
+                          onChange={(e) =>
+                            void handleChangeCustomFolderVisibility(
+                              folder.id,
+                              e.target.value as CanonicalVisibilityMode
+                            )
+                          }
+                          className="min-h-10 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-stone-900"
+                        >
+                          <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
+                          <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
+                          <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
+                        </select>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            setNewNoteTargetFolderId(folder.id);
+                            setIsInboxFormOpen(true);
+                          }}
+                          className="min-h-10 rounded-lg text-xs"
+                        >
+                          <Plus className="h-3.5 w-3.5 mr-1" />
+                          <span>เพิ่มโน้ต</span>
+                        </Button>
+                        <button
+                          type="button"
+                          title="ลบแฟ้มนี้"
+                          onClick={() => void handleDeleteCustomFolder(folder.id, folder.name)}
+                          className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {isOpen && (
+                    <div className="space-y-2 p-3.5">
+                      {folderNotes.length === 0 ? (
+                        <div className="rounded-lg border border-dashed border-stone-200 bg-stone-50 px-3 py-3 text-xs text-stone-500">
+                          ยังไม่มีโน้ตในแฟ้มนี้ — ลากโน้ตจากด้านบนมาวางที่นี่ หรือกด &ldquo;เพิ่มโน้ต&rdquo;
+                        </div>
+                      ) : (
+                        folderNotes.map((note) => (
+                          <div
+                            key={note.id}
+                            draggable={isOwnerOrAdmin}
+                            onDragStart={(e) => {
+                              setDraggedNoteId(note.id);
+                              e.dataTransfer.setData('text/plain', note.id);
+                            }}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50/70 px-3 py-2 text-xs"
+                          >
+                            <div className="flex min-w-0 flex-1 items-start gap-2">
+                              {isOwnerOrAdmin && <GripVertical className="mt-0.5 h-4 w-4 shrink-0 cursor-grab text-stone-400" />}
+                              <button
+                                type="button"
+                                onClick={() => isOwnerOrAdmin && void handleToggleQuickNoteDone(note)}
+                                className="mt-0.5 shrink-0 text-emerald-800"
+                              >
+                                {note.isDone ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4 text-stone-400" />}
+                              </button>
+                              <div className="min-w-0">
+                                <div className={`font-bold text-stone-900 ${note.isDone ? 'line-through opacity-60' : ''}`}>
+                                  {note.title}
+                                </div>
+                                {note.note && <div className="text-[11px] text-stone-600">{note.note}</div>}
+                              </div>
+                            </div>
+                            {isOwnerOrAdmin && (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleMoveQuickNote(note.id, '')}
+                                  className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
+                                >
+                                  นำออกนอกแฟ้ม
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteQuickNote(note.id)}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
             {searchablePlots.length === 0 ? (
               <div className="rounded-xl border border-stone-200 bg-white p-5 text-sm text-stone-700" role="status">
                 ไม่พบแปลงหรือบันทึกที่ตรงกับตัวกรองนี้
@@ -1008,8 +1607,27 @@ export default function FarmingChecklistsPage() {
                     </div>
                   </div>
                   <section
+                    onDragOver={(e) => {
+                      if (!draggedNoteId || !isPlotOwnerOrAdmin) return;
+                      e.preventDefault();
+                      setDragOverFolderId(plot.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverFolderId === plot.id) setDragOverFolderId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const nid = e.dataTransfer.getData('text/plain') || draggedNoteId;
+                      setDragOverFolderId(null);
+                      setDraggedNoteId(null);
+                      if (nid && isPlotOwnerOrAdmin) void handleMoveQuickNote(nid, plot.id);
+                    }}
                     style={{ borderLeftColor: plot.color, borderLeftWidth: '5px' }}
-                    className="overflow-hidden rounded-b-xl rounded-tr-xl border border-stone-200 bg-white shadow-sm transition-shadow hover:shadow-md"
+                    className={`overflow-hidden rounded-b-xl rounded-tr-xl border bg-white shadow-sm transition-shadow hover:shadow-md ${
+                      dragOverFolderId === plot.id
+                        ? 'border-emerald-700 ring-2 ring-emerald-600/40'
+                        : 'border-stone-200'
+                    }`}
                   >
                   {/* สันแฟ้มแต่ละแปลงนา — คลิกเพื่อเปิด/ปิดแฟ้ม */}
                   <div className="flex flex-col gap-2 border-b border-stone-100 bg-stone-50/70 p-3 sm:p-4 xl:p-3.5">
@@ -1251,6 +1869,63 @@ export default function FarmingChecklistsPage() {
                     </div>
                   ) : (
                     <>
+                      {/* โน้ตที่ลาก/ย้ายเข้ามาเก็บในแฟ้มแปลงนานี้ */}
+                      {quickNotes.filter((n) => n.folderId === plot.id).length > 0 && (
+                        <div className="space-y-2 rounded-xl border border-amber-200/80 bg-amber-50/40 p-3">
+                          <div className="text-[11px] font-bold text-amber-950 flex items-center gap-1.5">
+                            <StickyNote className="h-3.5 w-3.5 text-amber-700" />
+                            <span>โน้ตที่ย้ายเข้ามาในแฟ้มนี้ ({quickNotes.filter((n) => n.folderId === plot.id).length})</span>
+                          </div>
+                          {quickNotes
+                            .filter((n) => n.folderId === plot.id)
+                            .map((note) => (
+                              <div
+                                key={note.id}
+                                draggable={isPlotOwnerOrAdmin}
+                                onDragStart={(e) => {
+                                  setDraggedNoteId(note.id);
+                                  e.dataTransfer.setData('text/plain', note.id);
+                                }}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs"
+                              >
+                                <div className="flex min-w-0 flex-1 items-start gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => isPlotOwnerOrAdmin && void handleToggleQuickNoteDone(note)}
+                                    className="mt-0.5 shrink-0 text-emerald-800"
+                                  >
+                                    {note.isDone ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4 text-stone-400" />}
+                                  </button>
+                                  <div className="min-w-0">
+                                    <div className={`font-bold text-stone-900 ${note.isDone ? 'line-through opacity-60' : ''}`}>
+                                      {note.title}
+                                    </div>
+                                    {note.note && <div className="text-[11px] text-stone-600">{note.note}</div>}
+                                  </div>
+                                </div>
+                                {isPlotOwnerOrAdmin && (
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleMoveQuickNote(note.id, '')}
+                                      className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
+                                    >
+                                      นำออกนอกแฟ้ม
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteQuickNote(note.id)}
+                                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                        </div>
+                      )}
+
                       {/* แถบความคืบหน้าของแปลงนี้ */}
                       <div className="hidden rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -2479,6 +3154,129 @@ export default function FarmingChecklistsPage() {
                 <span>{isDeletingPlot ? 'กำลังลบ...' : 'ยืนยันลบถาวร'}</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Modal: สร้างแฟ้มใหม่ (อิสระ + สิทธิ์ 3 ระดับ) */}
+      {isCreateFolderOpen && (
+        <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3">
+            <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
+              <h3 className="font-heading text-base font-bold text-stone-950 flex items-center gap-2">
+                <FolderPlus className="h-4 w-4 text-emerald-800" />
+                <span>สร้างแฟ้มบันทึกใหม่</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsCreateFolderOpen(false)}
+                className="rounded-lg p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleCreateCustomFolder(e)} className="space-y-3 text-xs">
+              <div>
+                <FieldLabel>ชื่อแฟ้ม *</FieldLabel>
+                <Input
+                  required
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
+                  placeholder="เช่น บัญชีปุ๋ย-ยา ปี 2569 / แผนเก็บเกี่ยว"
+                />
+              </div>
+              <div>
+                <FieldLabel>คำอธิบายสั้นๆ</FieldLabel>
+                <Input
+                  value={newFolderDesc}
+                  onChange={(e) => setNewFolderDesc(e.target.value)}
+                  placeholder="รายละเอียดเพิ่มเติม (ไม่บังคับ)"
+                />
+              </div>
+              <div>
+                <FieldLabel>ระดับสิทธิ์การมองเห็น (3 ระดับ)</FieldLabel>
+                <select
+                  value={newFolderVisibility}
+                  onChange={(e) => setNewFolderVisibility(e.target.value as CanonicalVisibilityMode)}
+                  className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                >
+                  <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel} — เห็นเฉพาะตนเอง</option>
+                  <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel} — เห็นเฉพาะกลุ่ม</option>
+                  <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel} — สาธารณะ</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setIsCreateFolderOpen(false)}>
+                  ยกเลิก
+                </Button>
+                <Button type="submit">สร้างแฟ้ม</Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: ส่งแจ้งเตือนบนคอม/มือถือ และอีเมล */}
+      {alertModalOpen && (
+        <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3">
+            <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
+              <h3 className="font-heading text-base font-bold text-stone-950 flex items-center gap-2">
+                <Bell className="h-4 w-4 text-emerald-800" />
+                <span>แจ้งเตือนบนอุปกรณ์ (คอม/มือถือ) & อีเมล</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAlertModalOpen(false)}
+                className="rounded-lg p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleSendAlertSubmit(e, false)} className="space-y-3 text-xs">
+              <div>
+                <FieldLabel>หัวข้อแจ้งเตือน *</FieldLabel>
+                <Input
+                  required
+                  value={alertSubject}
+                  onChange={(e) => setAlertSubject(e.target.value)}
+                />
+              </div>
+              <div>
+                <FieldLabel>ข้อความแจ้งเตือน</FieldLabel>
+                <Textarea
+                  rows={3}
+                  value={alertBody}
+                  onChange={(e) => setAlertBody(e.target.value)}
+                  placeholder="เช่น พรุ่งนี้ถึงกำหนดใส่ปุ๋ยแปลงทุ่งล้อมใต้..."
+                />
+              </div>
+              <div>
+                <FieldLabel>อีเมลปลายทาง (เว้นว่างเพื่อใช้อีเมลบัญชีปัจจุบัน)</FieldLabel>
+                <Input
+                  type="email"
+                  value={alertEmailTo}
+                  onChange={(e) => setAlertEmailTo(e.target.value)}
+                  placeholder="name@example.com"
+                />
+              </div>
+              <div className="flex flex-wrap justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setAlertModalOpen(false)}>
+                  ปิด
+                </Button>
+                <Button type="submit" variant="outline" disabled={isSendingAlert}>
+                  <Bell className="h-3.5 w-3.5 mr-1" />
+                  <span>แจ้งเตือนบนจอ</span>
+                </Button>
+                <Button
+                  type="button"
+                  disabled={isSendingAlert}
+                  onClick={(e) => void handleSendAlertSubmit(e as unknown as React.FormEvent, true)}
+                >
+                  <Mail className="h-3.5 w-3.5 mr-1" />
+                  <span>{isSendingAlert ? 'กำลังส่ง...' : 'ส่งอีเมล + จอ'}</span>
+                </Button>
+              </div>
+            </form>
           </div>
         </div>
       )}

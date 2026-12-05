@@ -1,6 +1,13 @@
 "use client";
 
 import { Input } from './ui/form-controls';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from './ui/dropdown-menu';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useDragControls, useReducedMotion } from 'framer-motion';
 import L from 'leaflet';
@@ -13,12 +20,14 @@ import {
   Edit3,
   Eye,
   GripHorizontal,
+  Layers,
   LocateFixed,
   Lock,
   Map as MapIcon,
   MapPin,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Move,
   PanelLeft,
   PanelRight,
@@ -215,11 +224,28 @@ export default function UnifiedVillageGisMap({
     [selectedPlot.points]
   );
 
+  const isMapAlive = (map: L.Map | null): map is L.Map => {
+    const el = containerRef.current;
+    if (!map || mapRef.current !== map || !el || !el.isConnected) return false;
+    const internal = map as unknown as { _loaded?: boolean; _container?: HTMLElement | null };
+    return Boolean(internal._loaded && internal._container && internal._container.isConnected);
+  };
+
+  const safeInvalidateSize = (map: L.Map | null) => {
+    const el = containerRef.current;
+    if (!isMapAlive(map) || !el || el.clientWidth <= 0 || el.clientHeight <= 0) return;
+    try {
+      map.invalidateSize({ animate: false });
+    } catch {
+      // Ignore transient Leaflet canvas/container teardown races
+    }
+  };
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     const t = window.setTimeout(() => {
-      map.invalidateSize({ animate: false });
+      safeInvalidateSize(map);
     }, 60);
     return () => window.clearTimeout(t);
   }, [isFullscreen]);
@@ -377,16 +403,62 @@ export default function UnifiedVillageGisMap({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // 1. สร้างแผนที่ Leaflet จริง (เปิด preferCanvas + หน่วง ResizeObserver ด้วย rAF ลดอาการกระตุก)
+  // 1. สร้างแผนที่ Leaflet จริง (เปิด preferCanvas + guard _ctx กัน error clearRect เมื่อ unmount/resize)
   useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
+    const containerEl = containerRef.current;
+    if (!containerEl || !containerEl.isConnected || mapRef.current) return;
 
-    const map = L.map(containerRef.current, {
+    let isAlive = true;
+    const canvasRenderer = L.canvas({ padding: 0.5 });
+    const guardedRenderer = canvasRenderer as unknown as {
+      _ctx?: CanvasRenderingContext2D | null;
+      _container?: HTMLCanvasElement | null;
+      _map?: L.Map | null;
+      _redrawRequest?: number | null;
+      _clear?: () => void;
+      _draw?: () => void;
+      _update?: () => void;
+      _redraw?: () => void;
+    };
+    const origClear = guardedRenderer._clear;
+    if (origClear) {
+      guardedRenderer._clear = function () {
+        if (!this._ctx || !this._container) return;
+        origClear.call(this);
+      };
+    }
+    const origDraw = guardedRenderer._draw;
+    if (origDraw) {
+      guardedRenderer._draw = function () {
+        if (!this._ctx || !this._container) return;
+        origDraw.call(this);
+      };
+    }
+    const origUpdate = guardedRenderer._update;
+    if (origUpdate) {
+      guardedRenderer._update = function () {
+        if (!this._ctx || !this._container || !this._map) return;
+        origUpdate.call(this);
+      };
+    }
+    const origRedraw = guardedRenderer._redraw;
+    if (origRedraw) {
+      guardedRenderer._redraw = function () {
+        if (!this._ctx || !this._container || !this._map) {
+          this._redrawRequest = null;
+          return;
+        }
+        origRedraw.call(this);
+      };
+    }
+
+    const map = L.map(containerEl, {
       center: [18.2266, 100.2419],
       zoom: 15,
       maxZoom: 21,
       zoomControl: true,
       preferCanvas: true,
+      renderer: canvasRenderer,
     });
 
     plotsLayerRef.current = L.layerGroup().addTo(map);
@@ -435,32 +507,51 @@ export default function UnifiedVillageGisMap({
       map.setView([flyToTarget.lat, flyToTarget.lng], 16);
     }
     map.on('zoomend', () => {
+      if (!isAlive) return;
       setCurrentZoom(map.getZoom());
     });
 
     let resizeRafId: number | null = null;
     const ro = new ResizeObserver(() => {
-      if (resizeRafId !== null) return;
+      if (!isAlive || resizeRafId !== null) return;
       resizeRafId = window.requestAnimationFrame(() => {
         resizeRafId = null;
-        if (mapRef.current) {
-          mapRef.current.invalidateSize({ animate: false });
-        }
+        if (!isAlive) return;
+        safeInvalidateSize(map);
       });
     });
-    ro.observe(containerRef.current);
+    ro.observe(containerEl);
 
     const rafId = window.requestAnimationFrame(() => {
-      map.invalidateSize({ animate: false });
+      if (!isAlive) return;
+      safeInvalidateSize(map);
     });
 
     return () => {
+      isAlive = false;
       window.cancelAnimationFrame(rafId);
       if (resizeRafId !== null) {
         window.cancelAnimationFrame(resizeRafId);
       }
       ro.disconnect();
-      map.remove();
+      if (guardedRenderer._redrawRequest) {
+        window.cancelAnimationFrame(guardedRenderer._redrawRequest);
+        guardedRenderer._redrawRequest = null;
+      }
+      try {
+        plotsLayerRef.current?.clearLayers();
+        servicePinsLayerRef.current?.clearLayers();
+        verticesLayerRef.current?.clearLayers();
+        draftLayerRef.current?.clearLayers();
+        if (tileLayerRef.current) {
+          map.removeLayer(tileLayerRef.current);
+        }
+        map.stop();
+        map.off();
+        map.remove();
+      } catch {
+        // Ignore Leaflet teardown errors when container is already detached
+      }
       mapRef.current = null;
       tileLayerRef.current = null;
       plotsLayerRef.current = null;
@@ -473,7 +564,7 @@ export default function UnifiedVillageGisMap({
   // 2. ชั้นแผนที่พื้นหลัง (ตั้งค่า maxNativeZoom ป้องกันกรอบเทาเมื่อซูมใกล้)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!isMapAlive(map)) return;
 
     if (tileLayerRef.current) {
       map.removeLayer(tileLayerRef.current);
@@ -508,14 +599,14 @@ export default function UnifiedVillageGisMap({
   // ปิด doubleClickZoom เมื่อวาดแปลงใหม่
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!isMapAlive(map)) return;
     if (isDrawNewPlotMode) {
       map.doubleClickZoom.disable();
     } else {
       map.doubleClickZoom.enable();
     }
     const rafId = window.requestAnimationFrame(() => {
-      map.invalidateSize({ animate: false });
+      safeInvalidateSize(map);
     });
     return () => window.cancelAnimationFrame(rafId);
   }, [isDrawNewPlotMode, mode]);
@@ -523,7 +614,7 @@ export default function UnifiedVillageGisMap({
   // 3. วาดแปลงนาทั้งหมด + แสดง "รูปโปรไฟล์เจ้าของแปลง" กลางแปลงนาทุกแปลง
   useEffect(() => {
     const layer = plotsLayerRef.current;
-    if (!layer) return;
+    if (!layer || !isMapAlive(mapRef.current)) return;
     layer.clearLayers();
 
     visiblePlots.forEach((plot) => {
@@ -738,7 +829,7 @@ export default function UnifiedVillageGisMap({
   // เลื่อนแผนที่ไปยังแปลงนาที่เลือกอัตโนมัติ (เช่น เมื่อกดดูแปลงนาจากหน้าบันทึกหรือแจ้งปัญหา)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !selectedPlot?.points?.length) return;
+    if (!isMapAlive(map) || !selectedPlot?.points?.length) return;
     const bounds = L.latLngBounds(selectedPlot.points as L.LatLngExpression[]);
     if (bounds.isValid()) {
       map.panTo(bounds.getCenter(), { animate: true });
@@ -748,7 +839,7 @@ export default function UnifiedVillageGisMap({
   // เลื่อนแผนที่ไปยังพิกัดจากลิงก์ Google Maps (หาที่แปลงนา)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !flyToTarget) return;
+    if (!isMapAlive(map) || !flyToTarget) return;
     if (Number.isFinite(flyToTarget.lat) && Number.isFinite(flyToTarget.lng)) {
       map.flyTo([flyToTarget.lat, flyToTarget.lng], 16, { duration: 0.6 });
     }
@@ -757,7 +848,7 @@ export default function UnifiedVillageGisMap({
   // 4. วาดหมุดบริการหมู่บ้านเป็น "จุดวงๆ (Circular Dot Markers)" แยกสีตามประเภทบริการ + สถานะรอตรวจสอบ/ยืนยันแล้ว
   useEffect(() => {
     const layer = servicePinsLayerRef.current;
-    if (!layer) return;
+    if (!layer || !isMapAlive(mapRef.current)) return;
     layer.clearLayers();
 
     visibleServicePins.forEach((pin) => {
@@ -982,7 +1073,7 @@ export default function UnifiedVillageGisMap({
   // 5. หมุดแก้ไขขอบเขตแปลงนา (โหมด MEASURE_PLOT) หรือ "จุดวงๆ ก่อนปักหมุดบริการ" (โหมด PIN_SERVICE)
   useEffect(() => {
     const layer = verticesLayerRef.current;
-    if (!layer) return;
+    if (!layer || !isMapAlive(mapRef.current)) return;
     layer.clearLayers();
 
     if (mode === 'VIEW') {
@@ -1207,7 +1298,7 @@ export default function UnifiedVillageGisMap({
   // 6. วาดเส้นร่างขณะสร้างแปลงนาใหม่
   useEffect(() => {
     const layer = draftLayerRef.current;
-    if (!layer) return;
+    if (!layer || !isMapAlive(mapRef.current)) return;
     layer.clearLayers();
     if (!isDrawNewPlotMode || draftPlotPoints.length === 0) return;
 
@@ -1286,18 +1377,20 @@ export default function UnifiedVillageGisMap({
 
   const handleLocateGps = () => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!isMapAlive(map)) return;
     if (typeof navigator !== 'undefined' && navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
+          if (!isMapAlive(map)) return;
           const latVal = Number(pos.coords.latitude.toFixed(6));
           const lngVal = Number(pos.coords.longitude.toFixed(6));
           map.flyTo([latVal, lngVal], 17, { duration: 0.5 });
-          if (mode === 'PIN_SERVICE') {
-            onPickDraftPinLatLng(latVal, lngVal);
+          if (stateRef.current.mode === 'PIN_SERVICE') {
+            stateRef.current.onPickDraftPinLatLng(latVal, lngVal);
           }
         },
         () => {
+          if (!isMapAlive(map)) return;
           map.flyTo([18.2266, 100.2419], 16, { duration: 0.5 });
         },
         { timeout: 4000 }
@@ -1318,7 +1411,7 @@ export default function UnifiedVillageGisMap({
       className={
         isFullscreen
           ? 'fixed inset-0 z-[1200] flex flex-col gap-2 bg-[var(--surface-paper)] p-2 sm:p-3'
-          : 'space-y-3'
+          : 'scroll-mt-16 space-y-3'
       }
     >
       {movingPinId && (
@@ -1355,7 +1448,7 @@ export default function UnifiedVillageGisMap({
       <div className={isFullscreen ? 'flex flex-1 min-h-0' : ''}>
       <div
         ref={mapWrapperRef}
-        className={`relative isolate z-0 overflow-hidden rounded-xl border border-[var(--border-hairline)] shadow-sm ${
+        className={`relative isolate z-0 scroll-mt-16 overflow-hidden rounded-xl border border-[var(--border-hairline)] shadow-sm ${
           isFullscreen ? 'flex-1 min-h-0' : ''
         }`}
       >
@@ -1537,7 +1630,7 @@ export default function UnifiedVillageGisMap({
 
         {/* ป้ายคำนวณพื้นที่แปลงนาสดบนแผนที่ */}
         {mode === 'MEASURE_PLOT' && !isDrawNewPlotMode && (
-          <div className="pointer-events-none absolute left-2.5 top-16 sm:left-12 sm:top-2.5 z-[400] rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] px-2.5 py-1.5 text-[11px] shadow-sm">
+          <div className="pointer-events-none absolute left-2.5 top-[7.25rem] sm:left-12 sm:top-2.5 z-[400] rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] px-2.5 py-1.5 text-[11px] shadow-sm">
             <div className="font-bold text-[var(--ink-primary)] tabular-nums">
               คำนวณสด: {liveMeasuredArea.rai} ไร่ {liveMeasuredArea.ngan} งาน {liveMeasuredArea.wah} ตร.ว.
             </div>
@@ -1555,50 +1648,103 @@ export default function UnifiedVillageGisMap({
           onTouchStart={(e) => e.stopPropagation()}
           className="absolute right-2.5 top-2.5 z-[650] flex flex-wrap items-center justify-end gap-1.5"
         >
-          <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] p-0.5 shadow-sm">
+          {/* มือถือ (<sm): ยุบ 3 ชั้นแผนที่เป็นเมนูเลือกเดียว ลดการบังแผนที่และปุ่มซูม */}
+          <div className="sm:hidden">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="เลือกชั้นแผนที่"
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] px-2.5 py-2 text-[11px] font-bold text-[var(--ink-primary)] shadow-sm transition-colors hover:bg-[var(--surface-subtle)]"
+                >
+                  <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--accent-paddy)]" />
+                  <span>ชั้นแผนที่</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-secondary)]" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="z-[1300] min-w-[11.5rem]">
+                <DropdownMenuItem
+                  aria-label="ชั้นแผนที่ดาวเทียมพร้อมชื่อสถานที่"
+                  onSelect={() => setBasemap('google-hybrid')}
+                  className={basemap === 'google-hybrid' ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200' : ''}
+                >
+                  <Satellite className="h-4 w-4 shrink-0" />
+                  <span className="flex-1">ดาวเทียม+ชื่อ</span>
+                  {basemap === 'google-hybrid' && <Check className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" />}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  aria-label="ชั้นแผนที่ดาวเทียมล้วน"
+                  onSelect={() => setBasemap('esri-satellite')}
+                  className={basemap === 'esri-satellite' ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200' : ''}
+                >
+                  <Satellite className="h-4 w-4 shrink-0" />
+                  <span className="flex-1">ดาวเทียมล้วน</span>
+                  {basemap === 'esri-satellite' && <Check className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" />}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  aria-label="ชั้นแผนที่ถนน"
+                  onSelect={() => setBasemap('street')}
+                  className={basemap === 'street' ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200' : ''}
+                >
+                  <MapIcon className="h-4 w-4 shrink-0" />
+                  <span className="flex-1">แผนที่ถนน</span>
+                  {basemap === 'street' && <Check className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" />}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
+          {/* เดสก์ท็อป (sm+): คงปุ่มสลับ 3 ชั้นแผนที่เดิม */}
+          <div className="hidden sm:inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] p-0.5 shadow-sm">
             <button
               type="button"
+              aria-label="ชั้นแผนที่ดาวเทียมพร้อมชื่อสถานที่"
+              aria-pressed={basemap === 'google-hybrid'}
               onClick={() => setBasemap('google-hybrid')}
-              className={`inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded-md px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-bold transition-colors ${
+              className={`inline-flex min-h-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition-colors ${
                 basemap === 'google-hybrid'
                   ? 'bg-[var(--accent-paddy)] text-white'
                   : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
               }`}
             >
               <Satellite className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">ดาวเทียม+ชื่อ</span>
+              <span>ดาวเทียม+ชื่อ</span>
             </button>
             <button
               type="button"
+              aria-label="ชั้นแผนที่ดาวเทียมล้วน"
+              aria-pressed={basemap === 'esri-satellite'}
               onClick={() => setBasemap('esri-satellite')}
-              className={`inline-flex min-h-[44px] sm:min-h-0 items-center rounded-md px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-semibold transition-colors ${
+              className={`inline-flex min-h-0 items-center rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
                 basemap === 'esri-satellite'
                   ? 'bg-[var(--accent-paddy)] text-white'
                   : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
               }`}
             >
-              <span className="hidden sm:inline">ดาวเทียมล้วน</span>
-              <span className="sm:hidden">ดาวเทียม</span>
+              <span>ดาวเทียมล้วน</span>
             </button>
             <button
               type="button"
+              aria-label="ชั้นแผนที่ถนน"
+              aria-pressed={basemap === 'street'}
               onClick={() => setBasemap('street')}
-              className={`inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded-md px-2.5 py-1.5 sm:px-2 sm:py-1 text-[11px] font-semibold transition-colors ${
+              className={`inline-flex min-h-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
                 basemap === 'street'
                   ? 'bg-[var(--accent-paddy)] text-white'
                   : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
               }`}
             >
               <MapIcon className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">แผนที่ถนน</span>
+              <span>แผนที่ถนน</span>
             </button>
           </div>
 
           <button
             type="button"
+            aria-label={isFullscreen ? 'ย่อแผนที่กลับขนาดปกติ' : 'เปิดโหมดแผนที่ใหญ่เต็มจอ'}
             onClick={() => setIsFullscreen((prev) => !prev)}
             title={isFullscreen ? 'ย่อแผนที่กลับขนาดปกติ (Esc)' : 'เปิดโหมดแผนที่ใหญ่เต็มจอ'}
-            className={`inline-flex min-h-[44px] sm:min-h-0 items-center gap-1 rounded-lg border px-3 py-2 sm:px-2.5 sm:py-1.5 text-[11px] font-bold shadow-sm transition-colors ${
+            className={`inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-lg border px-3 py-2 sm:px-2.5 sm:py-1.5 text-[11px] font-bold shadow-sm transition-colors ${
               isFullscreen
                 ? 'border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]'
                 : 'border-[var(--accent-paddy)] bg-[var(--accent-paddy)] text-white hover:bg-[var(--accent-paddy-hover)]'
@@ -1631,14 +1777,16 @@ export default function UnifiedVillageGisMap({
             onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             onTouchStart={(e) => e.stopPropagation()}
-            className={`absolute z-[670] flex flex-col overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] shadow-lg select-none ${
-              inspectorSide === 'right' ? 'right-2.5 top-14' : 'left-2.5 top-14 sm:left-12'
+            className={`absolute z-[670] flex flex-col overflow-hidden rounded-2xl sm:rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] shadow-lg select-none left-3 right-3 sm:bottom-auto sm:top-16 ${
+              mode !== 'VIEW' ? 'bottom-[4.5rem]' : 'bottom-3'
+            } ${
+              inspectorSide === 'right' ? 'sm:left-auto sm:right-2.5' : 'sm:right-auto sm:left-12'
             } ${
               isFloatingMinimized
-                ? 'w-[240px] sm:w-[260px]'
+                ? 'sm:w-[260px]'
                 : mode !== 'VIEW'
-                  ? 'w-[calc(100%-1.25rem)] sm:w-[340px] max-h-[calc(100%-8.75rem)]'
-                  : 'w-[calc(100%-1.25rem)] sm:w-[340px] max-h-[calc(100%-6.5rem)]'
+                  ? 'max-h-[55vh] sm:w-[340px] sm:max-h-[calc(100%-9.25rem)]'
+                  : 'max-h-[55vh] sm:w-[340px] sm:max-h-[calc(100%-7rem)]'
             }`}
           >
             <div
@@ -1647,57 +1795,68 @@ export default function UnifiedVillageGisMap({
                 e.stopPropagation();
                 inspectorDragControls.start(e);
               }}
-              className={`flex touch-none cursor-grab active:cursor-grabbing items-center justify-between gap-2 px-2.5 py-2 text-xs font-semibold text-[var(--ink-primary)] ${
+              className={`flex flex-col touch-none cursor-grab active:cursor-grabbing ${
                 !isFloatingMinimized ? 'border-b border-[var(--border-hairline)]' : ''
               }`}
             >
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                <GripHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--accent-paddy)]" />
-                <span className="truncate">
-                  {isFloatingMinimized ? selectedPlot.name : 'แผ่นพับข้อมูล & เครื่องมือ'}
+              <div
+                aria-hidden="true"
+                className="mx-auto mt-1.5 h-1 w-10 rounded-full bg-[var(--border-strong)] sm:hidden"
+              />
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 sm:py-2 text-xs font-semibold text-[var(--ink-primary)]">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <GripHorizontal className="h-3.5 w-3.5 shrink-0 text-[var(--accent-paddy)]" />
+                  <span className="truncate">
+                    {isFloatingMinimized ? selectedPlot.name : 'แผ่นพับข้อมูล & เครื่องมือ'}
+                  </span>
                 </span>
-              </span>
-              <div className="flex items-center gap-1 shrink-0">
-                {!isFloatingMinimized && (
+                <div className="flex items-center gap-1 shrink-0">
+                  {!isFloatingMinimized && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setInspectorSide((s) => (s === 'right' ? 'left' : 'right'));
+                      }}
+                      aria-label={inspectorSide === 'right' ? 'ย้ายแผ่นพับชิดซ้าย' : 'ย้ายแผ่นพับชิดขวา'}
+                      title={inspectorSide === 'right' ? 'ย้ายชิดซ้าย' : 'ย้ายชิดขวา'}
+                      className="hidden sm:inline-flex min-h-[28px] items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-1.5 text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]"
+                    >
+                      {inspectorSide === 'right' ? (
+                        <PanelLeft className="h-3.5 w-3.5" />
+                      ) : (
+                        <PanelRight className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
+                    aria-expanded={!isFloatingMinimized}
+                    aria-label={isFloatingMinimized ? 'กางแผ่นพับข้อมูลและเครื่องมือ' : 'พับแผ่นพับข้อมูลและเครื่องมือ'}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setInspectorSide((s) => (s === 'right' ? 'left' : 'right'));
+                      setIsFloatingMinimized((p) => !p);
                     }}
-                    title={inspectorSide === 'right' ? 'ย้ายชิดซ้าย' : 'ย้ายชิดขวา'}
-                    className="hidden sm:inline-flex min-h-[28px] items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-1.5 text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--ink-primary)]"
+                    className="inline-flex min-h-11 sm:min-h-[28px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2.5 sm:px-2 py-1 text-[11px] font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+                    title={isFloatingMinimized ? 'กางแผ่นพับ' : 'พับแผ่นพับ'}
                   >
-                    {inspectorSide === 'right' ? (
-                      <PanelLeft className="h-3.5 w-3.5" />
+                    {isFloatingMinimized ? (
+                      <>
+                        <span>กาง</span>
+                        <ChevronUp className="h-3.5 w-3.5 sm:hidden" />
+                        <ChevronDown className="hidden sm:inline h-3.5 w-3.5" />
+                      </>
                     ) : (
-                      <PanelRight className="h-3.5 w-3.5" />
+                      <>
+                        <span>พับ</span>
+                        <ChevronDown className="h-3.5 w-3.5 sm:hidden" />
+                        <ChevronUp className="hidden sm:inline h-3.5 w-3.5" />
+                      </>
                     )}
                   </button>
-                )}
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsFloatingMinimized((p) => !p);
-                  }}
-                  className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-hover)]"
-                  title={isFloatingMinimized ? 'กางแผ่นพับ' : 'พับแผ่นพับ'}
-                >
-                  {isFloatingMinimized ? (
-                    <>
-                      <span>กาง</span>
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    </>
-                  ) : (
-                    <>
-                      <span>พับ</span>
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    </>
-                  )}
-                </button>
+                </div>
               </div>
             </div>
 
@@ -1803,7 +1962,7 @@ export default function UnifiedVillageGisMap({
           onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onTouchStart={(e) => e.stopPropagation()}
-          className="absolute bottom-2 left-2 right-2 sm:bottom-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-[650] sm:max-w-[calc(100%-1rem)] flex flex-nowrap overflow-x-auto items-center justify-between sm:justify-center gap-1.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] px-2.5 py-1.5 shadow-lg"
+          className="absolute bottom-3 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-[650] sm:max-w-[calc(100%-1rem)] flex flex-nowrap items-center justify-between sm:justify-center gap-1 sm:gap-1.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] px-1.5 sm:px-2.5 py-1.5 shadow-lg"
         >
           {mode === 'PIN_SERVICE' && (
             <>
@@ -1853,33 +2012,38 @@ export default function UnifiedVillageGisMap({
               {!isDrawNewPlotMode ? (
                 <button
                   type="button"
+                  aria-label="เริ่มวาดแปลงนาใหม่"
                   onClick={() => {
                     setIsDrawNewPlotMode(true);
                     setDraftPlotPoints([]);
                     setDraftPlotName(`แปลงนาใหม่ของ ${activeActor.name.split(' (')[0]}`);
                   }}
                   title="เริ่มวาดแปลงนาใหม่"
-                  className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl bg-emerald-700 px-3 py-1.5 text-[11px] font-bold text-white whitespace-nowrap hover:bg-emerald-800"
+                  className="inline-flex min-h-11 sm:min-h-[36px] items-center justify-center gap-1 rounded-xl bg-emerald-700 px-2 sm:px-3 py-1.5 text-[11px] font-bold text-white whitespace-nowrap hover:bg-emerald-800"
                 >
-                  <PenTool className="h-3.5 w-3.5 shrink-0" />
-                  <span>วาดแปลงใหม่</span>
+                  <PenTool className="hidden sm:inline h-3.5 w-3.5 shrink-0" />
+                  <span className="sm:hidden">วาดใหม่</span>
+                  <span className="hidden sm:inline">วาดแปลงใหม่</span>
                 </button>
               ) : (
                 <button
                   type="button"
+                  aria-label="ยกเลิกการวาดแปลงใหม่"
                   onClick={() => {
                     setIsDrawNewPlotMode(false);
                     setDraftPlotPoints([]);
                   }}
                   title="ยกเลิกการวาดแปลงใหม่"
-                  className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 whitespace-nowrap hover:bg-rose-100"
+                  className="inline-flex min-h-11 sm:min-h-[36px] items-center justify-center gap-1 rounded-xl border border-rose-300 bg-rose-50 px-2 sm:px-2.5 py-1.5 text-[11px] font-bold text-rose-700 whitespace-nowrap hover:bg-rose-100"
                 >
-                  <X className="h-3.5 w-3.5 shrink-0" />
-                  <span>ยกเลิกการวาด</span>
+                  <X className="hidden sm:inline h-3.5 w-3.5 shrink-0" />
+                  <span className="sm:hidden">ยกเลิก</span>
+                  <span className="hidden sm:inline">ยกเลิกวาด</span>
                 </button>
               )}
               <button
                 type="button"
+                aria-label="เพิ่มจุดมุมแปลงตรงกากบาทกลางจอ"
                 disabled={!isDrawNewPlotMode && (!hasEditPermission || isMapPinsLocked)}
                 onClick={() => {
                   const map = mapRef.current;
@@ -1899,110 +2063,123 @@ export default function UnifiedVillageGisMap({
                   }
                 }}
                 title="เพิ่มจุดมุมแปลงตรงกากบาทกลางจอ"
-                className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl bg-emerald-800 px-2.5 py-1.5 text-[11px] font-bold text-white whitespace-nowrap hover:bg-emerald-900 disabled:opacity-40"
+                className="inline-flex min-h-11 sm:min-h-[36px] items-center justify-center gap-1 rounded-xl bg-emerald-800 px-2 sm:px-2.5 py-1.5 text-[11px] font-bold text-white whitespace-nowrap hover:bg-emerald-900 disabled:opacity-40"
               >
-                <Plus className="h-3.5 w-3.5 shrink-0" />
+                <Plus className="hidden sm:inline h-3.5 w-3.5 shrink-0" />
+                <span className="sm:hidden">+ จุด</span>
                 <span className="hidden sm:inline">เพิ่มจุดตรงเป้า</span>
               </button>
-              {!isDrawNewPlotMode && onMovePlotByDelta && (
-                <button
-                  type="button"
-                  disabled={!hasEditPermission || isMapPinsLocked}
-                  onClick={() => setIsMoveWholePlot((p) => !p)}
-                  title="เปิดจุดจับตรงกลางเพื่อลากย้ายแปลงนาทั้งแปลงพร้อมกัน"
-                  className={`inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap transition-colors disabled:opacity-40 ${
-                    isMoveWholePlot
-                      ? 'border-[var(--accent-paddy)] bg-[var(--accent-paddy)] text-white'
-                      : 'border-[var(--border-hairline)] bg-[var(--surface-subtle)] text-[var(--ink-primary)] hover:bg-[var(--surface-hover)]'
-                  }`}
-                >
-                  <Move className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden sm:inline">{isMoveWholePlot ? 'ลากทั้งแปลง (เปิด)' : 'ลากทั้งแปลง'}</span>
-                </button>
-              )}
-              {!isDrawNewPlotMode && (
-                <button
-                  type="button"
-                  disabled={!hasEditPermission || isMapPinsLocked || selectedPlot.points.length === 0}
-                  onClick={() => {
-                    const map = mapRef.current;
-                    if (!map || selectedPlot.points.length === 0) return;
-                    const c = map.getCenter();
-                    let bestIdx = 0;
-                    let bestDist = Number.POSITIVE_INFINITY;
-                    selectedPlot.points.forEach(([lat, lng], idx) => {
-                      const d = Math.hypot(lat - c.lat, lng - c.lng);
-                      if (d < bestDist) {
-                        bestDist = d;
-                        bestIdx = idx;
-                      }
-                    });
-                    onMoveVertex(bestIdx, [
-                      Number(c.lat.toFixed(6)),
-                      Number(c.lng.toFixed(6)),
-                    ]);
-                  }}
-                  title="ย้ายหมุดมุมที่อยู่ใกล้เป้ากลางจอที่สุดมาวางตรงเป้า"
-                  className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-900 whitespace-nowrap hover:bg-emerald-100 disabled:opacity-40"
-                >
-                  <Crosshair className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden sm:inline">ย้ายมุมมาตรงเป้า</span>
-                </button>
-              )}
               <button
                 type="button"
-                onClick={() => setIsMapPinsLocked((prev) => !prev)}
-                title={isMapPinsLocked ? 'ปลดล็อกหมุดบนแผนที่' : 'ล็อกหมุดบนแผนที่กันเผลอลาก'}
-                className={`inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap transition ${
-                  isMapPinsLocked
-                    ? 'border-amber-600 bg-amber-600 text-white hover:bg-amber-700'
-                    : 'border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100'
-                }`}
-              >
-                {isMapPinsLocked ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Unlock className="h-3.5 w-3.5 shrink-0" />}
-                <span className="hidden sm:inline">{isMapPinsLocked ? 'ล็อกหมุดอยู่' : 'ล็อกหมุด'}</span>
-              </button>
-              <button
-                type="button"
+                aria-label="ย้อนกลับ"
                 disabled={!hasEditPermission || undoCount === 0}
                 onClick={() => onUndoPin?.()}
                 title="ย้อนกลับ"
-                className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-[11px] font-bold text-stone-800 whitespace-nowrap hover:bg-stone-100 disabled:opacity-40"
+                className="inline-flex min-h-11 sm:min-h-[36px] items-center justify-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2 sm:px-2.5 py-1.5 text-[11px] font-bold text-stone-800 whitespace-nowrap hover:bg-stone-100 disabled:opacity-40"
               >
-                <Undo2 className="h-3.5 w-3.5 shrink-0" />
+                <Undo2 className="hidden sm:inline h-3.5 w-3.5 shrink-0" />
+                <span className="sm:hidden">ย้อน</span>
                 <span className="hidden sm:inline">ย้อนกลับ</span>
               </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="เครื่องมือเพิ่มเติมสำหรับวัดและแก้ไขแปลง"
+                    title="เครื่องมือเพิ่ม"
+                    className={`relative inline-flex min-h-11 min-w-11 sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl border px-2 sm:px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap transition-colors ${
+                      isMapPinsLocked || isMoveWholePlot
+                        ? 'border-amber-500 bg-amber-50 text-amber-900 dark:border-amber-500/60 dark:bg-amber-950/50 dark:text-amber-200'
+                        : 'border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100'
+                    }`}
+                  >
+                    <MoreHorizontal className="h-4 w-4 shrink-0" />
+                    <span className="hidden sm:inline">เครื่องมือเพิ่ม</span>
+                    {(isMapPinsLocked || isMoveWholePlot) && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-500 sm:static sm:h-1.5 sm:w-1.5"
+                      />
+                    )}
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="top" align="end" className="z-[1300] min-w-[13.5rem]">
+                  {!isDrawNewPlotMode && onMovePlotByDelta && (
+                    <DropdownMenuItem
+                      disabled={!hasEditPermission || isMapPinsLocked}
+                      onSelect={() => setIsMoveWholePlot((p) => !p)}
+                      className={isMoveWholePlot ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200' : ''}
+                    >
+                      <Move className="h-4 w-4 shrink-0" />
+                      <span className="flex-1">{isMoveWholePlot ? 'ลากทั้งแปลง (เปิด)' : 'ลากทั้งแปลง'}</span>
+                      {isMoveWholePlot && <Check className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" />}
+                    </DropdownMenuItem>
+                  )}
+                  {!isDrawNewPlotMode && (
+                    <DropdownMenuItem
+                      disabled={!hasEditPermission || isMapPinsLocked || selectedPlot.points.length === 0}
+                      onSelect={() => {
+                        const map = mapRef.current;
+                        if (!map || selectedPlot.points.length === 0) return;
+                        const c = map.getCenter();
+                        let bestIdx = 0;
+                        let bestDist = Number.POSITIVE_INFINITY;
+                        selectedPlot.points.forEach(([lat, lng], idx) => {
+                          const d = Math.hypot(lat - c.lat, lng - c.lng);
+                          if (d < bestDist) {
+                            bestDist = d;
+                            bestIdx = idx;
+                          }
+                        });
+                        onMoveVertex(bestIdx, [
+                          Number(c.lat.toFixed(6)),
+                          Number(c.lng.toFixed(6)),
+                        ]);
+                      }}
+                    >
+                      <Crosshair className="h-4 w-4 shrink-0" />
+                      <span>ย้ายมุมมาตรงเป้า</span>
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    onSelect={() => setIsMapPinsLocked((prev) => !prev)}
+                    className={isMapPinsLocked ? 'bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200' : ''}
+                  >
+                    {isMapPinsLocked ? <Lock className="h-4 w-4 shrink-0" /> : <Unlock className="h-4 w-4 shrink-0" />}
+                    <span className="flex-1">{isMapPinsLocked ? 'ล็อกหมุด (ล็อกอยู่)' : 'ล็อกหมุด'}</span>
+                    {isMapPinsLocked && <Check className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={!hasEditPermission || redoCount === 0}
+                    onSelect={() => onRedoPin?.()}
+                  >
+                    <Redo2 className="h-4 w-4 shrink-0" />
+                    <span>ทำซ้ำ</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!hasEditPermission || isMapPinsLocked || selectedPlot.points.length <= 3}
+                    onSelect={() => onRemoveLastPin?.()}
+                    className="text-rose-700 focus:text-rose-800 dark:text-rose-400 dark:focus:text-rose-300"
+                  >
+                    <Trash2 className="h-4 w-4 shrink-0" />
+                    <span>ลบจุด</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <button
                 type="button"
-                disabled={!hasEditPermission || redoCount === 0}
-                onClick={() => onRedoPin?.()}
-                title="ทำซ้ำ"
-                className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-[11px] font-bold text-stone-800 whitespace-nowrap hover:bg-stone-100 disabled:opacity-40"
-              >
-                <Redo2 className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden sm:inline">ทำซ้ำ</span>
-              </button>
-              <button
-                type="button"
-                disabled={!hasEditPermission || isMapPinsLocked || selectedPlot.points.length <= 3}
-                onClick={() => onRemoveLastPin?.()}
-                title="ลบจุดล่าสุด"
-                className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-800 whitespace-nowrap hover:bg-rose-100 disabled:opacity-40"
-              >
-                <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden sm:inline">ลบจุด</span>
-              </button>
-              <button
-                type="button"
+                aria-label="ปิดโหมดกลับหน้าปกติ"
                 onClick={() => {
                   setIsDrawNewPlotMode(false);
                   setIsFreehandDraw(false);
                   onModeChange?.('VIEW');
                 }}
                 title="ปิดโหมดกลับหน้าปกติ"
-                className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 rounded-xl border border-stone-300 bg-stone-100 px-2.5 py-1.5 text-[11px] font-bold text-stone-800 whitespace-nowrap hover:bg-stone-200"
+                className="inline-flex min-h-11 sm:min-h-[36px] items-center justify-center gap-1 rounded-xl border border-stone-300 bg-stone-100 px-2 sm:px-2.5 py-1.5 text-[11px] font-bold text-stone-800 whitespace-nowrap hover:bg-stone-200"
               >
-                <X className="h-3.5 w-3.5 shrink-0" />
+                <X className="hidden sm:inline h-3.5 w-3.5 shrink-0" />
+                <span className="sm:hidden">ปิด</span>
                 <span className="hidden sm:inline">ปิดโหมด</span>
               </button>
             </>
@@ -2016,32 +2193,39 @@ export default function UnifiedVillageGisMap({
           onMouseDown={(e) => e.stopPropagation()}
           onTouchStart={(e) => e.stopPropagation()}
           className={`absolute right-2.5 z-[650] inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-panel-alpha)] p-0.5 shadow-sm ${
-            mode !== 'VIEW' ? 'bottom-20 sm:bottom-[76px]' : 'bottom-3 sm:bottom-4'
+            mode !== 'VIEW'
+              ? 'bottom-20 sm:bottom-[76px]'
+              : isFullscreen
+                ? 'bottom-[4.75rem] sm:bottom-4'
+                : 'bottom-3 sm:bottom-4'
           }`}
         >
           <button
             type="button"
+            aria-label="ไปยังพิกัด GPS ปัจจุบัน"
             onClick={handleLocateGps}
             title="ไปยังพิกัด GPS ปัจจุบัน"
-            className="inline-flex min-h-[40px] min-w-[40px] sm:min-h-[30px] sm:min-w-0 items-center justify-center gap-1 rounded-md px-2.5 py-1 sm:px-2 text-[11px] font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+            className="inline-flex min-h-11 min-w-11 sm:min-h-[30px] sm:min-w-0 items-center justify-center gap-1 rounded-md px-2.5 py-1 sm:px-2 text-[11px] font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
           >
             <LocateFixed className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-[var(--accent-paddy)]" />
             <span className="hidden sm:inline">พิกัดฉัน</span>
           </button>
           <button
             type="button"
+            aria-label="โฟกัสแปลงที่เลือก"
             onClick={handleFocusSelected}
             title="โฟกัสแปลงที่เลือก"
-            className="inline-flex min-h-[40px] min-w-[40px] sm:min-h-[30px] sm:min-w-0 items-center justify-center gap-1 rounded-md px-2.5 py-1 sm:px-2 text-[11px] font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+            className="inline-flex min-h-11 min-w-11 sm:min-h-[30px] sm:min-w-0 items-center justify-center gap-1 rounded-md px-2.5 py-1 sm:px-2 text-[11px] font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
           >
             <Crosshair className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
             <span className="hidden sm:inline">โฟกัสแปลง</span>
           </button>
           <button
             type="button"
+            aria-label="ดูแปลงทั้งหมด"
             onClick={handleFitAll}
             title="ดูแปลงทั้งหมด"
-            className="inline-flex min-h-[40px] min-w-[40px] sm:min-h-[30px] sm:min-w-0 items-center justify-center gap-1 rounded-md px-2.5 py-1 sm:px-2 text-[11px] font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+            className="inline-flex min-h-11 min-w-11 sm:min-h-[30px] sm:min-w-0 items-center justify-center gap-1 rounded-md px-2.5 py-1 sm:px-2 text-[11px] font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
           >
             <Maximize2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
             <span className="hidden sm:inline">ดูทั้งหมด</span>

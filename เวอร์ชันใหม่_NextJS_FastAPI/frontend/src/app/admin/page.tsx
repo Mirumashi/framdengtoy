@@ -33,6 +33,7 @@ import {
   FarmPlot,
   HISTORY_VISIBILITY_META,
   PIN_APPROVAL_STATUS_LABEL,
+  getUnifiedRoleLabel,
   PinApprovalStatus,
   UserRole,
   buildActorHeaders,
@@ -92,8 +93,8 @@ interface AdminUserAccount {
 const ROLE_DEFAULT_LABELS: Record<UserRole, string> = {
   FARMER: 'เกษตรกรเครือข่าย',
   MEMBER: 'สมาชิกองค์กร',
-  VICE_PRESIDENT: 'รองประธานกลุ่มเมล็ดพันธุ์ข้าว',
-  PRESIDENT: 'ประธานกลุ่มเมล็ดพันธุ์ข้าว',
+  VICE_PRESIDENT: 'ประธาน / รองประธาน',
+  PRESIDENT: 'ประธาน / รองประธาน',
   ADMIN: 'แอดมินดูแลระบบ',
 };
 
@@ -798,7 +799,7 @@ export default function AdminAuditDashboardPage() {
                 ฐานข้อมูล: {isBackendOnline ? 'ออนไลน์ (SQLite)' : 'โหมดออฟไลน์'}
               </span>
               <span className="rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-bold text-white">
-                {activeActor.name} ({activeActor.roleLabel})
+                {activeActor.name} ({getUnifiedRoleLabel(activeActor.role, activeActor.roleLabel)})
               </span>
             </div>
           </div>
@@ -807,7 +808,7 @@ export default function AdminAuditDashboardPage() {
             <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950 flex items-center gap-2">
               <Shield className="h-4 w-4 text-amber-700 shrink-0" />
               <span>
-                ท่านกำลังใช้งานในสิทธิ์ <strong>{activeActor.roleLabel}</strong> — สามารถตรวจสอบแปลงนา ยืนยันหมุดบริการ และร่วมอนุมัติตามบทบาทได้ (การเผยแพร่พันธุ์ข้าวขั้นสุดท้ายและตั้งสิทธิ์แอดมินสงวนไว้สำหรับแอดมินระบบ)
+                ท่านกำลังใช้งานในสิทธิ์ <strong>{getUnifiedRoleLabel(activeActor.role, activeActor.roleLabel)}</strong> — สามารถตรวจสอบแปลงนา ยืนยันหมุดบริการ และร่วมอนุมัติตามบทบาทได้ (การเผยแพร่พันธุ์ข้าวขั้นสุดท้ายและตั้งสิทธิ์แอดมินสงวนไว้สำหรับแอดมินระบบ)
               </span>
             </div>
           )}
@@ -1715,7 +1716,8 @@ export default function AdminAuditDashboardPage() {
                   req.status !== 'REJECTED';
                 const alreadyApprovedByCurrentRole =
                   (activeActor.role === 'PRESIDENT' && req.presidentApproved) ||
-                  (activeActor.role === 'VICE_PRESIDENT' && req.vicePresidentApproved);
+                  (activeActor.role === 'VICE_PRESIDENT' && req.vicePresidentApproved) ||
+                  (activeActor.role === 'ADMIN' && req.presidentApproved && req.vicePresidentApproved);
 
                 return (
                   <div
@@ -1760,7 +1762,9 @@ export default function AdminAuditDashboardPage() {
                           >
                             <CheckCircle2 className="h-4 w-4" />
                             <span>
-                              อนุมัติในนาม{activeActor.role === 'PRESIDENT' ? 'ประธาน' : 'รองประธาน'}
+                              {activeActor.role === 'ADMIN'
+                                ? 'อนุมัติแทนฉุกเฉิน (แอดมิน)'
+                                : 'อนุมัติในนามประธาน / รองประธาน'}
                             </span>
                           </button>
                           <button
@@ -2076,7 +2080,7 @@ export default function AdminAuditDashboardPage() {
                           )}
                         </td>
                         <td className="px-3.5 py-3 font-bold text-emerald-900">
-                          {user.role_label} ({user.role})
+                          {getUnifiedRoleLabel(user.role, user.role_label)} ({user.role})
                         </td>
                         <td className="px-3.5 py-3 text-right">
                           <div className="inline-flex items-center justify-end gap-2">
@@ -2094,8 +2098,8 @@ export default function AdminAuditDashboardPage() {
                             >
                               <option value="FARMER">เกษตรกรเครือข่าย (FARMER)</option>
                               <option value="MEMBER">สมาชิกองค์กร (MEMBER)</option>
-                              <option value="VICE_PRESIDENT">รองประธานกลุ่ม (VICE_PRESIDENT)</option>
-                              <option value="PRESIDENT">ประธานกลุ่ม (PRESIDENT)</option>
+                              <option value="VICE_PRESIDENT">ประธาน / รองประธาน (VICE_PRESIDENT)</option>
+                              <option value="PRESIDENT">ประธาน / รองประธาน (PRESIDENT)</option>
                               {(isAdmin || user.role === 'ADMIN') && (
                                 <option value="ADMIN">แอดมินระบบ (ADMIN)</option>
                               )}
@@ -2195,8 +2199,8 @@ export default function AdminAuditDashboardPage() {
                   >
                     <option value="FARMER">เกษตรกรเครือข่าย</option>
                     <option value="MEMBER">สมาชิกองค์กร</option>
-                    <option value="VICE_PRESIDENT">รองประธานกลุ่ม</option>
-                    <option value="PRESIDENT">ประธานกลุ่ม</option>
+                    <option value="VICE_PRESIDENT">ประธาน / รองประธาน (2)</option>
+                    <option value="PRESIDENT">ประธาน / รองประธาน (1)</option>
                     <option value="ADMIN">แอดมินระบบ</option>
                   </select>
                 </div>
@@ -2295,8 +2299,8 @@ export default function AdminAuditDashboardPage() {
                   >
                     <option value="FARMER">เกษตรกรเครือข่าย</option>
                     <option value="MEMBER">สมาชิกองค์กร</option>
-                    <option value="VICE_PRESIDENT">รองประธานกลุ่ม</option>
-                    <option value="PRESIDENT">ประธานกลุ่ม</option>
+                    <option value="VICE_PRESIDENT">ประธาน / รองประธาน (2)</option>
+                    <option value="PRESIDENT">ประธาน / รองประธาน (1)</option>
                     <option value="ADMIN">แอดมินระบบ</option>
                   </select>
                 </div>

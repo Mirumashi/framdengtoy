@@ -525,3 +525,70 @@ class GoogleAuthRequest(BaseModel):
     email: Optional[str] = Field(default=None, max_length=150)
     name: Optional[str] = Field(default=None, max_length=150)
     avatar_url: Optional[str] = Field(default="", max_length=2000)
+
+
+class NoteFolderCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    description: Optional[str] = Field(default="", max_length=400)
+    visibility_mode: Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"] = "PRIVATE"
+    color: Optional[str] = Field(default="#1b5e20", max_length=20)
+
+
+class NoteFolderUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    description: Optional[str] = Field(default=None, max_length=400)
+    visibility_mode: Optional[Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"]] = None
+    color: Optional[str] = Field(default=None, max_length=20)
+
+
+class NoteFolderResponse(BaseModel):
+    id: str
+    name: str
+    description: str
+    owner_member_id: str
+    owner_name: str
+    visibility_mode: Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"]
+    color: str
+    created_at: str
+    updated_at: str
+
+
+class QuickNoteCreate(BaseModel):
+    folder_id: Optional[str] = Field(default="", max_length=60)
+    title: str = Field(..., min_length=1, max_length=200)
+    note: Optional[str] = Field(default="", max_length=2000)
+    stage: Optional[str] = Field(default="บันทึกทั่วไป", max_length=80)
+    date: Optional[str] = Field(default=None, max_length=20)
+    visibility_mode: Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"] = "PRIVATE"
+    is_done: Optional[bool] = False
+
+
+class QuickNoteUpdate(BaseModel):
+    folder_id: Optional[str] = Field(default=None, max_length=60)
+    title: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    note: Optional[str] = Field(default=None, max_length=2000)
+    stage: Optional[str] = Field(default=None, max_length=80)
+    date: Optional[str] = Field(default=None, max_length=20)
+    visibility_mode: Optional[Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"]] = None
+    is_done: Optional[bool] = None
+
+
+class QuickNoteResponse(BaseModel):
+    id: str
+    folder_id: str
+    title: str
+    note: str
+    stage: str
+    date: str
+    visibility_mode: Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"]
+    is_done: bool
+    owner_member_id: str
+    owner_name: str
+    created_at: str
+    updated_at: str
+
+
+class EmailAlertRequest(BaseModel):
+    to_email: Optional[str] = Field(default=None, max_length=150)
+    subject: str = Field(..., min_length=1, max_length=200)
+    body: str = Field(..., min_length=1, max_length=4000)

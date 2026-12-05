@@ -21,6 +21,10 @@ export const metadata: Metadata = {
   title: 'ระบบสารสนเทศการรับแจ้งปัญหาการทำนาและบริการชุมชน | Next.js GIS Workspace',
   description:
     'ระบบตรวจสอบข้อมูลพื้นที่เพาะปลูกรายแปลง บันทึกกิจกรรมการทำนาตามระยะการเพาะปลูก และบริหารจัดการกลุ่มเมล็ดพันธุ์ข้าว',
+  icons: {
+    icon: '/images/thunglom-logo.jpg',
+    apple: '/images/thunglom-logo.jpg',
+  },
 };
 
 export default function RootLayout({

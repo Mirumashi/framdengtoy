@@ -249,6 +249,33 @@ export interface FarmingActivityLog {
   likedBy: string[];
 }
 
+export interface NoteFolder {
+  id: string;
+  name: string;
+  description: string;
+  ownerMemberId: string;
+  ownerName: string;
+  visibilityMode: CanonicalVisibilityMode;
+  color: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface QuickNote {
+  id: string;
+  folderId: string;
+  title: string;
+  note: string;
+  stage: string;
+  date: string;
+  visibilityMode: CanonicalVisibilityMode;
+  isDone: boolean;
+  ownerMemberId: string;
+  ownerName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface IssueReplyComment {
   id: string;
   authorName: string;
@@ -363,14 +390,14 @@ export const INITIAL_SESSIONS: ActorSession[] = [
     memberId: 'M-101',
     name: 'นายอานุก',
     role: 'PRESIDENT',
-    roleLabel: 'ประธานกลุ่มเมล็ดพันธุ์ข้าว',
+    roleLabel: 'ประธาน / รองประธาน',
   },
   {
     userId: 'U-03',
     memberId: 'M-103',
     name: 'นายวัชรา เดชอุปการ',
     role: 'VICE_PRESIDENT',
-    roleLabel: 'รองประธานกลุ่มเมล็ดพันธุ์ข้าว',
+    roleLabel: 'ประธาน / รองประธาน',
   },
   {
     userId: 'U-04',
@@ -977,6 +1004,13 @@ export const INITIAL_RICE_VARIETY_REQUESTS: RiceVarietyRequest[] = [
 // RBAC Helpers (Aligned with Backend FastAPI & PROJECT.md)
 // =============================================================================
 
+export function getUnifiedRoleLabel(role: UserRole | string, fallback?: string): string {
+  if (role === 'PRESIDENT' || role === 'VICE_PRESIDENT') {
+    return 'ประธาน / รองประธาน';
+  }
+  return fallback || String(role);
+}
+
 export function canManagePlot(actor: ActorContextLike, plot: FarmPlot): boolean {
   if (!actor) return false;
   if (actor.role === 'PUBLIC') return false;
@@ -1131,7 +1165,7 @@ export function canSubmitRiceVarietyRequest(actor: ActorContextLike): boolean {
 }
 
 export function canApproveRiceVarietyRequest(actor: ActorContextLike): boolean {
-  return actor.role === 'PRESIDENT' || actor.role === 'VICE_PRESIDENT';
+  return actor.role === 'PRESIDENT' || actor.role === 'VICE_PRESIDENT' || actor.role === 'ADMIN';
 }
 
 export function canPublishRiceVariety(
@@ -1338,7 +1372,7 @@ export function parseGoogleMapsCoords(input: string): { lat: number; lng: number
     /@(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/,
     /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/,
     /[?&](?:q|ll|query|destination|center)=(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/,
-    /(-?\d{1,2}\.\d{4,})\s*,\s*(-?\d{1,3}\.\d{4,})/,
+    /(-?\d{1,2}\.\d{2,})\s*,\s*(-?\d{1,3}\.\d{2,})/,
   ];
   for (const rx of patterns) {
     const m = decoded.match(rx);
@@ -2567,5 +2601,241 @@ export class ThungLomApiClient {
     );
     if (!res.ok || !res.data) return { ...res, data: undefined };
     return { ...res, data: mapRiceVarietyRequestFromApi(res.data) };
+  }
+
+  async listNoteFolders(actor: ActorContextLike): Promise<ApiResult<NoteFolder[]>> {
+    const res = await this.requestJson<Record<string, unknown>[]>('/api/v1/note-folders', {
+      headers: buildActorHeaders(actor),
+    });
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    return {
+      ...res,
+      data: res.data.map((r) => ({
+        id: String(r.id ?? ''),
+        name: String(r.name ?? ''),
+        description: String(r.description ?? ''),
+        ownerMemberId: String(r.owner_member_id ?? ''),
+        ownerName: String(r.owner_name ?? ''),
+        visibilityMode: normalizeVisibilityMode(String(r.visibility_mode ?? 'PRIVATE')),
+        color: String(r.color ?? '#1b5e20'),
+        createdAt: String(r.created_at ?? ''),
+        updatedAt: String(r.updated_at ?? ''),
+      })),
+    };
+  }
+
+  async createNoteFolder(
+    payload: { name: string; description?: string; visibilityMode?: CanonicalVisibilityMode; color?: string },
+    actor: ActorContextLike
+  ): Promise<ApiResult<NoteFolder>> {
+    const res = await this.requestJson<Record<string, unknown>>('/api/v1/note-folders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+      body: JSON.stringify({
+        name: payload.name,
+        description: payload.description ?? '',
+        visibility_mode: payload.visibilityMode ?? 'PRIVATE',
+        color: payload.color ?? '#1b5e20',
+      }),
+    });
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    const r = res.data;
+    return {
+      ...res,
+      data: {
+        id: String(r.id ?? ''),
+        name: String(r.name ?? ''),
+        description: String(r.description ?? ''),
+        ownerMemberId: String(r.owner_member_id ?? ''),
+        ownerName: String(r.owner_name ?? ''),
+        visibilityMode: normalizeVisibilityMode(String(r.visibility_mode ?? 'PRIVATE')),
+        color: String(r.color ?? '#1b5e20'),
+        createdAt: String(r.created_at ?? ''),
+        updatedAt: String(r.updated_at ?? ''),
+      },
+    };
+  }
+
+  async updateNoteFolder(
+    folderId: string,
+    payload: { name?: string; description?: string; visibilityMode?: CanonicalVisibilityMode; color?: string },
+    actor: ActorContextLike
+  ): Promise<ApiResult<NoteFolder>> {
+    const res = await this.requestJson<Record<string, unknown>>(
+      `/api/v1/note-folders/${encodeURIComponent(folderId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+        body: JSON.stringify({
+          ...(payload.name !== undefined ? { name: payload.name } : {}),
+          ...(payload.description !== undefined ? { description: payload.description } : {}),
+          ...(payload.visibilityMode !== undefined ? { visibility_mode: payload.visibilityMode } : {}),
+          ...(payload.color !== undefined ? { color: payload.color } : {}),
+        }),
+      }
+    );
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    const r = res.data;
+    return {
+      ...res,
+      data: {
+        id: String(r.id ?? ''),
+        name: String(r.name ?? ''),
+        description: String(r.description ?? ''),
+        ownerMemberId: String(r.owner_member_id ?? ''),
+        ownerName: String(r.owner_name ?? ''),
+        visibilityMode: normalizeVisibilityMode(String(r.visibility_mode ?? 'PRIVATE')),
+        color: String(r.color ?? '#1b5e20'),
+        createdAt: String(r.created_at ?? ''),
+        updatedAt: String(r.updated_at ?? ''),
+      },
+    };
+  }
+
+  async deleteNoteFolder(folderId: string, actor: ActorContextLike): Promise<ApiResult<{ deleted: boolean }>> {
+    return this.requestJson(`/api/v1/note-folders/${encodeURIComponent(folderId)}`, {
+      method: 'DELETE',
+      headers: buildActorHeaders(actor),
+    });
+  }
+
+  async listQuickNotes(actor: ActorContextLike): Promise<ApiResult<QuickNote[]>> {
+    const res = await this.requestJson<Record<string, unknown>[]>('/api/v1/quick-notes', {
+      headers: buildActorHeaders(actor),
+    });
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    return {
+      ...res,
+      data: res.data.map((r) => ({
+        id: String(r.id ?? ''),
+        folderId: String(r.folder_id ?? ''),
+        title: String(r.title ?? ''),
+        note: String(r.note ?? ''),
+        stage: String(r.stage ?? 'บันทึกทั่วไป'),
+        date: String(r.date ?? ''),
+        visibilityMode: normalizeVisibilityMode(String(r.visibility_mode ?? 'PRIVATE')),
+        isDone: Boolean(r.is_done),
+        ownerMemberId: String(r.owner_member_id ?? ''),
+        ownerName: String(r.owner_name ?? ''),
+        createdAt: String(r.created_at ?? ''),
+        updatedAt: String(r.updated_at ?? ''),
+      })),
+    };
+  }
+
+  async createQuickNote(
+    payload: {
+      folderId?: string;
+      title: string;
+      note?: string;
+      stage?: string;
+      date?: string;
+      visibilityMode?: CanonicalVisibilityMode;
+    },
+    actor: ActorContextLike
+  ): Promise<ApiResult<QuickNote>> {
+    const res = await this.requestJson<Record<string, unknown>>('/api/v1/quick-notes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+      body: JSON.stringify({
+        folder_id: payload.folderId ?? '',
+        title: payload.title,
+        note: payload.note ?? '',
+        stage: payload.stage ?? 'บันทึกทั่วไป',
+        date: payload.date,
+        visibility_mode: payload.visibilityMode ?? 'PRIVATE',
+      }),
+    });
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    const r = res.data;
+    return {
+      ...res,
+      data: {
+        id: String(r.id ?? ''),
+        folderId: String(r.folder_id ?? ''),
+        title: String(r.title ?? ''),
+        note: String(r.note ?? ''),
+        stage: String(r.stage ?? 'บันทึกทั่วไป'),
+        date: String(r.date ?? ''),
+        visibilityMode: normalizeVisibilityMode(String(r.visibility_mode ?? 'PRIVATE')),
+        isDone: Boolean(r.is_done),
+        ownerMemberId: String(r.owner_member_id ?? ''),
+        ownerName: String(r.owner_name ?? ''),
+        createdAt: String(r.created_at ?? ''),
+        updatedAt: String(r.updated_at ?? ''),
+      },
+    };
+  }
+
+  async updateQuickNote(
+    noteId: string,
+    payload: {
+      folderId?: string;
+      title?: string;
+      note?: string;
+      stage?: string;
+      date?: string;
+      visibilityMode?: CanonicalVisibilityMode;
+      isDone?: boolean;
+    },
+    actor: ActorContextLike
+  ): Promise<ApiResult<QuickNote>> {
+    const res = await this.requestJson<Record<string, unknown>>(
+      `/api/v1/quick-notes/${encodeURIComponent(noteId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+        body: JSON.stringify({
+          ...(payload.folderId !== undefined ? { folder_id: payload.folderId } : {}),
+          ...(payload.title !== undefined ? { title: payload.title } : {}),
+          ...(payload.note !== undefined ? { note: payload.note } : {}),
+          ...(payload.stage !== undefined ? { stage: payload.stage } : {}),
+          ...(payload.date !== undefined ? { date: payload.date } : {}),
+          ...(payload.visibilityMode !== undefined ? { visibility_mode: payload.visibilityMode } : {}),
+          ...(payload.isDone !== undefined ? { is_done: payload.isDone } : {}),
+        }),
+      }
+    );
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    const r = res.data;
+    return {
+      ...res,
+      data: {
+        id: String(r.id ?? ''),
+        folderId: String(r.folder_id ?? ''),
+        title: String(r.title ?? ''),
+        note: String(r.note ?? ''),
+        stage: String(r.stage ?? 'บันทึกทั่วไป'),
+        date: String(r.date ?? ''),
+        visibilityMode: normalizeVisibilityMode(String(r.visibility_mode ?? 'PRIVATE')),
+        isDone: Boolean(r.is_done),
+        ownerMemberId: String(r.owner_member_id ?? ''),
+        ownerName: String(r.owner_name ?? ''),
+        createdAt: String(r.created_at ?? ''),
+        updatedAt: String(r.updated_at ?? ''),
+      },
+    };
+  }
+
+  async deleteQuickNote(noteId: string, actor: ActorContextLike): Promise<ApiResult<{ deleted: boolean }>> {
+    return this.requestJson(`/api/v1/quick-notes/${encodeURIComponent(noteId)}`, {
+      method: 'DELETE',
+      headers: buildActorHeaders(actor),
+    });
+  }
+
+  async sendEmailNotification(
+    payload: { toEmail?: string; subject: string; body: string },
+    actor: ActorContextLike
+  ): Promise<ApiResult<{ sent: boolean; configured: boolean; to_email: string; detail: string }>> {
+    return this.requestJson('/api/v1/notifications/send-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+      body: JSON.stringify({
+        to_email: payload.toEmail,
+        subject: payload.subject,
+        body: payload.body,
+      }),
+    });
   }
 }

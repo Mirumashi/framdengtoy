@@ -2047,7 +2047,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
   ): Promise<boolean> => {
     if (!canApproveRiceVarietyRequest(activeActor)) {
       setStatusBanner(
-        'การอนุมัติคำขอเพิ่มประเภทข้าวใหม่สงวนสิทธิ์เฉพาะประธานกลุ่มและรองประธานกลุ่มเท่านั้น'
+        'การอนุมัติคำขอเพิ่มประเภทข้าวใหม่สงวนสิทธิ์เฉพาะประธาน / รองประธาน หรือแอดมินกรณีฉุกเฉินเท่านั้น'
       );
       return false;
     }
@@ -2072,33 +2072,33 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
         if (item.id !== requestId) return item;
         if (res.ok && res.data) return res.data;
 
+        const isAdminOverride = activeActor.role === 'ADMIN';
+        const fillPres = activeActor.role === 'PRESIDENT' || (isAdminOverride && !item.presidentApproved);
+        const fillVp =
+          activeActor.role === 'VICE_PRESIDENT' ||
+          (isAdminOverride && item.presidentApproved && !item.vicePresidentApproved);
+        const displayApprover = isAdminOverride ? `${actorDisplay} (แอดมินแทน)` : actorDisplay;
+
         if (decision === 'REJECT') {
           return {
             ...item,
-            presidentApproved:
-              activeActor.role === 'PRESIDENT' ? false : item.presidentApproved,
-            vicePresidentApproved:
-              activeActor.role === 'VICE_PRESIDENT' ? false : item.vicePresidentApproved,
+            presidentApproved: fillPres ? false : item.presidentApproved,
+            vicePresidentApproved: fillVp ? false : item.vicePresidentApproved,
             status: 'REJECTED',
             rejectionReason: reason?.trim() || 'ไม่ผ่านการอนุมัติจากผู้บริหารกลุ่ม',
           };
         }
 
-        const nextPres = activeActor.role === 'PRESIDENT' ? true : item.presidentApproved;
-        const nextVp =
-          activeActor.role === 'VICE_PRESIDENT' ? true : item.vicePresidentApproved;
+        const nextPres = fillPres ? true : item.presidentApproved;
+        const nextVp = fillVp ? true : item.vicePresidentApproved;
         return {
           ...item,
           presidentApproved: nextPres,
-          presidentApprovedBy:
-            activeActor.role === 'PRESIDENT' ? actorDisplay : item.presidentApprovedBy,
-          presidentApprovedAt:
-            activeActor.role === 'PRESIDENT' ? nowIso : item.presidentApprovedAt,
+          presidentApprovedBy: fillPres ? displayApprover : item.presidentApprovedBy,
+          presidentApprovedAt: fillPres ? nowIso : item.presidentApprovedAt,
           vicePresidentApproved: nextVp,
-          vicePresidentApprovedBy:
-            activeActor.role === 'VICE_PRESIDENT' ? actorDisplay : item.vicePresidentApprovedBy,
-          vicePresidentApprovedAt:
-            activeActor.role === 'VICE_PRESIDENT' ? nowIso : item.vicePresidentApprovedAt,
+          vicePresidentApprovedBy: fillVp ? displayApprover : item.vicePresidentApprovedBy,
+          vicePresidentApprovedAt: fillVp ? nowIso : item.vicePresidentApprovedAt,
           status: nextPres && nextVp ? 'READY_FOR_ADMIN' : 'PENDING_APPROVAL',
         };
       })

@@ -213,41 +213,67 @@ export default function WelcomeIndexPage() {
         </div>
 
         {/* Minimal Top Navbar */}
-        <header className="relative z-20 mx-auto flex h-20 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <Link href="/welcome" className="flex items-center gap-2.5 group">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-950 text-white shadow-sm transition group-hover:scale-105">
-              <Sprout className="h-4 w-4 text-[#d4f43c]" />
-            </span>
-            <span className="text-base font-bold tracking-tight text-zinc-950">
-              ทุ่งล้อม ม.9
-            </span>
-          </Link>
-
-          <nav className="hidden items-center gap-7 text-sm font-medium text-zinc-700 md:flex">
-            <a href="#about" className="transition hover:text-zinc-950">
-              เกี่ยวกับระบบ
-            </a>
-            <a href="#problem" className="transition hover:text-zinc-950">
-              ปัญหาเดิม
-            </a>
-            <a href="#features" className="transition hover:text-zinc-950">
-              ฟีเจอร์หลัก
-            </a>
-            <a href="#process" className="transition hover:text-zinc-950">
-              ขั้นตอนใช้งาน
-            </a>
-            <a href="#stats" className="transition hover:text-zinc-950">
-              ข้อมูลกลุ่ม
-            </a>
-          </nav>
-
-          <div className="flex items-center gap-2.5">
-            <Link
-              href="/login"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-zinc-800"
-            >
-              เข้าสู่ระบบ
+        <header className="relative z-20 w-full border-b border-zinc-950/10 bg-[#edf3f7]/80 backdrop-blur-md transition-colors dark:border-white/10">
+          <div className="mx-auto flex h-20 max-w-6xl items-center justify-between px-4 sm:px-6">
+            <Link href="/welcome" className="group flex items-center gap-2.5">
+              <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-zinc-950/10 bg-white shadow-sm transition group-hover:scale-105 dark:border-white/15 dark:bg-[#0f1411]">
+                <img
+                  src="/images/thunglom-logo.jpg"
+                  alt="โลโก้กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9"
+                  className="h-full w-full object-cover dark:hidden"
+                />
+                <img
+                  src="/images/thunglom-logo-dark.jpg"
+                  alt="โลโก้กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9 (ดาร์กโหมด)"
+                  className="hidden h-full w-full object-cover dark:block"
+                />
+              </span>
+              <span className="text-base font-bold tracking-normal text-zinc-950 dark:text-zinc-50">
+                ทุ่งล้อม ม.9
+              </span>
             </Link>
+
+            <nav className="hidden items-center gap-7 text-sm font-medium text-zinc-800 dark:text-zinc-200 md:flex">
+              <a
+                href="#about"
+                className="transition hover:text-zinc-950 dark:hover:text-white"
+              >
+                เกี่ยวกับระบบ
+              </a>
+              <a
+                href="#problem"
+                className="transition hover:text-zinc-950 dark:hover:text-white"
+              >
+                ปัญหาเดิม
+              </a>
+              <a
+                href="#features"
+                className="transition hover:text-zinc-950 dark:hover:text-white"
+              >
+                ฟีเจอร์หลัก
+              </a>
+              <a
+                href="#process"
+                className="transition hover:text-zinc-950 dark:hover:text-white"
+              >
+                ขั้นตอนใช้งาน
+              </a>
+              <a
+                href="#stats"
+                className="transition hover:text-zinc-950 dark:hover:text-white"
+              >
+                ข้อมูลกลุ่ม
+              </a>
+            </nav>
+
+            <div className="flex items-center gap-2.5">
+              <Link
+                href="/login"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-950 px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-zinc-800 dark:bg-[#d4f43c] dark:text-zinc-950 dark:hover:brightness-95"
+              >
+                เข้าสู่ระบบ
+              </Link>
+            </div>
           </div>
         </header>
 
@@ -255,7 +281,7 @@ export default function WelcomeIndexPage() {
         <div className="relative z-10 mx-auto max-w-4xl px-4 pt-12 pb-10 text-center sm:px-6 sm:pt-16">
           <motion.h1
             {...revealProps(0.03)}
-            className="mx-auto max-w-3xl text-4xl font-bold tracking-[-0.03em] text-zinc-950 sm:text-6xl lg:text-[68px] lg:leading-[1.06]"
+            className="mx-auto max-w-4xl text-3xl font-semibold leading-[1.32] tracking-normal text-zinc-950 sm:text-5xl sm:leading-[1.28] lg:text-[60px] lg:leading-[1.28]"
           >
             จัดการกลุ่มเมล็ดพันธุ์ข้าว
             <br />
@@ -732,7 +758,11 @@ export default function WelcomeIndexPage() {
       <footer className="border-t border-white/10 bg-[#0a0a0b] py-8">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 text-xs text-zinc-500 sm:px-6">
           <div className="flex items-center gap-2">
-            <Sprout className="h-4 w-4 text-[#d4f43c]" />
+            <img
+              src="/images/thunglom-logo-dark.jpg"
+              alt="โลโก้กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9"
+              className="h-6 w-6 rounded-full object-cover bg-[#0f1411]"
+            />
             <span>ระบบสารสนเทศการรับแจ้งปัญหาการทำนาและบริการชุมชน</span>
           </div>
           <div className="flex items-center gap-5">

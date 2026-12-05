@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { useThungLom } from '../context/ThungLomContext';
+import { getUnifiedRoleLabel } from '../types/thunglom';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -141,7 +142,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     if (!next) {
       toast.dismiss();
     } else {
-      toast.success('เปิดการแจ้งเตือนมุมจอแล้ว', { id: 'toast-toggle', duration: 2200 });
+      toast.success('เปิดการแจ้งเตือนมุมจอและอุปกรณ์แล้ว', { id: 'toast-toggle', duration: 2200 });
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+        void Notification.requestPermission().then((perm) => {
+          if (perm === 'granted') {
+            new Notification('เปิดการแจ้งเตือนกลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9 แล้ว', {
+              body: 'ระบบจะแจ้งเตือนงานทำนาและปัญหาแปลงนาให้บนอุปกรณ์นี้',
+              icon: '/images/thunglom-logo.jpg',
+            });
+          }
+        });
+      }
     }
   };
 
@@ -157,6 +168,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       return next;
     });
   };
+  const displayRoleLabel = getUnifiedRoleLabel(activeActor.role, activeActor.roleLabel);
   const canAccessInspectionCenter = ['MEMBER', 'PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(
     activeActor.role
   );
@@ -194,8 +206,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <div className="max-w-screen-2xl mx-auto px-3 sm:px-5 lg:px-6 h-16 flex items-center justify-between gap-3">
           {/* Brand Identity */}
           <Link href="/" className="flex items-center gap-2.5 min-w-[40px] flex-1 overflow-hidden group">
-            <div className="w-9 h-9 rounded-xl bg-emerald-900 dark:bg-emerald-800 flex items-center justify-center text-emerald-50 shrink-0 shadow-2xs group-hover:bg-emerald-950 transition-colors">
-              <Sprout className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-full bg-white dark:bg-[#0f1411] border border-stone-200 dark:border-stone-700 overflow-hidden flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
+              <img
+                src="/images/thunglom-logo.jpg"
+                alt="โลโก้กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9"
+                className="w-full h-full object-cover dark:hidden"
+              />
+              <img
+                src="/images/thunglom-logo-dark.jpg"
+                alt="โลโก้กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9 (ดาร์กโหมด)"
+                className="hidden w-full h-full object-cover dark:block"
+              />
             </div>
             <div className="min-w-0 flex-1 overflow-hidden">
               <span className="font-heading font-bold text-xs sm:text-sm tracking-tight text-stone-900 dark:text-stone-100 block leading-tight truncate">
@@ -336,7 +357,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
             <Link
               href="/profile"
-              title={`แก้ไขโปรไฟล์ • ${activeActor.name} (${activeActor.roleLabel})`}
+              title={`แก้ไขโปรไฟล์ • ${activeActor.name} (${displayRoleLabel})`}
               className="flex items-center gap-2 pl-2 ml-0.5 border-l border-stone-200 rounded-lg py-1 pr-2 hover:bg-stone-100 transition"
             >
               {activeActor.avatarUrl ? (
@@ -355,7 +376,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   {activeActor.name}
                 </span>
                 <span className="text-[10px] text-emerald-700 font-semibold block max-w-[140px] truncate">
-                  {activeActor.roleLabel}
+                  {displayRoleLabel}
                 </span>
               </div>
             </Link>
@@ -386,7 +407,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <details className="hidden xl:block rounded-lg border border-stone-200/80 bg-stone-100/80 px-3 py-1 text-[11px] print:hidden">
           <summary className="flex cursor-pointer list-none items-center gap-2 text-stone-700 font-semibold">
             <Shield className="h-3 w-3 text-emerald-800" />
-            <span>จำลองสิทธิ์: {activeActor.roleLabel}</span>
+            <span>จำลองสิทธิ์: {displayRoleLabel}</span>
             <span className="ml-auto text-stone-700">
               {activeActor.role === 'FARMER'
                 ? hasEditPermission
@@ -407,9 +428,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               const isCurrent = session.userId === activeActor.userId;
               const btnLabel =
                 session.role === 'PRESIDENT'
-                  ? 'ประธาน (อานุก)'
+                  ? 'ประธาน / รองประธาน (อานุก)'
                   : session.role === 'VICE_PRESIDENT'
-                  ? 'รองประธาน (วัชรา)'
+                  ? 'ประธาน / รองประธาน (วัชรา)'
                   : session.role === 'MEMBER'
                   ? 'สมาชิกองค์กร'
                   : session.role === 'FARMER'
@@ -437,11 +458,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             activeActor.role === 'PRESIDENT' ||
             activeActor.role === 'VICE_PRESIDENT' ||
             activeActor.role === 'MEMBER'
-              ? `${activeActor.roleLabel}${
+              ? `${displayRoleLabel}${
                   hasEditPermission ? ' • แก้ไขแปลงและอนุมัติได้' : ' • ตรวจสอบและอนุมัติได้'
                 }`
               : activeActor.role === 'FARMER'
-              ? `${activeActor.roleLabel}${
+              ? `${displayRoleLabel}${
                   hasEditPermission ? ' • แก้ไขแปลงของตนเองได้' : ' • ดูข้อมูลและแจ้งปัญหาได้'
                 }`
               : 'ผู้เข้าชม • อ่านข้อมูลที่เปิดเผยและแจ้งปัญหาได้'}
@@ -615,15 +636,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             {availableSessions.length > 0 && (
               <details className="mt-2 rounded-xl border border-stone-200 bg-white">
                 <summary className="cursor-pointer rounded-xl px-3 py-2.5 text-xs font-bold text-stone-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800">
-                  สลับบัญชีทดสอบ · {activeActor.roleLabel}
+                  สลับบัญชีทดสอบ · {displayRoleLabel}
                 </summary>
                 <div className="grid grid-cols-2 gap-1.5 border-t border-stone-100 p-2">
                   {availableSessions.slice(0, 5).map((session) => {
                     const isCurrent = session.userId === activeActor.userId;
                     const label = session.role === 'PRESIDENT'
-                      ? 'ประธาน'
+                      ? 'ประธาน / รองฯ (1)'
                       : session.role === 'VICE_PRESIDENT'
-                      ? 'รองประธาน'
+                      ? 'ประธาน / รองฯ (2)'
                       : session.role === 'MEMBER'
                       ? 'สมาชิกองค์กร'
                       : session.role === 'FARMER'

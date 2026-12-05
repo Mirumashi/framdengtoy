@@ -563,6 +563,25 @@ html.dark .leaflet-popup-tip {
   border-color: var(--tooltip-border) !important;
 }
 
+.dark .leaflet-control-attribution {
+  background-color: rgba(12, 18, 15, 0.88) !important;
+  color: #dce7e0 !important;
+  border-top-left-radius: 6px;
+}
+
+.dark .leaflet-control-attribution a {
+  color: #82c9a5 !important;
+}
+
+@media (max-width: 639px) {
+  .leaflet-bar a,
+  .leaflet-touch .leaflet-bar a {
+    width: 44px !important;
+    height: 44px !important;
+    line-height: 44px !important;
+  }
+}
+
 /* Shared content-page ergonomics. Map workspaces stay outside this wrapper. */
 :is(.app-content, .app-auth-page) {
   min-width: 0;

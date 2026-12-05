@@ -1115,6 +1115,39 @@ def init_db(db_path: Optional[Path] = None) -> Path:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS note_folders (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                owner_member_id TEXT NOT NULL,
+                owner_name TEXT NOT NULL,
+                visibility_mode TEXT NOT NULL DEFAULT 'PRIVATE',
+                color TEXT NOT NULL DEFAULT '#1b5e20',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS quick_notes (
+                id TEXT PRIMARY KEY,
+                folder_id TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                stage TEXT NOT NULL DEFAULT 'บันทึกทั่วไป',
+                date TEXT NOT NULL,
+                visibility_mode TEXT NOT NULL DEFAULT 'PRIVATE',
+                is_done INTEGER NOT NULL DEFAULT 0,
+                owner_member_id TEXT NOT NULL,
+                owner_name TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
 
         if conn.execute("SELECT COUNT(*) FROM plots").fetchone()[0] == 0:
             for item in SEED_PLOTS:
@@ -2535,3 +2568,155 @@ def list_system_audit_logs(limit: int = 80, db_path: Optional[Path] = None) -> L
             (limit,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def _row_to_note_folder(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "description": row["description"],
+        "owner_member_id": row["owner_member_id"],
+        "owner_name": row["owner_name"],
+        "visibility_mode": row["visibility_mode"],
+        "color": row["color"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def list_note_folders(db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute("SELECT * FROM note_folders ORDER BY created_at DESC").fetchall()
+        return [_row_to_note_folder(r) for r in rows]
+
+
+def get_note_folder(folder_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM note_folders WHERE id = ?", (folder_id,)).fetchone()
+        return _row_to_note_folder(row) if row else None
+
+
+def insert_note_folder(record: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    now = _utc_now_iso()
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO note_folders (id, name, description, owner_member_id, owner_name, visibility_mode, color, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record["id"],
+                record["name"],
+                record.get("description", ""),
+                record["owner_member_id"],
+                record["owner_name"],
+                record.get("visibility_mode", "PRIVATE"),
+                record.get("color", "#1b5e20"),
+                now,
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM note_folders WHERE id = ?", (record["id"],)).fetchone()
+        return _row_to_note_folder(row)
+
+
+def update_note_folder(folder_id: str, updates: Dict[str, Any], db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    allowed = {"name", "description", "visibility_mode", "color"}
+    fields = {k: v for k, v in updates.items() if k in allowed}
+    if not fields:
+        return get_note_folder(folder_id, db_path=db_path)
+    fields["updated_at"] = _utc_now_iso()
+    set_clause = ", ".join(f"{k} = ?" for k in fields)
+    values = list(fields.values()) + [folder_id]
+    with get_conn(db_path) as conn:
+        conn.execute(f"UPDATE note_folders SET {set_clause} WHERE id = ?", values)
+        row = conn.execute("SELECT * FROM note_folders WHERE id = ?", (folder_id,)).fetchone()
+        return _row_to_note_folder(row) if row else None
+
+
+def delete_note_folder(folder_id: str, db_path: Optional[Path] = None) -> bool:
+    with get_conn(db_path) as conn:
+        # ย้ายโน้ตที่อยู่ในแฟ้มนี้กลับไปหน้าโน้ตนอกแฟ้มแทนการลบทิ้ง
+        conn.execute("UPDATE quick_notes SET folder_id = '', updated_at = ? WHERE folder_id = ?", (_utc_now_iso(), folder_id))
+        cur = conn.execute("DELETE FROM note_folders WHERE id = ?", (folder_id,))
+        return cur.rowcount > 0
+
+
+def _row_to_quick_note(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "folder_id": row["folder_id"],
+        "title": row["title"],
+        "note": row["note"],
+        "stage": row["stage"],
+        "date": row["date"],
+        "visibility_mode": row["visibility_mode"],
+        "is_done": bool(row["is_done"]),
+        "owner_member_id": row["owner_member_id"],
+        "owner_name": row["owner_name"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def list_quick_notes(db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute("SELECT * FROM quick_notes ORDER BY created_at DESC").fetchall()
+        return [_row_to_quick_note(r) for r in rows]
+
+
+def get_quick_note(note_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM quick_notes WHERE id = ?", (note_id,)).fetchone()
+        return _row_to_quick_note(row) if row else None
+
+
+def insert_quick_note(record: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    now = _utc_now_iso()
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO quick_notes (id, folder_id, title, note, stage, date, visibility_mode, is_done, owner_member_id, owner_name, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record["id"],
+                record.get("folder_id", ""),
+                record["title"],
+                record.get("note", ""),
+                record.get("stage", "บันทึกทั่วไป"),
+                record.get("date", now[:10]),
+                record.get("visibility_mode", "PRIVATE"),
+                1 if record.get("is_done") else 0,
+                record["owner_member_id"],
+                record["owner_name"],
+                now,
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM quick_notes WHERE id = ?", (record["id"],)).fetchone()
+        return _row_to_quick_note(row)
+
+
+def update_quick_note(note_id: str, updates: Dict[str, Any], db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    allowed = {"folder_id", "title", "note", "stage", "date", "visibility_mode", "is_done"}
+    fields: Dict[str, Any] = {}
+    for k, v in updates.items():
+        if k not in allowed:
+            continue
+        fields[k] = (1 if v else 0) if k == "is_done" else v
+    if not fields:
+        return get_quick_note(note_id, db_path=db_path)
+    fields["updated_at"] = _utc_now_iso()
+    set_clause = ", ".join(f"{k} = ?" for k in fields)
+    values = list(fields.values()) + [note_id]
+    with get_conn(db_path) as conn:
+        conn.execute(f"UPDATE quick_notes SET {set_clause} WHERE id = ?", values)
+        row = conn.execute("SELECT * FROM quick_notes WHERE id = ?", (note_id,)).fetchone()
+        return _row_to_quick_note(row) if row else None
+
+
+def delete_quick_note(note_id: str, db_path: Optional[Path] = None) -> bool:
+    with get_conn(db_path) as conn:
+        cur = conn.execute("DELETE FROM quick_notes WHERE id = ?", (note_id,))
+        return cur.rowcount > 0
