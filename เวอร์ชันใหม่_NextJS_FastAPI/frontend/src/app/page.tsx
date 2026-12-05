@@ -45,6 +45,7 @@ import {
   PIN_APPROVAL_STATUS_LABEL,
   PIN_CATEGORY_META,
   PinCategory,
+  PlotSizeRequest,
   VillageServicePin,
   buildGoogleMapsDirectionsUrl,
   canApproveServicePins,
@@ -150,6 +151,20 @@ export default function HomeVillageGisPage() {
   const [isResolvingMapLink, setIsResolvingMapLink] = useState<boolean>(false);
   const [isResolvingPlotLink, setIsResolvingPlotLink] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
+  const [requireApprovalBeforePublish, setRequireApprovalBeforePublish] = useState<boolean>(true);
+  const [pendingSizeRequests, setPendingSizeRequests] = useState<PlotSizeRequest[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    void apiClient.listPlotSizeRequests(activeActor, 'PENDING').then((res) => {
+      if (active && res.ok && res.data) {
+        setPendingSizeRequests(res.data);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [apiClient, activeActor]);
   const [flyToTarget, setFlyToTarget] = useState<{
     lat: number;
     lng: number;
@@ -577,6 +592,30 @@ export default function HomeVillageGisPage() {
 
   const onSubmitManualSize = async (e: React.FormEvent) => {
     e.preventDefault();
+    const mustWaitApproval = activeActor.role === 'FARMER' || requireApprovalBeforePublish;
+    if (mustWaitApproval) {
+      const res = await apiClient.createPlotSizeRequest(
+        selectedPlot.id,
+        {
+          points: selectedPlot.points,
+          rai: manualRai,
+          ngan: manualNgan,
+          wah: manualWah,
+          lockFrameOnManualSize,
+          manualSizeNote,
+        },
+        activeActor
+      );
+      if (res.ok && res.data) {
+        setPendingSizeRequests((prev) => [res.data!, ...prev.filter((r) => r.plotId !== selectedPlot.id)]);
+        setStatusBanner(
+          `ส่งคำขอยืนยันปรับขนาดแปลง "${selectedPlot.name}" (${manualRai} ไร่ ${manualNgan} งาน ${manualWah} ตร.ว.) แล้ว — ผู้อื่นจะยังเห็นขนาดเดิมจนกว่าจะได้รับการอนุมัติ`
+        );
+      } else {
+        setStatusBanner(res.errorMessage || 'ไม่สามารถส่งคำขอปรับขนาดแปลงได้');
+      }
+      return;
+    }
     await handleSaveManualSize({
       rai: manualRai,
       ngan: manualNgan,
@@ -2390,13 +2429,46 @@ export default function HomeVillageGisPage() {
                     </span>
                   </label>
 
+                  {pendingSizeRequests.some((r) => r.plotId === selectedPlot.id) && (() => {
+                    const pendingReq = pendingSizeRequests.find((r) => r.plotId === selectedPlot.id)!;
+                    return (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-950">
+                        <strong>รออนุมัติปรับขนาดแปลง:</strong> {pendingReq.rai} ไร่ {pendingReq.ngan} งาน {pendingReq.wah} ตร.ว.
+                        <span className="block text-[10px] text-amber-800 mt-0.5">
+                          เกษตรกรและผู้อื่นจะยังเห็นขนาดเดิมก่อนปรับ จนกว่าสมาชิก/ผู้บริหารกลุ่มหรือแอดมินจะกดอนุมัติ
+                        </span>
+                      </div>
+                    );
+                  })()}
+
+                  {activeActor.role !== 'FARMER' && (
+                    <label className="flex items-start gap-2 rounded-lg border border-stone-200 bg-stone-50 p-2 text-[11px] text-stone-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={requireApprovalBeforePublish}
+                        onChange={(e) => setRequireApprovalBeforePublish(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 accent-emerald-800"
+                      />
+                      <span>
+                        <strong className="block text-stone-900">ส่งขอยืนยันอนุมัติก่อนเผยแพร่ให้คนอื่นเห็น</strong>
+                        <span className="block text-[10px] text-stone-600">
+                          {requireApprovalBeforePublish
+                            ? 'คนอื่นจะยังเห็นขนาดเดิมจนกว่าจะกดอนุมัติในหน้า /admin'
+                            : 'บันทึกทับแปลงจริงและแสดงผลให้ทุกคนเห็นทันที'}
+                        </span>
+                      </span>
+                    </label>
+                  )}
+
                   <Button
                     type="submit"
                     size="lg"
                     disabled={!hasEditPermission}
                     className="w-full"
                   >
-                    บันทึกขนาดพื้นที่เพาะปลูก
+                    {activeActor.role === 'FARMER' || requireApprovalBeforePublish
+                      ? 'ส่งขอยืนยันปรับขนาดแปลง (รออนุมัติ)'
+                      : 'บันทึกขนาดพื้นที่เพาะปลูกทันที'}
                   </Button>
                 </form>
 

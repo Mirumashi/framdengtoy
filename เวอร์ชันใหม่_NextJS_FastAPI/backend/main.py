@@ -67,6 +67,9 @@ from backend.schemas import (
     NoteFolderResponse,
     NoteFolderUpdate,
     PasswordChangeRequest,
+    PlotSizeRequestCreate,
+    PlotSizeRequestDecision,
+    PlotSizeRequestResponse,
     QuickNoteCreate,
     QuickNoteResponse,
     QuickNoteUpdate,
@@ -2835,3 +2838,137 @@ def send_email_notification_endpoint(
         return {"sent": True, "configured": True, "to_email": to_email, "detail": f"ส่งอีเมลแจ้งเตือนไปยัง {to_email} เรียบร้อยแล้ว"}
     except Exception as exc:
         return {"sent": False, "configured": True, "to_email": to_email, "detail": f"ส่งอีเมลไม่สำเร็จ: {exc}"}
+
+
+# =============================================================================
+# Plot Size / Boundary Edit Requests (Pending Approval Before Public Visibility)
+# =============================================================================
+
+@app.get(
+    "/api/v1/plot-size-requests",
+    response_model=List[PlotSizeRequestResponse],
+    tags=["Farm Plots (Multi-Plot & GIS)"],
+)
+def list_plot_size_requests_endpoint(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    actor: ActorContext = Depends(get_actor_context),
+) -> List[dict]:
+    items = storage.list_plot_size_requests(status_filter=status_filter)
+    if actor.role_tier == "public":
+        return []
+    if actor.role_tier == "farmer":
+        return [i for i in items if actor.member_code and i.get("requested_by_member_id") == actor.member_code]
+    return items
+
+
+@app.post(
+    "/api/v1/plots/{plot_id}/size-requests",
+    response_model=PlotSizeRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Farm Plots (Multi-Plot & GIS)"],
+)
+def create_plot_size_request_endpoint(
+    plot_id: str,
+    payload: PlotSizeRequestCreate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    """
+    ส่งคำขอปรับขนาด/ขอบเขตแปลงรออนุมัติ — ยังไม่อัปเดตแปลงจริงจนกว่าจะได้รับการอนุมัติ
+    เกษตรกรและผู้ใช้อื่นๆ จะยังคงเห็นขนาดและกรอบเดิมก่อนปรับ
+    """
+    plot = storage.get_plot(plot_id)
+    if not plot:
+        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนา")
+    verify_plot_edit_permission(plot, actor)
+
+    area_sqm = (payload.rai * 1600) + (payload.ngan * 400) + (payload.wah * 4)
+    decimal_rai = round(area_sqm / 1600.0, 2)
+    points = payload.points if payload.points is not None else plot.get("points", [])
+
+    return storage.insert_plot_size_request(
+        {
+            "id": _new_id("PSR"),
+            "plot_id": plot_id,
+            "plot_name": plot.get("name", plot_id),
+            "requested_by": actor.name.split(" (")[0],
+            "requested_by_member_id": actor.member_code or plot.get("member_id", ""),
+            "points": points,
+            "rai": payload.rai,
+            "ngan": payload.ngan,
+            "wah": payload.wah,
+            "decimal_rai": decimal_rai,
+            "area_sqm": float(area_sqm),
+            "lock_frame_on_manual_size": payload.lock_frame_on_manual_size,
+            "manual_size_note": payload.manual_size_note or "",
+        }
+    )
+
+
+@app.patch(
+    "/api/v1/plot-size-requests/{req_id}/decision",
+    response_model=PlotSizeRequestResponse,
+    tags=["Farm Plots (Multi-Plot & GIS)"],
+)
+def decide_plot_size_request_endpoint(
+    req_id: str,
+    payload: PlotSizeRequestDecision,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier not in {"org_member", "president", "vice_president", "admin"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="เฉพาะสมาชิกกลุ่ม ประธาน / รองประธาน หรือแอดมินเท่านั้นที่อนุมัติคำขอปรับขนาดแปลงได้",
+        )
+    req = storage.get_plot_size_request(req_id)
+    if not req:
+        raise HTTPException(status_code=404, detail="ไม่พบคำขอปรับขนาดแปลงที่ระบุ")
+    if req.get("status") != "PENDING":
+        raise HTTPException(status_code=409, detail="คำขอนี้ได้รับการพิจารณาไปแล้ว")
+
+    actor_display = actor.name.split(" (")[0]
+    now = _now_iso()
+    if payload.decision == "REJECT":
+        updated = storage.update_plot_size_request(
+            req_id,
+            {
+                "status": "REJECTED",
+                "reviewed_by": actor_display,
+                "reviewed_at": now,
+                "rejection_reason": (payload.reason or "").strip() or "ข้อมูลขนาดแปลงยังไม่ตรงตามเกณฑ์",
+            },
+        )
+        assert updated is not None
+        return updated
+
+    plot = storage.get_plot(req["plot_id"])
+    if not plot:
+        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแปลงนาต้นทาง")
+
+    _record_plot_history_before_edit(
+        plot,
+        actor,
+        f"อนุมัติคำขอปรับขนาดแปลงโดย {req['requested_by']} ({req['rai']} ไร่ {req['ngan']} งาน {req['wah']} ตร.ว.)",
+    )
+    plot_updates: Dict[str, Any] = {
+        "rai": req["rai"],
+        "ngan": req["ngan"],
+        "wah": req["wah"],
+        "decimal_rai": req["decimal_rai"],
+        "area_sqm": req["area_sqm"],
+        "lock_frame_on_manual_size": req["lock_frame_on_manual_size"],
+        "manual_size_note": req["manual_size_note"],
+    }
+    if req.get("points") and len(req["points"]) >= 3:
+        plot_updates["points"] = req["points"]
+    storage.update_plot(req["plot_id"], plot_updates)
+
+    updated = storage.update_plot_size_request(
+        req_id,
+        {
+            "status": "APPROVED",
+            "reviewed_by": actor_display,
+            "reviewed_at": now,
+        },
+    )
+    assert updated is not None
+    return updated

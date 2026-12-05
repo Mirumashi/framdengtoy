@@ -210,8 +210,9 @@ export default function FarmingChecklistsPage() {
   const [linkedPlotIdsByPlotId, setLinkedPlotIdsByPlotId] = useState<Record<string, string[]>>({});
   const [linkingPlotId, setLinkingPlotId] = useState<string | null>(null);
   const [mapChoiceTarget, setMapChoiceTarget] = useState<{
-    primary: FarmPlot;
+    primary: FarmPlot | null;
     linked: FarmPlot[];
+    folderName?: string;
   } | null>(null);
   const [confirmCancelPublicShare, setConfirmCancelPublicShare] = useState<{
     plot: FarmPlot;
@@ -574,19 +575,22 @@ export default function FarmingChecklistsPage() {
 
   const toggleLinkPlots = (sourcePlotId: string, targetPlotId: string) => {
     if (sourcePlotId === targetPlotId) return;
+    const isSourcePlot = plots.some((p) => p.id === sourcePlotId);
     setLinkedPlotIdsByPlotId((prev) => {
       const currentForSource = prev[sourcePlotId] ?? [];
       const currentForTarget = prev[targetPlotId] ?? [];
       const alreadyLinked = currentForSource.includes(targetPlotId);
-      const next = {
+      const next: Record<string, string[]> = {
         ...prev,
         [sourcePlotId]: alreadyLinked
           ? currentForSource.filter((id) => id !== targetPlotId)
           : [...currentForSource, targetPlotId],
-        [targetPlotId]: alreadyLinked
-          ? currentForTarget.filter((id) => id !== sourcePlotId)
-          : [...currentForTarget, sourcePlotId],
       };
+      if (isSourcePlot) {
+        next[targetPlotId] = alreadyLinked
+          ? currentForTarget.filter((id) => id !== sourcePlotId)
+          : [...currentForTarget, sourcePlotId];
+      }
       try {
         window.localStorage.setItem('thunglom_linked_folders_v1', JSON.stringify(next));
       } catch {
@@ -1419,6 +1423,8 @@ export default function FarmingChecklistsPage() {
               const isOwnerOrAdmin =
                 activeActor.role === 'ADMIN' ||
                 (Boolean(activeActor.memberId) && activeActor.memberId === folder.ownerMemberId);
+              const folderLinkedIds = linkedPlotIdsByPlotId[folder.id] ?? [];
+              const folderLinkedPlots = plots.filter((p) => folderLinkedIds.includes(p.id) && !p.archived);
               return (
                 <section
                   key={folder.id}
@@ -1444,61 +1450,116 @@ export default function FarmingChecklistsPage() {
                       : 'border-stone-200'
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 bg-stone-50/70 p-3.5">
-                    <button
-                      type="button"
-                      onClick={() => setOpenFolderPlots((prev) => ({ ...prev, [folder.id]: !isOpen }))}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                    >
-                      <FolderOpen className="h-5 w-5 shrink-0 text-emerald-800" />
-                      <div className="min-w-0">
-                        <h3 className="truncate font-heading text-base font-bold text-stone-950">
-                          {folder.name} ({folderNotes.length})
-                        </h3>
-                        <p className="truncate text-xs text-stone-600">
-                          {folder.ownerName} • {HISTORY_VISIBILITY_META[folder.visibilityMode].shortLabel}
-                          {folder.description ? ` · ${folder.description}` : ''}
-                        </p>
-                      </div>
-                    </button>
+                  <div className="flex flex-col gap-2 border-b border-stone-100 bg-stone-50/70 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setOpenFolderPlots((prev) => ({ ...prev, [folder.id]: !isOpen }))}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      >
+                        <FolderOpen className="h-5 w-5 shrink-0 text-emerald-800" />
+                        <div className="min-w-0">
+                          <h3 className="truncate font-heading text-base font-bold text-stone-950">
+                            {folder.name} ({folderNotes.length})
+                          </h3>
+                          <p className="truncate text-xs text-stone-600">
+                            {folder.ownerName} • {HISTORY_VISIBILITY_META[folder.visibilityMode].shortLabel}
+                            {folder.description ? ` · ${folder.description}` : ''}
+                          </p>
+                        </div>
+                      </button>
 
-                    {isOwnerOrAdmin && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <select
-                          aria-label={`สิทธิ์ของแฟ้ม ${folder.name}`}
-                          value={folder.visibilityMode}
-                          onChange={(e) =>
-                            void handleChangeCustomFolderVisibility(
-                              folder.id,
-                              e.target.value as CanonicalVisibilityMode
-                            )
-                          }
-                          className="min-h-10 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-stone-900"
-                        >
-                          <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
-                          <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
-                          <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
-                        </select>
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={() => {
-                            setNewNoteTargetFolderId(folder.id);
-                            setIsInboxFormOpen(true);
-                          }}
-                          className="min-h-10 rounded-lg text-xs"
-                        >
-                          <Plus className="h-3.5 w-3.5 mr-1" />
-                          <span>เพิ่มโน้ต</span>
-                        </Button>
-                        <button
-                          type="button"
-                          title="ลบแฟ้มนี้"
-                          onClick={() => void handleDeleteCustomFolder(folder.id, folder.name)}
-                          className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                      {isOwnerOrAdmin && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {folderLinkedPlots.length === 1 ? (
+                            <Link
+                              href={`/?plotId=${encodeURIComponent(folderLinkedPlots[0].id)}#village-gis-map-section`}
+                              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 hover:bg-stone-50"
+                            >
+                              <MapPin className="h-3.5 w-3.5 text-emerald-700" />
+                              <span>ดูพิกัด</span>
+                            </Link>
+                          ) : folderLinkedPlots.length > 1 ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() =>
+                                setMapChoiceTarget({
+                                  primary: null,
+                                  linked: folderLinkedPlots,
+                                  folderName: folder.name,
+                                })
+                              }
+                              className="min-h-10 rounded-lg px-3 text-xs"
+                            >
+                              <MapPin className="h-3.5 w-3.5 text-emerald-700" />
+                              <span>ดูพิกัด ({folderLinkedPlots.length})</span>
+                            </Button>
+                          ) : null}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setLinkingPlotId(folder.id)}
+                            className="min-h-10 rounded-lg px-3 text-xs"
+                          >
+                            <Link2 className="h-3.5 w-3.5 text-sky-700" />
+                            <span>แนบแปลง ({folderLinkedPlots.length})</span>
+                          </Button>
+                          <select
+                            aria-label={`สิทธิ์ของแฟ้ม ${folder.name}`}
+                            value={folder.visibilityMode}
+                            onChange={(e) =>
+                              void handleChangeCustomFolderVisibility(
+                                folder.id,
+                                e.target.value as CanonicalVisibilityMode
+                              )
+                            }
+                            className="min-h-10 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-stone-900"
+                          >
+                            <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
+                            <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
+                            <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
+                          </select>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => {
+                              setNewNoteTargetFolderId(folder.id);
+                              setIsInboxFormOpen(true);
+                            }}
+                            className="min-h-10 rounded-lg text-xs"
+                          >
+                            <Plus className="h-3.5 w-3.5 mr-1" />
+                            <span>เพิ่มโน้ต</span>
+                          </Button>
+                          <button
+                            type="button"
+                            title="ลบแฟ้มนี้"
+                            onClick={() => void handleDeleteCustomFolder(folder.id, folder.name)}
+                            className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {folderLinkedPlots.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-[11px]">
+                        <span className="inline-flex items-center gap-1 font-bold text-sky-900">
+                          <Link2 className="h-3.5 w-3.5" />
+                          <span>แปลงที่แนบในแฟ้มนี้:</span>
+                        </span>
+                        {folderLinkedPlots.map((lp) => (
+                          <Link
+                            key={lp.id}
+                            href={`/?plotId=${encodeURIComponent(lp.id)}#village-gis-map-section`}
+                            className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-white px-2 py-0.5 font-bold text-sky-900 hover:bg-sky-100"
+                          >
+                            <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: lp.color }} />
+                            <span>{lp.name}</span>
+                          </Link>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -1760,6 +1821,17 @@ export default function FarmingChecklistsPage() {
                             <MapPin className="h-3.5 w-3.5 text-emerald-700" />
                             <span>ดูพิกัด</span>
                           </Link>
+                        )}
+                        {isPlotOwnerOrAdmin && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setLinkingPlotId(plot.id)}
+                            className="min-h-11 rounded-lg px-3 text-xs"
+                          >
+                            <Link2 className="h-3.5 w-3.5 text-sky-700" />
+                            <span>แนบแปลง ({linkedPlots.length})</span>
+                          </Button>
                         )}
 
                         {isPlotOwnerOrAdmin ? (
@@ -2782,10 +2854,17 @@ export default function FarmingChecklistsPage() {
       )}
       {linkingPlotId && (() => {
         const sourcePlot = plots.find((p) => p.id === linkingPlotId);
-        if (!sourcePlot) return null;
-        const linkedIds = linkedPlotIdsByPlotId[sourcePlot.id] ?? [];
+        const sourceCustomFolder = noteFolders.find((f) => f.id === linkingPlotId);
+        if (!sourcePlot && !sourceCustomFolder) return null;
+        const sourceId = sourcePlot ? sourcePlot.id : sourceCustomFolder!.id;
+        const sourceName = sourcePlot ? sourcePlot.name : sourceCustomFolder!.name;
+        const ownerMemberId = sourcePlot ? sourcePlot.memberId : sourceCustomFolder!.ownerMemberId;
+        const linkedIds = linkedPlotIdsByPlotId[sourceId] ?? [];
         const otherPlots = plots.filter(
-          (p) => p.id !== sourcePlot.id && !p.archived && p.memberId === sourcePlot.memberId
+          (p) =>
+            p.id !== sourceId &&
+            !p.archived &&
+            (activeActor.role === 'ADMIN' || p.memberId === ownerMemberId)
         );
         return (
           <div
@@ -2801,10 +2880,10 @@ export default function FarmingChecklistsPage() {
                   <Link2 className="h-5 w-5 text-sky-700" />
                   <div>
                     <h3 className="font-heading text-base font-bold text-stone-950">
-                      เชื่อมแปลงเข้ากับแฟ้มนี้
+                      แนบแปลงนาเข้ากับแฟ้มนี้
                     </h3>
                     <p className="text-[11px] text-stone-500">
-                      แฟ้มหลัก: {sourcePlot.name} (เฉพาะแปลงของเจ้าของเดียวกัน)
+                      แฟ้ม: {sourceName} (เลือกแนบแปลงของตนเองได้หลายแปลง)
                     </p>
                   </div>
                 </div>
@@ -2818,7 +2897,7 @@ export default function FarmingChecklistsPage() {
               </div>
               {otherPlots.length === 0 ? (
                 <p className="py-4 text-center text-xs text-stone-600">
-                  ยังไม่มีแปลงนาอื่นของเจ้าของเดียวกันให้เชื่อมเข้าแฟ้มนี้
+                  ยังไม่มีแปลงนาอื่นของเจ้าของเดียวกันให้แนบเข้าแฟ้มนี้
                 </p>
               ) : (
                 <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
@@ -2837,7 +2916,7 @@ export default function FarmingChecklistsPage() {
                         </div>
                         <button
                           type="button"
-                          onClick={() => toggleLinkPlots(sourcePlot.id, candidate.id)}
+                          onClick={() => toggleLinkPlots(sourceId, candidate.id)}
                           className={`inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-3 py-1.5 font-bold ${
                             isLinked
                               ? 'border border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
@@ -2845,7 +2924,7 @@ export default function FarmingChecklistsPage() {
                           }`}
                         >
                           <Link2 className="h-3.5 w-3.5" />
-                          <span>{isLinked ? 'ยกเลิกเชื่อม' : 'เชื่อมเข้าแฟ้ม'}</span>
+                          <span>{isLinked ? 'ยกเลิกแนบ' : 'แนบเข้าแฟ้ม'}</span>
                         </button>
                       </div>
                     );
@@ -2856,7 +2935,11 @@ export default function FarmingChecklistsPage() {
           </div>
         );
       })()}
-      {mapChoiceTarget && (
+      {mapChoiceTarget && (() => {
+        const allTargets = mapChoiceTarget.primary
+          ? [mapChoiceTarget.primary, ...mapChoiceTarget.linked]
+          : mapChoiceTarget.linked;
+        return (
         <div
           className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/65 p-4"
           onClick={() => setMapChoiceTarget(null)}
@@ -2870,10 +2953,11 @@ export default function FarmingChecklistsPage() {
                 <MapPin className="h-5 w-5 text-emerald-700" />
                 <div>
                   <h3 className="font-heading text-base font-bold text-stone-950">
-                    เลือกแปลงที่จะดูบนแผนที่ & GPS
+                    เลือกแปลงที่จะดูบนแผนที่ GIS & GPS
                   </h3>
                   <p className="text-[11px] text-stone-500">
-                    แฟ้มนี้มีแปลงที่เชื่อมอยู่ {mapChoiceTarget.linked.length + 1} แปลง
+                    {mapChoiceTarget.folderName ? `แฟ้ม ${mapChoiceTarget.folderName} · ` : ''}
+                    มีแปลงที่แนบอยู่ {allTargets.length} แปลง
                   </p>
                 </div>
               </div>
@@ -2886,7 +2970,7 @@ export default function FarmingChecklistsPage() {
               </button>
             </div>
             <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
-              {[mapChoiceTarget.primary, ...mapChoiceTarget.linked].map((targetPlot, idx) => (
+              {allTargets.map((targetPlot, idx) => (
                 <Link
                   key={targetPlot.id}
                   href={`/?plotId=${encodeURIComponent(targetPlot.id)}#village-gis-map-section`}
@@ -2900,7 +2984,7 @@ export default function FarmingChecklistsPage() {
                         style={{ backgroundColor: targetPlot.color }}
                       />
                       <span className="truncate">{targetPlot.name}</span>
-                      {idx === 0 && (
+                      {mapChoiceTarget.primary && idx === 0 && (
                         <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-900">
                           แปลงหลัก
                         </span>
@@ -2919,7 +3003,8 @@ export default function FarmingChecklistsPage() {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
       {confirmCancelPublicShare && (
         <div
           className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/65 p-4"

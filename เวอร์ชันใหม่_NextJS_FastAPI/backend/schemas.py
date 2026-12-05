@@ -592,3 +592,38 @@ class EmailAlertRequest(BaseModel):
     to_email: Optional[str] = Field(default=None, max_length=150)
     subject: str = Field(..., min_length=1, max_length=200)
     body: str = Field(..., min_length=1, max_length=4000)
+
+
+class PlotSizeRequestCreate(BaseModel):
+    points: Optional[List[List[float]]] = None
+    rai: int = Field(..., ge=0, le=5000)
+    ngan: int = Field(..., ge=0, le=3)
+    wah: int = Field(..., ge=0, le=99)
+    lock_frame_on_manual_size: bool = False
+    manual_size_note: Optional[str] = Field(default="", max_length=300)
+
+
+class PlotSizeRequestDecision(BaseModel):
+    decision: Literal["APPROVE", "REJECT"]
+    reason: Optional[str] = Field(default="", max_length=400)
+
+
+class PlotSizeRequestResponse(BaseModel):
+    id: str
+    plot_id: str
+    plot_name: str
+    requested_by: str
+    requested_by_member_id: str
+    points: List[List[float]]
+    rai: int
+    ngan: int
+    wah: int
+    decimal_rai: float
+    area_sqm: float
+    lock_frame_on_manual_size: bool
+    manual_size_note: str
+    status: Literal["PENDING", "APPROVED", "REJECTED"]
+    reviewed_by: Optional[str] = None
+    reviewed_at: Optional[str] = None
+    rejection_reason: str = ""
+    created_at: str

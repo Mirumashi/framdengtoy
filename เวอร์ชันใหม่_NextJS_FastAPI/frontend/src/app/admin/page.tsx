@@ -33,6 +33,7 @@ import {
   FarmPlot,
   HISTORY_VISIBILITY_META,
   PIN_APPROVAL_STATUS_LABEL,
+  PlotSizeRequest,
   getUnifiedRoleLabel,
   PinApprovalStatus,
   UserRole,
@@ -178,6 +179,34 @@ export default function AdminAuditDashboardPage() {
   const [confirmDeleteUser, setConfirmDeleteUser] = useState<AdminUserAccount | null>(null);
   const [userModalError, setUserModalError] = useState<string>('');
   const [isSavingUser, setIsSavingUser] = useState<boolean>(false);
+  const [plotSizeRequests, setPlotSizeRequests] = useState<PlotSizeRequest[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    void apiClient.listPlotSizeRequests(activeActor).then((res) => {
+      if (active && res.ok && res.data) {
+        setPlotSizeRequests(res.data);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [apiClient, activeActor]);
+
+  const handleDecidePlotSizeRequest = async (reqId: string, decision: 'APPROVE' | 'REJECT') => {
+    const res = await apiClient.decidePlotSizeRequest(reqId, decision, activeActor);
+    if (res.ok && res.data) {
+      setPlotSizeRequests((prev) => prev.map((r) => (r.id === reqId ? res.data! : r)));
+      await loadAdminBackendData();
+      setStatusBanner(
+        decision === 'APPROVE'
+          ? `อนุมัติขนาดแปลงใหม่ของ "${res.data.plotName}" แล้ว — ทุกคนจะเห็นขนาดใหม่ทันที`
+          : `ปฏิเสธคำขอปรับขนาดแปลง "${res.data.plotName}" แล้ว (คงขนาดเดิมไว้)`
+      );
+    } else {
+      setStatusBanner(res.errorMessage || 'ไม่สามารถดำเนินการคำขอปรับขนาดแปลงได้');
+    }
+  };
 
   const isAdmin = activeActor.role === 'ADMIN';
   const isExecutiveOrAdmin = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role);
@@ -898,7 +927,12 @@ export default function AdminAuditDashboardPage() {
               }`}
             >
               <Layers className="h-4 w-4" />
-              <span>แปลงนา & คลังแฟ้ม ({plots.length})</span>
+              <span>
+                แปลงนา & คลังแฟ้ม ({plots.length})
+                {plotSizeRequests.filter((r) => r.status === 'PENDING').length > 0
+                  ? ` · รออนุมัติ ${plotSizeRequests.filter((r) => r.status === 'PENDING').length}`
+                  : ''}
+              </span>
             </button>
             <button
               type="button"
@@ -1073,6 +1107,70 @@ export default function AdminAuditDashboardPage() {
         {/* แท็บ 1: ตรวจสอบแปลงนา (เพิ่มแปลง / แก้ไขขนาด / ระดับสิทธิ์ / คลังแฟ้ม) */}
         {activeTab === 'PLOTS_AUDIT' && (
           <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-6 shadow-2xs space-y-4">
+            {plotSizeRequests.filter((r) => r.status === 'PENDING').length > 0 && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-heading text-sm font-bold text-amber-950">
+                    คำขอปรับขนาด/ขอบเขตแปลงรออนุมัติ ({plotSizeRequests.filter((r) => r.status === 'PENDING').length})
+                  </h3>
+                  <span className="text-[11px] font-semibold text-amber-900">
+                    ผู้อื่นจะยังเห็นขนาดเดิมจนกว่าจะกดอนุมัติ
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {plotSizeRequests
+                    .filter((r) => r.status === 'PENDING')
+                    .map((req) => {
+                      const currentPlot = plots.find((p) => p.id === req.plotId);
+                      return (
+                        <div
+                          key={req.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-white p-3 text-xs"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="font-bold text-stone-950">
+                              {req.plotName} • ผู้ขอ: {req.requestedBy}
+                            </div>
+                            <div className="text-stone-700">
+                              {currentPlot && (
+                                <span className="mr-2 text-stone-500">
+                                  เดิม: {currentPlot.rai} ไร่ {currentPlot.ngan} งาน {currentPlot.wah} ตร.ว. →
+                                </span>
+                              )}
+                              <strong className="text-emerald-900">
+                                ใหม่ที่ขอ: {req.rai} ไร่ {req.ngan} งาน {req.wah} ตร.ว.
+                              </strong>
+                            </div>
+                          </div>
+                          {isStaff && (
+                            <div className="flex items-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={() => void handleDecidePlotSizeRequest(req.id, 'APPROVE')}
+                                className="min-h-9 text-xs"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                                <span>อนุมัติให้แสดงผลใหม่</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void handleDecidePlotSizeRequest(req.id, 'REJECT')}
+                                className="min-h-9 border-rose-300 text-rose-700 hover:bg-rose-50 text-xs"
+                              >
+                                <XCircle className="h-3.5 w-3.5 mr-1" />
+                                <span>ไม่อนุมัติ</span>
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3">
               <div>
                 <h2 className="font-heading text-lg font-bold text-stone-950">

@@ -276,6 +276,27 @@ export interface QuickNote {
   updatedAt: string;
 }
 
+export interface PlotSizeRequest {
+  id: string;
+  plotId: string;
+  plotName: string;
+  requestedBy: string;
+  requestedByMemberId: string;
+  points: LatLngTuple[];
+  rai: number;
+  ngan: number;
+  wah: number;
+  decimalRai: number;
+  areaSqm: number;
+  lockFrameOnManualSize: boolean;
+  manualSizeNote: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  rejectionReason: string;
+  createdAt: string;
+}
+
 export interface IssueReplyComment {
   id: string;
   authorName: string;
@@ -2837,5 +2858,134 @@ export class ThungLomApiClient {
         body: payload.body,
       }),
     });
+  }
+
+  async listPlotSizeRequests(
+    actor: ActorContextLike,
+    statusFilter?: 'PENDING' | 'APPROVED' | 'REJECTED'
+  ): Promise<ApiResult<PlotSizeRequest[]>> {
+    const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+    const res = await this.requestJson<Record<string, unknown>[]>(`/api/v1/plot-size-requests${qs}`, {
+      headers: buildActorHeaders(actor),
+    });
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    return {
+      ...res,
+      data: res.data.map((r) => ({
+        id: String(r.id ?? ''),
+        plotId: String(r.plot_id ?? ''),
+        plotName: String(r.plot_name ?? ''),
+        requestedBy: String(r.requested_by ?? ''),
+        requestedByMemberId: String(r.requested_by_member_id ?? ''),
+        points: Array.isArray(r.points) ? (r.points as LatLngTuple[]) : [],
+        rai: Number(r.rai ?? 0),
+        ngan: Number(r.ngan ?? 0),
+        wah: Number(r.wah ?? 0),
+        decimalRai: Number(r.decimal_rai ?? 0),
+        areaSqm: Number(r.area_sqm ?? 0),
+        lockFrameOnManualSize: Boolean(r.lock_frame_on_manual_size),
+        manualSizeNote: String(r.manual_size_note ?? ''),
+        status: (String(r.status ?? 'PENDING') as PlotSizeRequest['status']),
+        reviewedBy: r.reviewed_by ? String(r.reviewed_by) : null,
+        reviewedAt: r.reviewed_at ? String(r.reviewed_at) : null,
+        rejectionReason: String(r.rejection_reason ?? ''),
+        createdAt: String(r.created_at ?? ''),
+      })),
+    };
+  }
+
+  async createPlotSizeRequest(
+    plotId: string,
+    payload: {
+      points?: LatLngTuple[];
+      rai: number;
+      ngan: number;
+      wah: number;
+      lockFrameOnManualSize: boolean;
+      manualSizeNote?: string;
+    },
+    actor: ActorContextLike
+  ): Promise<ApiResult<PlotSizeRequest>> {
+    const res = await this.requestJson<Record<string, unknown>>(
+      `/api/v1/plots/${encodeURIComponent(plotId)}/size-requests`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+        body: JSON.stringify({
+          points: payload.points,
+          rai: payload.rai,
+          ngan: payload.ngan,
+          wah: payload.wah,
+          lock_frame_on_manual_size: payload.lockFrameOnManualSize,
+          manual_size_note: payload.manualSizeNote ?? '',
+        }),
+      }
+    );
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    const r = res.data;
+    return {
+      ...res,
+      data: {
+        id: String(r.id ?? ''),
+        plotId: String(r.plot_id ?? ''),
+        plotName: String(r.plot_name ?? ''),
+        requestedBy: String(r.requested_by ?? ''),
+        requestedByMemberId: String(r.requested_by_member_id ?? ''),
+        points: Array.isArray(r.points) ? (r.points as LatLngTuple[]) : [],
+        rai: Number(r.rai ?? 0),
+        ngan: Number(r.ngan ?? 0),
+        wah: Number(r.wah ?? 0),
+        decimalRai: Number(r.decimal_rai ?? 0),
+        areaSqm: Number(r.area_sqm ?? 0),
+        lockFrameOnManualSize: Boolean(r.lock_frame_on_manual_size),
+        manualSizeNote: String(r.manual_size_note ?? ''),
+        status: (String(r.status ?? 'PENDING') as PlotSizeRequest['status']),
+        reviewedBy: r.reviewed_by ? String(r.reviewed_by) : null,
+        reviewedAt: r.reviewed_at ? String(r.reviewed_at) : null,
+        rejectionReason: String(r.rejection_reason ?? ''),
+        createdAt: String(r.created_at ?? ''),
+      },
+    };
+  }
+
+  async decidePlotSizeRequest(
+    reqId: string,
+    decision: 'APPROVE' | 'REJECT',
+    actor: ActorContextLike,
+    reason?: string
+  ): Promise<ApiResult<PlotSizeRequest>> {
+    const res = await this.requestJson<Record<string, unknown>>(
+      `/api/v1/plot-size-requests/${encodeURIComponent(reqId)}/decision`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+        body: JSON.stringify({ decision, reason: reason ?? '' }),
+      }
+    );
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    const r = res.data;
+    return {
+      ...res,
+      data: {
+        id: String(r.id ?? ''),
+        plotId: String(r.plot_id ?? ''),
+        plotName: String(r.plot_name ?? ''),
+        requestedBy: String(r.requested_by ?? ''),
+        requestedByMemberId: String(r.requested_by_member_id ?? ''),
+        points: Array.isArray(r.points) ? (r.points as LatLngTuple[]) : [],
+        rai: Number(r.rai ?? 0),
+        ngan: Number(r.ngan ?? 0),
+        wah: Number(r.wah ?? 0),
+        decimalRai: Number(r.decimal_rai ?? 0),
+        areaSqm: Number(r.area_sqm ?? 0),
+        lockFrameOnManualSize: Boolean(r.lock_frame_on_manual_size),
+        manualSizeNote: String(r.manual_size_note ?? ''),
+        status: (String(r.status ?? 'PENDING') as PlotSizeRequest['status']),
+        reviewedBy: r.reviewed_by ? String(r.reviewed_by) : null,
+        reviewedAt: r.reviewed_at ? String(r.reviewed_at) : null,
+        rejectionReason: String(r.rejection_reason ?? ''),
+        createdAt: String(r.created_at ?? ''),
+      },
+    };
   }
 }

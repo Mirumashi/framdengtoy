@@ -1148,6 +1148,30 @@ def init_db(db_path: Optional[Path] = None) -> Path:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS plot_size_requests (
+                id TEXT PRIMARY KEY,
+                plot_id TEXT NOT NULL REFERENCES plots(id) ON DELETE CASCADE,
+                plot_name TEXT NOT NULL,
+                requested_by TEXT NOT NULL,
+                requested_by_member_id TEXT NOT NULL,
+                points_json TEXT NOT NULL DEFAULT '[]',
+                rai INTEGER NOT NULL,
+                ngan INTEGER NOT NULL,
+                wah INTEGER NOT NULL,
+                decimal_rai REAL NOT NULL,
+                area_sqm REAL NOT NULL,
+                lock_frame_on_manual_size INTEGER NOT NULL DEFAULT 0,
+                manual_size_note TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                reviewed_by TEXT DEFAULT NULL,
+                reviewed_at TEXT DEFAULT NULL,
+                rejection_reason TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
 
         if conn.execute("SELECT COUNT(*) FROM plots").fetchone()[0] == 0:
             for item in SEED_PLOTS:
@@ -2720,3 +2744,92 @@ def delete_quick_note(note_id: str, db_path: Optional[Path] = None) -> bool:
     with get_conn(db_path) as conn:
         cur = conn.execute("DELETE FROM quick_notes WHERE id = ?", (note_id,))
         return cur.rowcount > 0
+
+
+def _row_to_plot_size_request(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "plot_id": row["plot_id"],
+        "plot_name": row["plot_name"],
+        "requested_by": row["requested_by"],
+        "requested_by_member_id": row["requested_by_member_id"],
+        "points": json.loads(row["points_json"] or "[]"),
+        "rai": row["rai"],
+        "ngan": row["ngan"],
+        "wah": row["wah"],
+        "decimal_rai": row["decimal_rai"],
+        "area_sqm": row["area_sqm"],
+        "lock_frame_on_manual_size": bool(row["lock_frame_on_manual_size"]),
+        "manual_size_note": row["manual_size_note"],
+        "status": row["status"],
+        "reviewed_by": row["reviewed_by"],
+        "reviewed_at": row["reviewed_at"],
+        "rejection_reason": row["rejection_reason"],
+        "created_at": row["created_at"],
+    }
+
+
+def list_plot_size_requests(
+    status_filter: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        if status_filter:
+            rows = conn.execute(
+                "SELECT * FROM plot_size_requests WHERE status = ? ORDER BY created_at DESC",
+                (status_filter,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM plot_size_requests ORDER BY created_at DESC").fetchall()
+        return [_row_to_plot_size_request(r) for r in rows]
+
+
+def get_plot_size_request(req_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM plot_size_requests WHERE id = ?", (req_id,)).fetchone()
+        return _row_to_plot_size_request(row) if row else None
+
+
+def insert_plot_size_request(record: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    now = _utc_now_iso()
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO plot_size_requests (
+                id, plot_id, plot_name, requested_by, requested_by_member_id,
+                points_json, rai, ngan, wah, decimal_rai, area_sqm,
+                lock_frame_on_manual_size, manual_size_note, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)
+            """,
+            (
+                record["id"],
+                record["plot_id"],
+                record["plot_name"],
+                record["requested_by"],
+                record["requested_by_member_id"],
+                json.dumps(record.get("points", [])),
+                record["rai"],
+                record["ngan"],
+                record["wah"],
+                record["decimal_rai"],
+                record["area_sqm"],
+                1 if record.get("lock_frame_on_manual_size") else 0,
+                record.get("manual_size_note", ""),
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM plot_size_requests WHERE id = ?", (record["id"],)).fetchone()
+        return _row_to_plot_size_request(row)
+
+
+def update_plot_size_request(req_id: str, updates: Dict[str, Any], db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    allowed = {"status", "reviewed_by", "reviewed_at", "rejection_reason"}
+    fields = {k: v for k, v in updates.items() if k in allowed}
+    if not fields:
+        return get_plot_size_request(req_id, db_path=db_path)
+    set_clause = ", ".join(f"{k} = ?" for k in fields)
+    values = list(fields.values()) + [req_id]
+    with get_conn(db_path) as conn:
+        conn.execute(f"UPDATE plot_size_requests SET {set_clause} WHERE id = ?", values)
+        row = conn.execute("SELECT * FROM plot_size_requests WHERE id = ?", (req_id,)).fetchone()
+        return _row_to_plot_size_request(row) if row else None
