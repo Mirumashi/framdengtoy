@@ -979,62 +979,53 @@ export default function FarmingChecklistsPage() {
                   <span>ปฏิทิน</span>
                 </button>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {Boolean(activeActor.memberId) && (
                   <>
                     <Button
                       type="button"
-                      variant="outline"
-                      onClick={() => setIsCreateFolderOpen(true)}
-                      className="min-h-11 whitespace-nowrap rounded-lg px-3 text-sm"
+                      onClick={() => {
+                        setViewMode('FOLDERS');
+                        setNewNoteTargetFolderId('');
+                        setIsInboxFormOpen((prev) => !prev);
+                      }}
+                      className="min-h-10 whitespace-nowrap rounded-lg px-3.5 text-sm font-bold"
                     >
-                      <FolderPlus className="h-4 w-4 sm:mr-1" />
-                      <span className="hidden sm:inline">สร้างแฟ้มใหม่</span>
+                      <Plus className="h-4 w-4 sm:mr-1" />
+                      <span>จดบันทึกใหม่</span>
                     </Button>
                     <Button
                       type="button"
                       variant="outline"
-                      title="ส่งแจ้งเตือนบนคอม/มือถือ หรืออีเมล"
-                      aria-label="ส่งแจ้งเตือนบนคอม/มือถือ หรืออีเมล"
-                      onClick={() => setAlertModalOpen(true)}
-                      className="min-h-11 whitespace-nowrap rounded-lg px-3 text-sm"
+                      onClick={() => setIsCreateFolderOpen(true)}
+                      className="min-h-10 whitespace-nowrap rounded-lg px-3 text-sm"
                     >
-                      <Bell className="h-4 w-4 sm:mr-1" />
-                      <span className="hidden md:inline">แจ้งเตือน</span>
+                      <FolderPlus className="h-4 w-4 sm:mr-1" />
+                      <span>สร้างแฟ้ม</span>
                     </Button>
                   </>
-                )}
-                {searchablePlots.some((plot) => canManagePlot(activeActor, plot)) && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    title="เพิ่มบันทึกด่วนในแปลงแรกที่แสดง"
-                    aria-label="เพิ่มบันทึกด่วนในแปลงแรกที่แสดง"
-                    onClick={() => {
-                      const plot = searchablePlots.find((item) => canManagePlot(activeActor, item));
-                      if (!plot) return;
-                      setOpenFolderPlots((previous) => ({ ...previous, [plot.id]: true }));
-                      setOpenAddPlotId(plot.id);
-                      setQuickAddScrollPlotId(plot.id);
-                    }}
-                    className="min-h-11 whitespace-nowrap rounded-lg px-3.5 text-sm border-emerald-700 text-emerald-900 hover:bg-emerald-50"
-                  >
-                    <Plus className="h-4 w-4 sm:mr-1" />
-                    <span>เพิ่มบันทึกด่วน</span>
-                  </Button>
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant="outline"
                       aria-label="จัดการแฟ้มและทางลัด"
-                      className="min-h-11 min-w-11 rounded-lg px-2.5 sm:px-3"
+                      className="min-h-10 min-w-10 rounded-lg px-2.5 sm:px-3"
                     >
                       <MoreHorizontal className="h-4 w-4 sm:mr-1.5" aria-hidden="true" />
                       <span className="hidden sm:inline">เพิ่มเติม</span>
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-56">
+                    {Boolean(activeActor.memberId) && (
+                      <>
+                        <DropdownMenuItem onClick={() => setAlertModalOpen(true)}>
+                          <Bell className="h-4 w-4 text-stone-600" />
+                          <span>ส่งแจ้งเตือน (คอม/มือถือ/เมล)</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                      </>
+                    )}
                     {viewMode === 'FOLDERS' && (
                       <>
                         <DropdownMenuItem
@@ -1215,24 +1206,6 @@ export default function FarmingChecklistsPage() {
                   <Star className={`h-3.5 w-3.5 ${starredOnly ? 'fill-amber-500 text-amber-600' : 'text-stone-500'}`} />
                   <span>ติดดาว ({starredPlotIds.length})</span>
                 </button>
-                {Boolean(activeActor.memberId) && (
-                  <button
-                    type="button"
-                    onClick={() => setShowArchivedModal(true)}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 hover:bg-stone-100"
-                  >
-                    <Archive className="h-3.5 w-3.5 text-stone-600" />
-                    <span>คลังแฟ้ม ({archivedPlots.length})</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowHiddenModal(true)}
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 hover:bg-stone-100"
-                >
-                  <EyeOff className="h-3.5 w-3.5 text-stone-600" />
-                  <span>แฟ้มที่ซ่อน ({hiddenPlotIds.length})</span>
-                </button>
               </div>
               <div className="flex items-center justify-between gap-3 text-sm">
                 <span className="font-semibold text-stone-700">
@@ -1285,11 +1258,11 @@ export default function FarmingChecklistsPage() {
             onNotify={setStatusBanner}
           />
         ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-          {/* ฝั่งซ้าย 8 คอลัมน์: โน้ตนอกแฟ้ม + แฟ้มอิสระ + แฟ้มแปลงนา */}
-          <div className="lg:col-span-8 xl:col-span-9 space-y-4">
-            {/* 1. หน้าโน้ตบันทึกนอกแฟ้ม (Inbox Notes — ลากไปวางในแฟ้มหรือกดย้ายได้) */}
-            {Boolean(activeActor.memberId) && (
+        <div className={incomingShareRequests.length > 0 ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 items-start' : 'space-y-4'}>
+          {/* พื้นที่หลัก: เต็มความกว้างอัตโนมัติเมื่อไม่มีคำขอแชร์ค้าง */}
+          <div className={incomingShareRequests.length > 0 ? 'lg:col-span-8 xl:col-span-9 space-y-4' : 'space-y-4'}>
+            {/* 1. หน้าโน้ตบันทึกนอกแฟ้ม (แสดงเต็มเมื่อมีโน้ตหรือเปิดฟอร์มจดโน้ต; ถ้ายุบไว้จะเป็นแถบเล็กกะทัดรัด) */}
+            {Boolean(activeActor.memberId) && (isInboxFormOpen || quickNotes.filter((n) => !n.folderId).length > 0) && (
               <section
                 onDragOver={(e) => {
                   if (!draggedNoteId) return;
@@ -1331,10 +1304,10 @@ export default function FarmingChecklistsPage() {
                         setNewNoteTargetFolderId('');
                         setIsInboxFormOpen((prev) => !prev);
                       }}
-                      className="min-h-10 rounded-lg text-xs"
+                      className="min-h-9 rounded-lg text-xs"
                     >
                       <Plus className="h-3.5 w-3.5 mr-1" />
-                      <span>จดโน้ตนอกแฟ้ม</span>
+                      <span>{isInboxFormOpen ? 'ปิดฟอร์ม' : 'จดโน้ตเพิ่ม'}</span>
                     </Button>
                   </div>
                 </div>
@@ -2572,9 +2545,9 @@ export default function FarmingChecklistsPage() {
             })}
           </div>
 
-          {/* ฝั่งขวา 4 คอลัมน์: คำขอแชร์บันทึก + คำอธิบายสิทธิ์ 3 ระดับ + ภาพ 4 ระยะ + คลังความรู้ */}
-          <aside className="space-y-6 lg:col-span-4 xl:col-span-3">
-            {Boolean(activeActor.memberId) && (
+          {/* ฝั่งขวา: แสดงเฉพาะเมื่อมีคำขอแชร์เข้ามา หรือให้ดูคำอธิบายสิทธิ์แบบกะทัดรัดด้านล่าง */}
+          <aside className={incomingShareRequests.length > 0 ? 'space-y-4 lg:col-span-4 xl:col-span-3' : 'pt-1'}>
+            {Boolean(activeActor.memberId) && incomingShareRequests.length > 0 && (
               <section className="rounded-xl border border-stone-200 bg-white p-4 shadow-2xs space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="flex items-center gap-1.5 font-heading text-sm font-bold text-stone-950">
@@ -2585,12 +2558,7 @@ export default function FarmingChecklistsPage() {
                     {incomingShareRequests.filter((item) => item.status === 'PENDING').length} รอยืนยัน
                   </span>
                 </div>
-                {incomingShareRequests.length === 0 ? (
-                  <p className="text-xs text-stone-600">
-                    ยังไม่มีคำขอแชร์บันทึกจากสมาชิกรายอื่น
-                  </p>
-                ) : (
-                  <div className="space-y-2.5">
+                <div className="space-y-2.5">
                     {incomingShareRequests.map((req) => (
                       <div
                         key={req.id}
@@ -2644,7 +2612,6 @@ export default function FarmingChecklistsPage() {
                       </div>
                     ))}
                   </div>
-                )}
               </section>
             )}
 
