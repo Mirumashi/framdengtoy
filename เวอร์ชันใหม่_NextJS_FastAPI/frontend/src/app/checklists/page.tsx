@@ -40,6 +40,7 @@ import {
   X,
 } from 'lucide-react';
 import AppShell from '../../components/AppShell';
+import ChecklistBoardView from '../../components/ChecklistBoardView';
 import ChecklistCalendarView from '../../components/ChecklistCalendarView';
 import { Input, Textarea, FieldLabel } from '../../components/ui/form-controls';
 import { Button } from '../../components/ui/button';
@@ -195,7 +196,7 @@ export default function FarmingChecklistsPage() {
   // สถานะเปิด-ปิดแฟ้มแปลงนา (Accordion Folder) และติดดาวแฟ้มแปลง
   const [openFolderPlots, setOpenFolderPlots] = useState<Record<string, boolean>>({});
   const prefersReducedMotion = useReducedMotion();
-  const [viewMode, setViewMode] = useState<'FOLDERS' | 'CALENDAR'>('FOLDERS');
+  const [viewMode, setViewMode] = useState<'FOLDERS' | 'BOARD' | 'CALENDAR'>('FOLDERS');
   const [confirmDeletePlot, setConfirmDeletePlot] = useState<FarmPlot | null>(null);
   const [isDeletingPlot, setIsDeletingPlot] = useState<boolean>(false);
   const canDeletePlotPerm = activeActor.role === 'ADMIN';
@@ -857,6 +858,19 @@ export default function FarmingChecklistsPage() {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={viewMode === 'BOARD'}
+                  onClick={() => setViewMode('BOARD')}
+                  className={`inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-md px-3 py-1 transition ${
+                    viewMode === 'BOARD'
+                      ? 'bg-emerald-900 text-white shadow-sm'
+                      : 'text-stone-700 hover:bg-white'
+                  }`}
+                >
+                  <StickyNote className="h-3.5 w-3.5" />
+                  <span>กระดาน</span>
+                </button>
+                <button
+                  type="button"
                   aria-pressed={viewMode === 'CALENDAR'}
                   onClick={() => setViewMode('CALENDAR')}
                   className={`inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-md px-3 py-1 transition ${
@@ -1155,6 +1169,23 @@ export default function FarmingChecklistsPage() {
             activityLogs={activityLogs}
             onToggleLogDone={handleToggleLogDone}
             onAddActivityLog={handleAddActivityLog}
+            onNotify={setStatusBanner}
+          />
+        ) : viewMode === 'BOARD' ? (
+          <ChecklistBoardView
+            activeActor={activeActor}
+            plots={plots}
+            activityLogs={activityLogs}
+            noteFolders={noteFolders}
+            quickNotes={quickNotes}
+            onToggleLogDone={handleToggleLogDone}
+            onToggleQuickNoteDone={handleToggleQuickNoteDone}
+            onMoveQuickNote={handleMoveQuickNote}
+            onOpenCreateFolder={() => setIsCreateFolderOpen(true)}
+            onOpenCreateNote={() => {
+              setViewMode('FOLDERS');
+              setIsInboxFormOpen(true);
+            }}
             onNotify={setStatusBanner}
           />
         ) : (
@@ -2436,96 +2467,6 @@ export default function FarmingChecklistsPage() {
               </div>
             </details>
 
-            <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-3">
-              <h2 className="font-heading text-base font-bold text-stone-950">
-                ภาพถ่ายหลักฐาน 4 ระยะสำคัญ
-              </h2>
-              <div className="grid grid-cols-2 gap-2.5">
-                {Object.entries(STAGE_SAMPLE_PHOTOS).map(([key, item]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() =>
-                      setLightboxPhoto({
-                        url: item.url,
-                        title: item.label,
-                        meta: 'ภาพมาตรฐานประกอบการบันทึกกิจกรรมการทำนา บ้านทุ่งล้อม ม.9',
-                      })
-                    }
-                    className="overflow-hidden rounded-lg border border-stone-200 bg-stone-50 text-left hover:border-emerald-700"
-                  >
-                    <img
-                      src={item.url}
-                      alt={item.label}
-                      className="aspect-[16/10] w-full bg-stone-100 object-contain"
-                    />
-                    <div className="px-2 py-1.5 text-xs font-bold text-stone-900">
-                      {item.label}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
-
-            <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-4">
-              <h2 className="flex items-center gap-2 font-heading text-base font-bold text-stone-950">
-                <BookOpen className="h-5 w-5 text-emerald-800" />
-                <span>คลังความรู้การทำนา</span>
-              </h2>
-
-              <form onSubmit={onSubmitKnowledgePost} className="space-y-2.5 text-sm">
-                <Input
-                  type="text"
-                  required
-                  value={newPostTopic}
-                  onChange={(e) => setNewPostTopic(e.target.value)}
-                  placeholder="หัวข้อเทคนิคการทำนา..."
-                  className="w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm focus:bg-white"
-                />
-                <Textarea
-                  rows={2}
-                  required
-                  value={newPostContent}
-                  onChange={(e) => setNewPostContent(e.target.value)}
-                  placeholder="แบ่งปันเคล็ดลับดูแลแปลงนา..."
-                  className="w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm focus:bg-white"
-                />
-                <Button
-                  type="submit"
-                  className="w-full min-h-0 rounded-xl text-sm"
-                >
-                  บันทึกความรู้
-                </Button>
-              </form>
-
-              <div className="space-y-3">
-                {knowledgePosts.map((post) => (
-                  <article
-                    key={post.id}
-                    className="rounded-xl border border-stone-200 bg-stone-50 p-3.5 space-y-1.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-sm font-bold text-stone-950">{post.topic}</h3>
-                      {canDeleteKnowledgePost(post) && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteKnowledgePost(post)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          <span>ลบ</span>
-                        </button>
-                      )}
-                    </div>
-                    <p className="text-xs leading-relaxed text-stone-700">{post.content}</p>
-                    <div className="flex items-center justify-between text-[11px] text-stone-500">
-                      <span>{post.author}</span>
-                      <span className="font-mono">{post.date}</span>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </section>
           </aside>
         </div>
         )}

@@ -291,39 +291,113 @@ export default function ChecklistCalendarView({
 
   const fetchCalendarWeather = useCallback(async (manual = false) => {
     setIsLoadingWeather(true);
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${THUNGLOM_COORDS.lat}&longitude=${THUNGLOM_COORDS.lng}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=Asia%2FBangkok&forecast_days=16`;
+    const year = currentMonth.getFullYear();
+    const monthIdx = currentMonth.getMonth();
+    const monthStart = toIsoDateLocal(new Date(year, monthIdx, 1));
+    const daysInMon = new Date(year, monthIdx + 1, 0).getDate();
+    const monthEnd = toIsoDateLocal(new Date(year, monthIdx, daysInMon));
+
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 7000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 8000);
     try {
-      const res = await fetch(url, { signal: controller.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as OpenMeteoDailyPayload;
-      const daily = data.daily;
-      if (!daily || !Array.isArray(daily.time)) {
-        throw new Error('Malformed Open-Meteo payload');
+      const nextMap: Record<string, DailyWeatherInfo> = { ...buildFallbackWeatherMap() };
+
+      // 1. เติมค่าประเมินตามฤดูกาลภาคเหนือ (สำหรับวันในเดือนที่เกินระยะพยากรณ์ 16 วัน)
+      const isRainySeason = monthIdx >= 4 && monthIdx <= 9; // พ.ค. - ต.ค.
+      for (let d = 1; d <= daysInMon; d++) {
+        const dateStr = `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        if (!nextMap[dateStr]) {
+          const mod = (d * 7 + monthIdx * 3) % 10;
+          const precip = isRainySeason ? (mod >= 5 ? (mod === 9 ? 18 : 6.5) : 0) : (mod === 9 ? 3.5 : 0);
+          const code = precip >= 15 ? 81 : precip > 0 ? 61 : isRainySeason ? 2 : 0;
+          const tMax = monthIdx >= 2 && monthIdx <= 4 ? 36 : isRainySeason ? 32 : 30;
+          const tMin = monthIdx >= 10 || monthIdx <= 1 ? 18 : 24;
+          const meta = classifyWmoWeather(code, precip, precip > 0 ? 65 : 15, tMax);
+          nextMap[dateStr] = {
+            date: dateStr,
+            weatherCode: code,
+            tempMax: tMax,
+            tempMin: tMin,
+            precipitationSum: precip,
+            precipProbMax: precip > 0 ? 65 : 15,
+            ...meta,
+          };
+        }
       }
-      const nextMap: Record<string, DailyWeatherInfo> = {};
-      daily.time.forEach((dateStr, idx) => {
-        const code = daily.weather_code?.[idx] ?? 2;
-        const precip = daily.precipitation_sum?.[idx] ?? 0;
-        const prob = daily.precipitation_probability_max?.[idx] ?? 0;
-        const tMax = daily.temperature_2m_max?.[idx] ?? 32;
-        const tMin = daily.temperature_2m_min?.[idx] ?? 23;
-        const meta = classifyWmoWeather(code, precip, prob, tMax);
-        nextMap[dateStr] = {
-          date: dateStr,
-          weatherCode: code,
-          tempMax: tMax,
-          tempMin: tMin,
-          precipitationSum: precip,
-          precipProbMax: prob,
-          ...meta,
-        };
-      });
+
+      // 2. ดึงข้อมูลย้อนหลังจริงของเดือนที่เปิดดู (Open-Meteo Archive)
+      let gotLive = false;
+      if (monthStart < todayIso) {
+        const yesterdayDate = new Date();
+        yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+        const yesterdayIso = toIsoDateLocal(yesterdayDate);
+        const archiveEnd = monthEnd < yesterdayIso ? monthEnd : yesterdayIso;
+        if (monthStart <= archiveEnd) {
+          const archUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${THUNGLOM_COORDS.lat}&longitude=${THUNGLOM_COORDS.lng}&start_date=${monthStart}&end_date=${archiveEnd}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=Asia%2FBangkok`;
+          const archRes = await fetch(archUrl, { signal: controller.signal }).catch(() => null);
+          if (archRes && archRes.ok) {
+            const archData = (await archRes.json()) as OpenMeteoDailyPayload;
+            const dly = archData.daily;
+            if (dly && Array.isArray(dly.time)) {
+              gotLive = true;
+              dly.time.forEach((dateStr, idx) => {
+                const code = dly.weather_code?.[idx] ?? 2;
+                const precip = dly.precipitation_sum?.[idx] ?? 0;
+                const tMax = dly.temperature_2m_max?.[idx] ?? 32;
+                const tMin = dly.temperature_2m_min?.[idx] ?? 23;
+                const prob = precip > 0 ? 85 : 10;
+                const meta = classifyWmoWeather(code, precip, prob, tMax);
+                nextMap[dateStr] = {
+                  date: dateStr,
+                  weatherCode: code,
+                  tempMax: tMax,
+                  tempMin: tMin,
+                  precipitationSum: precip,
+                  precipProbMax: prob,
+                  ...meta,
+                };
+              });
+            }
+          }
+        }
+      }
+
+      // 3. ดึงพยากรณ์ล่าสุด + ย้อนหลัง 31 วัน (Open-Meteo Forecast)
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${THUNGLOM_COORDS.lat}&longitude=${THUNGLOM_COORDS.lng}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=Asia%2FBangkok&past_days=31&forecast_days=16`;
+      const res = await fetch(url, { signal: controller.signal }).catch(() => null);
+      if (res && res.ok) {
+        const data = (await res.json()) as OpenMeteoDailyPayload;
+        const daily = data.daily;
+        if (daily && Array.isArray(daily.time)) {
+          gotLive = true;
+          daily.time.forEach((dateStr, idx) => {
+            const code = daily.weather_code?.[idx] ?? 2;
+            const precip = daily.precipitation_sum?.[idx] ?? 0;
+            const prob = daily.precipitation_probability_max?.[idx] ?? 0;
+            const tMax = daily.temperature_2m_max?.[idx] ?? 32;
+            const tMin = daily.temperature_2m_min?.[idx] ?? 23;
+            const meta = classifyWmoWeather(code, precip, prob, tMax);
+            nextMap[dateStr] = {
+              date: dateStr,
+              weatherCode: code,
+              tempMax: tMax,
+              tempMin: tMin,
+              precipitationSum: precip,
+              precipProbMax: prob,
+              ...meta,
+            };
+          });
+        }
+      }
+
       setWeatherByDate(nextMap);
-      setWeatherSource('LIVE');
+      setWeatherSource(gotLive ? 'LIVE' : 'FALLBACK');
       if (manual) {
-        onNotify('อัปเดตชั้นข้อมูลฝนตก-ฝนแล้งบนปฏิทินจาก Open-Meteo เรียบร้อยแล้ว');
+        onNotify(
+          gotLive
+            ? 'อัปเดตสถานะฝนตกประจำเดือนจาก Open-Meteo เรียบร้อยแล้ว'
+            : 'ไม่สามารถเชื่อมต่อ Open-Meteo ได้ ใช้ข้อมูลประเมินฤดูกาลบ้านทุ่งล้อม ม.9 แทน'
+        );
       }
     } catch {
       setWeatherByDate(buildFallbackWeatherMap());
@@ -335,13 +409,43 @@ export default function ChecklistCalendarView({
       window.clearTimeout(timeoutId);
       setIsLoadingWeather(false);
     }
-  }, [onNotify]);
+  }, [currentMonth, todayIso, onNotify]);
 
   useEffect(() => {
-    if (showWeatherLayer && weatherSource === 'FALLBACK') {
+    if (showWeatherLayer) {
       void fetchCalendarWeather(false);
     }
-  }, [showWeatherLayer, weatherSource, fetchCalendarWeather]);
+  }, [showWeatherLayer, currentMonth, fetchCalendarWeather]);
+
+  const monthlyRainStats = useMemo(() => {
+    const year = currentMonth.getFullYear();
+    const monthIdx = currentMonth.getMonth();
+    const daysInMon = new Date(year, monthIdx + 1, 0).getDate();
+    let rainyDays = 0;
+    let heavyRainDays = 0;
+    let droughtDays = 0;
+    let totalRainMm = 0;
+    for (let d = 1; d <= daysInMon; d++) {
+      const dateStr = `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const info = weatherByDate[dateStr];
+      if (!info) continue;
+      totalRainMm += info.precipitationSum || 0;
+      if (info.riskTag === 'HEAVY_RAIN') {
+        heavyRainDays += 1;
+        rainyDays += 1;
+      } else if (info.riskTag === 'RAIN') {
+        rainyDays += 1;
+      } else if (info.riskTag === 'DROUGHT_RISK') {
+        droughtDays += 1;
+      }
+    }
+    return {
+      rainyDays,
+      heavyRainDays,
+      droughtDays,
+      totalRainMm: Number(totalRainMm.toFixed(1)),
+    };
+  }, [currentMonth, weatherByDate]);
 
   // Visible logs filtered by permission + scope ("ของฉัน" | "กลุ่ม")
   const scopedLogs = useMemo(() => {
@@ -609,6 +713,25 @@ export default function ChecklistCalendarView({
             </button>
           </div>
         </div>
+
+        {/* สรุปสถานะฝนตกประจำเดือนที่เปิดดู */}
+        {showWeatherLayer && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-3 font-semibold text-stone-800">
+              <span className="inline-flex items-center gap-1 text-sky-900 font-bold">
+                <Droplets className="h-3.5 w-3.5 text-sky-700" />
+                <span>สรุปฝนเดือน{THAI_MONTHS[currentMonth.getMonth()]}:</span>
+              </span>
+              <span>ฝนตก <strong className="text-sky-800">{monthlyRainStats.rainyDays}</strong> วัน</span>
+              <span>ฝนหนัก <strong className="text-indigo-800">{monthlyRainStats.heavyRainDays}</strong> วัน</span>
+              <span>อากาศร้อน/แห้ง <strong className="text-amber-800">{monthlyRainStats.droughtDays}</strong> วัน</span>
+              <span>น้ำฝนรวม <strong className="text-sky-900">{monthlyRainStats.totalRainMm} มม.</strong></span>
+            </div>
+            <span className="text-[11px] font-medium text-sky-800">
+              {weatherSource === 'LIVE' ? 'ข้อมูลจริง + พยากรณ์ Open-Meteo' : 'ค่าประเมินตามฤดูกาล'}
+            </span>
+          </div>
+        )}
 
         {/* ตารางปฏิทินรายเดือน + แผงรายละเอียดวันที่เลือก */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 items-start">

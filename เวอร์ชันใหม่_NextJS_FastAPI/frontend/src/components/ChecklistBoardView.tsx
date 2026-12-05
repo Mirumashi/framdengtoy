@@ -1,0 +1,671 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Camera,
+  CheckSquare,
+  Folder,
+  FolderPlus,
+  GitBranch,
+  LayoutGrid,
+  Link2,
+  Plus,
+  Square,
+  StickyNote,
+  Trash2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { Button } from './ui/button';
+import { Input } from './ui/form-controls';
+import {
+  ActorContextLike,
+  CanonicalVisibilityMode,
+  FarmPlot,
+  FarmingActivityLog,
+  HISTORY_VISIBILITY_META,
+  NoteFolder,
+  QuickNote,
+  canManagePlot,
+} from '../types/thunglom';
+
+interface CardPosition {
+  x: number;
+  y: number;
+}
+
+interface BoardConnection {
+  id: string;
+  fromId: string;
+  toId: string;
+}
+
+interface BoardPhotoCard {
+  id: string;
+  title: string;
+  imageUrl: string;
+  note: string;
+}
+
+interface BoardNode {
+  id: string;
+  kind: 'NOTE' | 'LOG' | 'CUSTOM_FOLDER' | 'PLOT_FOLDER' | 'PHOTO';
+  title: string;
+  subtitle: string;
+  done?: boolean;
+  color: string;
+  imageUrl?: string;
+  folderId?: string;
+  rawNote?: QuickNote;
+  rawLog?: FarmingActivityLog;
+  rawFolder?: NoteFolder;
+  rawPlot?: FarmPlot;
+  rawPhoto?: BoardPhotoCard;
+}
+
+export interface ChecklistBoardViewProps {
+  activeActor: ActorContextLike;
+  plots: FarmPlot[];
+  activityLogs: FarmingActivityLog[];
+  noteFolders: NoteFolder[];
+  quickNotes: QuickNote[];
+  onToggleLogDone: (logId: string) => void;
+  onToggleQuickNoteDone: (note: QuickNote) => void;
+  onMoveQuickNote: (noteId: string, targetFolderId: string) => Promise<void> | void;
+  onOpenCreateFolder: () => void;
+  onOpenCreateNote: () => void;
+  onNotify: (msg: string) => void;
+}
+
+const CARD_WIDTH = 248;
+const CARD_HEIGHT_EST = 112;
+
+export default function ChecklistBoardView({
+  activeActor,
+  plots,
+  activityLogs,
+  noteFolders,
+  quickNotes,
+  onToggleLogDone,
+  onToggleQuickNoteDone,
+  onMoveQuickNote,
+  onOpenCreateFolder,
+  onOpenCreateNote,
+  onNotify,
+}: ChecklistBoardViewProps) {
+  const actorKey = activeActor.memberId || activeActor.userId || 'guest';
+  const layoutStorageKey = `thunglom_miro_layout_v1_${actorKey}`;
+  const linksStorageKey = `thunglom_miro_links_v1_${actorKey}`;
+  const photosStorageKey = `thunglom_miro_photos_v1_${actorKey}`;
+
+  const [positions, setPositions] = useState<Record<string, CardPosition>>({});
+  const [connections, setConnections] = useState<BoardConnection[]>([]);
+  const [photoCards, setPhotoCards] = useState<BoardPhotoCard[]>([]);
+  const [hydrated, setHydrated] = useState(false);
+
+  const [zoom, setZoom] = useState<number>(1);
+  const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const dragStateRef = useRef<{
+    id: string;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  const [photoTitleInput, setPhotoTitleInput] = useState('');
+  const [showPhotoModal, setShowPhotoModal] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    try {
+      const rawPos = window.localStorage.getItem(layoutStorageKey);
+      if (rawPos) setPositions(JSON.parse(rawPos));
+      const rawLinks = window.localStorage.getItem(linksStorageKey);
+      if (rawLinks) setConnections(JSON.parse(rawLinks));
+      const rawPhotos = window.localStorage.getItem(photosStorageKey);
+      if (rawPhotos) setPhotoCards(JSON.parse(rawPhotos));
+    } catch {
+      // ignore storage errors
+    } finally {
+      setHydrated(true);
+    }
+  }, [layoutStorageKey, linksStorageKey, photosStorageKey]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(layoutStorageKey, JSON.stringify(positions));
+    } catch {
+      // ignore
+    }
+  }, [positions, hydrated, layoutStorageKey]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(linksStorageKey, JSON.stringify(connections));
+    } catch {
+      // ignore
+    }
+  }, [connections, hydrated, linksStorageKey]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(photosStorageKey, JSON.stringify(photoCards));
+    } catch {
+      // ignore
+    }
+  }, [photoCards, hydrated, photosStorageKey]);
+
+  const nodes = useMemo<BoardNode[]>(() => {
+    const list: BoardNode[] = [];
+    quickNotes.forEach((n) => {
+      list.push({
+        id: `note:${n.id}`,
+        kind: 'NOTE',
+        title: n.title,
+        subtitle: n.note || `${n.ownerName} • ${HISTORY_VISIBILITY_META[n.visibilityMode].shortLabel}`,
+        done: n.isDone,
+        color: '#f59e0b',
+        folderId: n.folderId,
+        rawNote: n,
+      });
+    });
+    noteFolders.forEach((f) => {
+      list.push({
+        id: `cfolder:${f.id}`,
+        kind: 'CUSTOM_FOLDER',
+        title: f.name,
+        subtitle: `แฟ้มอิสระ • ${HISTORY_VISIBILITY_META[f.visibilityMode].shortLabel}`,
+        color: f.color || '#1b5e20',
+        rawFolder: f,
+      });
+    });
+    plots.slice(0, 6).forEach((p) => {
+      list.push({
+        id: `pfolder:${p.id}`,
+        kind: 'PLOT_FOLDER',
+        title: p.name,
+        subtitle: `แฟ้มแปลงนา • ${p.ownerName}`,
+        color: p.color || '#166534',
+        rawPlot: p,
+      });
+    });
+    activityLogs.slice(0, 10).forEach((l) => {
+      const plotName = plots.find((p) => p.id === l.plotId)?.name ?? 'แปลงนา';
+      list.push({
+        id: `log:${l.id}`,
+        kind: 'LOG',
+        title: l.title,
+        subtitle: `${plotName} • ${l.stage} (${l.date})`,
+        done: l.done,
+        color: l.done ? '#15803d' : '#0284c7',
+        imageUrl: l.photoUrl || undefined,
+        rawLog: l,
+      });
+    });
+    photoCards.forEach((ph) => {
+      list.push({
+        id: `photo:${ph.id}`,
+        kind: 'PHOTO',
+        title: ph.title,
+        subtitle: ph.note || 'ภาพถ่ายบนกระดาน',
+        color: '#7c3aed',
+        imageUrl: ph.imageUrl,
+        rawPhoto: ph,
+      });
+    });
+    return list;
+  }, [quickNotes, noteFolders, plots, activityLogs, photoCards]);
+
+  // คำนวณตำแหน่งเริ่มต้นอัตโนมัติสำหรับการ์ดใหม่ที่ยังไม่มีพิกัด
+  const resolvedPositions = useMemo(() => {
+    const map: Record<string, CardPosition> = { ...positions };
+    const colOffsets: Record<BoardNode['kind'], number> = {
+      NOTE: 0,
+      CUSTOM_FOLDER: 0,
+      PLOT_FOLDER: 0,
+      LOG: 0,
+      PHOTO: 0,
+    };
+    const colX: Record<BoardNode['kind'], number> = {
+      NOTE: 24,
+      CUSTOM_FOLDER: 304,
+      PLOT_FOLDER: 304,
+      LOG: 584,
+      PHOTO: 864,
+    };
+    nodes.forEach((node) => {
+      if (!map[node.id]) {
+        const colKey = node.kind === 'PLOT_FOLDER' ? 'CUSTOM_FOLDER' : node.kind;
+        const rowIdx = colOffsets[colKey]++;
+        map[node.id] = {
+          x: colX[colKey],
+          y: 24 + rowIdx * 144,
+        };
+      }
+    });
+    return map;
+  }, [nodes, positions]);
+
+  const handleAutoArrange = () => {
+    const next: Record<string, CardPosition> = {};
+    const counts = { col0: 0, col1: 0, col2: 0, col3: 0 };
+    nodes.forEach((node) => {
+      if (node.kind === 'NOTE') {
+        next[node.id] = { x: 24, y: 24 + counts.col0++ * 140 };
+      } else if (node.kind === 'CUSTOM_FOLDER' || node.kind === 'PLOT_FOLDER') {
+        next[node.id] = { x: 304, y: 24 + counts.col1++ * 140 };
+      } else if (node.kind === 'LOG') {
+        next[node.id] = { x: 584, y: 24 + counts.col2++ * 140 };
+      } else {
+        next[node.id] = { x: 864, y: 24 + counts.col3++ * 180 };
+      }
+    });
+    setPositions(next);
+    onNotify('จัดเรียงการ์ดบนกระดานใหม่อัตโนมัติแล้ว');
+  };
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const ds = dragStateRef.current;
+      if (!ds) return;
+      const dx = (e.clientX - ds.startClientX) / zoom;
+      const dy = (e.clientY - ds.startClientY) / zoom;
+      setPositions((prev) => ({
+        ...prev,
+        [ds.id]: {
+          x: Math.max(8, Math.round(ds.origX + dx)),
+          y: Math.max(8, Math.round(ds.origY + dy)),
+        },
+      }));
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      const ds = dragStateRef.current;
+      if (!ds) return;
+      dragStateRef.current = null;
+      setDraggingId(null);
+
+      // ถ้ายกโน้ตไปวางทับบนการ์ดแฟ้ม ให้ย้ายโน้ตเข้าแฟ้มนั้นทันที
+      if (ds.id.startsWith('note:')) {
+        const noteId = ds.id.replace('note:', '');
+        const dx = (e.clientX - ds.startClientX) / zoom;
+        const dy = (e.clientY - ds.startClientY) / zoom;
+        const dropX = Math.max(8, ds.origX + dx) + CARD_WIDTH / 2;
+        const dropY = Math.max(8, ds.origY + dy) + CARD_HEIGHT_EST / 2;
+
+        const targetFolder = nodes.find((n) => {
+          if (n.kind !== 'CUSTOM_FOLDER' && n.kind !== 'PLOT_FOLDER') return false;
+          const pos = resolvedPositions[n.id];
+          if (!pos) return false;
+          return (
+            dropX >= pos.x &&
+            dropX <= pos.x + CARD_WIDTH &&
+            dropY >= pos.y &&
+            dropY <= pos.y + CARD_HEIGHT_EST
+          );
+        });
+
+        if (targetFolder) {
+          const targetId =
+            targetFolder.kind === 'CUSTOM_FOLDER'
+              ? targetFolder.id.replace('cfolder:', '')
+              : targetFolder.id.replace('pfolder:', '');
+          void onMoveQuickNote(noteId, targetId);
+        }
+      }
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+  }, [zoom, nodes, resolvedPositions, onMoveQuickNote]);
+
+  const handleLinkClick = (nodeId: string) => {
+    if (!linkingFromId) {
+      setLinkingFromId(nodeId);
+      onNotify('เลือกการ์ดปลายทางที่ต้องการโยงเส้นเชื่อม');
+      return;
+    }
+    if (linkingFromId === nodeId) {
+      setLinkingFromId(null);
+      return;
+    }
+    const exists = connections.some(
+      (c) =>
+        (c.fromId === linkingFromId && c.toId === nodeId) ||
+        (c.fromId === nodeId && c.toId === linkingFromId)
+    );
+    if (!exists) {
+      setConnections((prev) => [
+        ...prev,
+        { id: `LNK-${Date.now()}`, fromId: linkingFromId, toId: nodeId },
+      ]);
+      onNotify('โยงเส้นเชื่อมการ์ดบนกระดานเรียบร้อยแล้ว');
+    }
+    setLinkingFromId(null);
+  };
+
+  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 1_500_000) {
+      onNotify('กรุณาเลือกรูปภาพขนาดไม่เกิน 1.5 MB');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      const newPhoto: BoardPhotoCard = {
+        id: `PH-${Date.now()}`,
+        title: photoTitleInput.trim() || file.name.replace(/\.[^.]+$/, ''),
+        imageUrl: dataUrl,
+        note: 'รูปภาพประกอบบนกระดาน',
+      };
+      setPhotoCards((prev) => [newPhoto, ...prev]);
+      setPhotoTitleInput('');
+      setShowPhotoModal(false);
+      onNotify('แปะรูปภาพลงกระดานเรียบร้อยแล้ว (ลากวางและโยงเส้นได้)');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const canvasBounds = useMemo(() => {
+    let maxX = 1160;
+    let maxY = 720;
+    Object.values(resolvedPositions).forEach((pos) => {
+      if (pos.x + CARD_WIDTH + 80 > maxX) maxX = pos.x + CARD_WIDTH + 80;
+      if (pos.y + 240 > maxY) maxY = pos.y + 240;
+    });
+    return { width: maxX, height: maxY };
+  }, [resolvedPositions]);
+
+  return (
+    <div className="space-y-3">
+      {/* แถบเครื่องมือบนกระดาน (สไตล์ Miro) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white p-3 shadow-2xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" onClick={onOpenCreateNote} className="min-h-10 rounded-lg text-xs">
+            <Plus className="h-3.5 w-3.5 mr-1" />
+            <span>จดโน้ตบนกระดาน</span>
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={onOpenCreateFolder} className="min-h-10 rounded-lg text-xs">
+            <FolderPlus className="h-3.5 w-3.5 mr-1" />
+            <span>สร้างแฟ้ม</span>
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => setShowPhotoModal(true)} className="min-h-10 rounded-lg text-xs">
+            <Camera className="h-3.5 w-3.5 mr-1" />
+            <span>แปะรูปภาพ</span>
+          </Button>
+          {linkingFromId && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setLinkingFromId(null)}
+              className="min-h-10 rounded-lg border-amber-400 bg-amber-50 text-xs text-amber-900"
+            >
+              <X className="h-3.5 w-3.5 mr-1" />
+              <span>ยกเลิกการโยงเส้น</span>
+            </Button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <Button type="button" size="sm" variant="outline" onClick={handleAutoArrange} className="min-h-9 rounded-lg text-xs">
+            <LayoutGrid className="h-3.5 w-3.5 mr-1" />
+            <span>จัดเรียง</span>
+          </Button>
+          <button
+            type="button"
+            aria-label="ซูมออก"
+            onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(2))))}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
+          >
+            <ZoomOut className="h-4 w-4" />
+          </button>
+          <span className="min-w-[3rem] text-center font-mono font-bold text-stone-700">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            aria-label="ซูมเข้า"
+            onClick={() => setZoom((z) => Math.min(1.3, Number((z + 0.1).toFixed(2))))}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
+          >
+            <ZoomIn className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      <p className="text-xs text-stone-600">
+        ลากหัวการ์ดเพื่อย้ายตำแหน่งอิสระ • ลากการ์ดโน้ตไปวางบนแฟ้มเพื่อจัดเข้าแฟ้ม • กดไอคอน <Link2 className="inline h-3.5 w-3.5 text-emerald-800" /> เพื่อโยงเส้นเชื่อมหากัน
+      </p>
+
+      {/* พื้นที่กระดาน Dotted Canvas */}
+      <div className="relative h-[640px] w-full overflow-auto rounded-2xl border border-stone-300 bg-[#fafaf8] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] shadow-inner dark:border-stone-700 dark:bg-[#0f1512] dark:bg-[radial-gradient(#334155_1px,transparent_1px)]">
+        <div
+          style={{
+            width: canvasBounds.width * zoom,
+            height: canvasBounds.height * zoom,
+          }}
+          className="relative"
+        >
+          <div
+            style={{
+              width: canvasBounds.width,
+              height: canvasBounds.height,
+              transform: `scale(${zoom})`,
+              transformOrigin: 'top left',
+            }}
+            className="relative"
+          >
+            {/* เส้นโยงความสัมพันธ์ (SVG Bezier) */}
+            <svg
+              width={canvasBounds.width}
+              height={canvasBounds.height}
+              className="pointer-events-none absolute inset-0 z-0"
+            >
+              <defs>
+                <marker
+                  id="board-arrow"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#15803d" />
+                </marker>
+              </defs>
+              {connections.map((conn) => {
+                const p1 = resolvedPositions[conn.fromId];
+                const p2 = resolvedPositions[conn.toId];
+                if (!p1 || !p2) return null;
+                const x1 = p1.x + CARD_WIDTH / 2;
+                const y1 = p1.y + 44;
+                const x2 = p2.x + CARD_WIDTH / 2;
+                const y2 = p2.y + 44;
+                const mx = (x1 + x2) / 2;
+                const my = (y1 + y2) / 2;
+                const pathD = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+                return (
+                  <g key={conn.id} className="pointer-events-auto cursor-pointer" onClick={() => setConnections((prev) => prev.filter((c) => c.id !== conn.id))}>
+                    <path d={pathD} fill="none" stroke="transparent" strokeWidth={14} />
+                    <path
+                      d={pathD}
+                      fill="none"
+                      stroke="#15803d"
+                      strokeWidth={2.2}
+                      strokeDasharray="5 4"
+                      markerEnd="url(#board-arrow)"
+                    />
+                    <circle cx={mx} cy={my} r={9} fill="#ffffff" stroke="#15803d" strokeWidth={1.5} />
+                    <text x={mx} y={my + 3.5} textAnchor="middle" fontSize="11" fontWeight="bold" fill="#b91c1c">
+                      ×
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+
+            {/* การ์ดทั้งหมดบนกระดาน */}
+            {nodes.map((node) => {
+              const pos = resolvedPositions[node.id] ?? { x: 24, y: 24 };
+              const isLinkingThis = linkingFromId === node.id;
+              const isDraggingThis = draggingId === node.id;
+              const isFolder = node.kind === 'CUSTOM_FOLDER' || node.kind === 'PLOT_FOLDER';
+              return (
+                <div
+                  key={node.id}
+                  style={{
+                    left: pos.x,
+                    top: pos.y,
+                    width: CARD_WIDTH,
+                    borderTopColor: node.color,
+                    borderTopWidth: '4px',
+                  }}
+                  className={`absolute z-10 rounded-xl border bg-white p-2.5 text-xs shadow-sm transition-shadow select-none dark:bg-[#141c17] ${
+                    isLinkingThis
+                      ? 'border-amber-500 ring-2 ring-amber-400'
+                      : isDraggingThis
+                      ? 'border-emerald-700 shadow-lg ring-2 ring-emerald-500/40 z-20'
+                      : 'border-stone-200 dark:border-stone-700 hover:shadow-md'
+                  }`}
+                >
+                  {/* หัวการ์ด (จับลากได้) */}
+                  <div
+                    onPointerDown={(e) => {
+                      if ((e.target as HTMLElement).closest('button')) return;
+                      e.preventDefault();
+                      setDraggingId(node.id);
+                      dragStateRef.current = {
+                        id: node.id,
+                        startClientX: e.clientX,
+                        startClientY: e.clientY,
+                        origX: pos.x,
+                        origY: pos.y,
+                      };
+                    }}
+                    className="flex cursor-grab items-start justify-between gap-1.5 pb-1.5 active:cursor-grabbing"
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-1.5">
+                      {isFolder ? (
+                        <Folder className="mt-0.5 h-4 w-4 shrink-0 text-emerald-800" />
+                      ) : node.kind === 'NOTE' ? (
+                        <StickyNote className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                      ) : node.kind === 'PHOTO' ? (
+                        <Camera className="mt-0.5 h-4 w-4 shrink-0 text-violet-700" />
+                      ) : (
+                        <GitBranch className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
+                      )}
+                      <span className={`font-bold text-stone-950 dark:text-stone-100 leading-snug ${node.done ? 'line-through opacity-60' : ''}`}>
+                        {node.title}
+                      </span>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        title="โยงเส้นเชื่อมกับการ์ดอื่น"
+                        onClick={() => handleLinkClick(node.id)}
+                        className={`inline-flex h-7 w-7 items-center justify-center rounded-md border text-xs ${
+                          isLinkingThis
+                            ? 'border-amber-500 bg-amber-100 text-amber-900'
+                            : 'border-stone-200 bg-stone-50 text-stone-600 hover:bg-emerald-50 hover:text-emerald-900'
+                        }`}
+                      >
+                        <Link2 className="h-3.5 w-3.5" />
+                      </button>
+                      {node.kind === 'PHOTO' && node.rawPhoto && (
+                        <button
+                          type="button"
+                          title="ลบรูป"
+                          onClick={() => setPhotoCards((prev) => prev.filter((p) => p.id !== node.rawPhoto!.id))}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-rose-200 bg-rose-50 text-rose-700"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {node.imageUrl && (
+                    <img
+                      src={node.imageUrl}
+                      alt={node.title}
+                      className="mb-1.5 h-28 w-full rounded-lg border border-stone-200 object-cover"
+                    />
+                  )}
+
+                  <p className="line-clamp-2 text-[11px] text-stone-600 dark:text-stone-400">
+                    {node.subtitle}
+                  </p>
+
+                  {/* ปุ่มติ๊กเช็คงานโดยตรงบนการ์ด */}
+                  {(node.kind === 'NOTE' || node.kind === 'LOG') && (
+                    <div className="mt-2 flex items-center justify-between border-t border-stone-100 pt-1.5 dark:border-stone-800">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (node.rawNote) void onToggleQuickNoteDone(node.rawNote);
+                          if (node.rawLog) {
+                            const plt = plots.find((p) => p.id === node.rawLog!.plotId);
+                            if (plt && canManagePlot(activeActor, plt)) onToggleLogDone(node.rawLog.id);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 dark:text-emerald-400"
+                      >
+                        {node.done ? <CheckSquare className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5 text-stone-400" />}
+                        <span>{node.done ? 'ทำเสร็จแล้ว' : 'ติ๊กเสร็จ'}</span>
+                      </button>
+                      {node.kind === 'NOTE' && node.folderId && (
+                        <span className="truncate max-w-[120px] rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-700">
+                          ในแฟ้ม
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Modal แปะรูปภาพบนกระดาน */}
+      {showPhotoModal && (
+        <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-stone-100 pb-2">
+              <h3 className="font-heading text-sm font-bold text-stone-950">แปะรูปภาพลงกระดาน</h3>
+              <button type="button" onClick={() => setShowPhotoModal(false)} className="rounded p-1 text-stone-500">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <Input
+              value={photoTitleInput}
+              onChange={(e) => setPhotoTitleInput(e.target.value)}
+              placeholder="คำอธิบายรูปภาพ เช่น ภาพใบข้าวแปลงเหนือ"
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handlePhotoUpload}
+              className="w-full rounded-lg border border-stone-300 p-1.5 text-xs"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

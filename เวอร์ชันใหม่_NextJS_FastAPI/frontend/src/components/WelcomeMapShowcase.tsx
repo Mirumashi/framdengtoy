@@ -264,8 +264,17 @@ export default function WelcomeMapShowcase() {
         {/* Top Workspace Header (Image-2 style inside ZenFlo Frame) */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 bg-[#faf9f5] px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-900 text-[#d4f43c] shadow-xs">
-              <Sprout className="h-4 w-4" />
+            <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border border-stone-300 bg-white shadow-xs dark:border-stone-700 dark:bg-[#0f1411]">
+              <img
+                src="/images/thunglom-logo.jpg"
+                alt="โลโก้กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9"
+                className="h-full w-full object-cover dark:hidden"
+              />
+              <img
+                src="/images/thunglom-logo-dark.jpg"
+                alt="โลโก้กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9 (ดาร์กโหมด)"
+                className="hidden h-full w-full object-cover dark:block"
+              />
             </span>
             <div>
               <h2 className="text-sm font-bold text-stone-950 sm:text-base">
