@@ -374,7 +374,7 @@ export default function FarmingChecklistsPage() {
       perm = await Notification.requestPermission();
     }
     if (perm === 'granted') {
-      new Notification(title, { body, icon: '/images/thunglom-logo.jpg' });
+      new Notification(title, { body, icon: '/images/thunglom-logo-dark.jpg' });
       return true;
     }
     return false;

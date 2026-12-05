@@ -148,7 +148,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           if (perm === 'granted') {
             new Notification('เปิดการแจ้งเตือนกลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9 แล้ว', {
               body: 'ระบบจะแจ้งเตือนงานทำนาและปัญหาแปลงนาให้บนอุปกรณ์นี้',
-              icon: '/images/thunglom-logo.jpg',
+              icon: '/images/thunglom-logo-dark.jpg',
             });
           }
         });
@@ -206,16 +206,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <div className="max-w-screen-2xl mx-auto px-3 sm:px-5 lg:px-6 h-16 flex items-center justify-between gap-3">
           {/* Brand Identity */}
           <Link href="/" className="flex items-center gap-2.5 min-w-[40px] flex-1 overflow-hidden group">
-            <div className="w-9 h-9 rounded-full bg-white dark:bg-[#0f1411] border border-stone-200 dark:border-stone-700 overflow-hidden flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
-              <img
-                src="/images/thunglom-logo.jpg"
-                alt="โลโก้กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9"
-                className="w-full h-full object-cover dark:hidden"
-              />
+            <div className="w-9 h-9 rounded-full bg-[#0f1411] border border-stone-300 dark:border-stone-700 overflow-hidden flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
               <img
                 src="/images/thunglom-logo-dark.jpg"
-                alt="โลโก้กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9 (ดาร์กโหมด)"
-                className="hidden w-full h-full object-cover dark:block"
+                alt="โลโก้กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9"
+                className="w-full h-full object-cover"
               />
             </div>
             <div className="min-w-0 flex-1 overflow-hidden">

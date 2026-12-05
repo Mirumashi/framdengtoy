@@ -22,8 +22,8 @@ export const metadata: Metadata = {
   description:
     'ระบบตรวจสอบข้อมูลพื้นที่เพาะปลูกรายแปลง บันทึกกิจกรรมการทำนาตามระยะการเพาะปลูก และบริหารจัดการกลุ่มเมล็ดพันธุ์ข้าว',
   icons: {
-    icon: '/images/thunglom-logo.jpg',
-    apple: '/images/thunglom-logo.jpg',
+    icon: '/images/thunglom-logo-dark.jpg',
+    apple: '/images/thunglom-logo-dark.jpg',
   },
 };
 

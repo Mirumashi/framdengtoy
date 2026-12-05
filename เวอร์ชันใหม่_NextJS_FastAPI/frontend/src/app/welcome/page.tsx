@@ -216,16 +216,11 @@ export default function WelcomeIndexPage() {
         <header className="relative z-20 w-full border-b border-zinc-950/10 bg-[#edf3f7]/80 backdrop-blur-md transition-colors dark:border-white/10">
           <div className="mx-auto flex h-20 max-w-6xl items-center justify-between px-4 sm:px-6">
             <Link href="/welcome" className="group flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-zinc-950/10 bg-white shadow-sm transition group-hover:scale-105 dark:border-white/15 dark:bg-[#0f1411]">
-                <img
-                  src="/images/thunglom-logo.jpg"
-                  alt="โลโก้กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9"
-                  className="h-full w-full object-cover dark:hidden"
-                />
+              <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-zinc-950/15 bg-[#0f1411] shadow-sm transition group-hover:scale-105 dark:border-white/15">
                 <img
                   src="/images/thunglom-logo-dark.jpg"
-                  alt="โลโก้กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9 (ดาร์กโหมด)"
-                  className="hidden h-full w-full object-cover dark:block"
+                  alt="โลโก้กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9"
+                  className="h-full w-full object-cover"
                 />
               </span>
               <span className="text-base font-bold tracking-normal text-zinc-950 dark:text-zinc-50">
