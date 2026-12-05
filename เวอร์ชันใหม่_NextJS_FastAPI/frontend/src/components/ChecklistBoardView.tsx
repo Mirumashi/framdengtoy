@@ -9,7 +9,9 @@ import {
   GitBranch,
   LayoutGrid,
   Link2,
+  Maximize2,
   Plus,
+  Search,
   Square,
   StickyNote,
   Trash2,
@@ -57,6 +59,7 @@ interface BoardNode {
   color: string;
   imageUrl?: string;
   folderId?: string;
+  ownerMemberId?: string;
   rawNote?: QuickNote;
   rawLog?: FarmingActivityLog;
   rawFolder?: NoteFolder;
@@ -105,6 +108,11 @@ export default function ChecklistBoardView({
   const [hydrated, setHydrated] = useState(false);
 
   const [zoom, setZoom] = useState<number>(1);
+  const [boardSearch, setBoardSearch] = useState<string>('');
+  const [boardScope, setBoardScope] = useState<'MINE' | 'ALL'>(() =>
+    activeActor.memberId ? 'MINE' : 'ALL'
+  );
+  const boardViewportRef = useRef<HTMLDivElement | null>(null);
   const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const dragStateRef = useRef<{
@@ -172,6 +180,7 @@ export default function ChecklistBoardView({
         done: n.isDone,
         color: '#f59e0b',
         folderId: n.folderId,
+        ownerMemberId: n.ownerMemberId,
         rawNote: n,
       });
     });
@@ -182,6 +191,7 @@ export default function ChecklistBoardView({
         title: f.name,
         subtitle: `แฟ้มอิสระ • ${HISTORY_VISIBILITY_META[f.visibilityMode].shortLabel}`,
         color: f.color || '#1b5e20',
+        ownerMemberId: f.ownerMemberId,
         rawFolder: f,
       });
     });
@@ -192,11 +202,13 @@ export default function ChecklistBoardView({
         title: p.name,
         subtitle: `แฟ้มแปลงนา • ${p.ownerName}`,
         color: p.color || '#166534',
+        ownerMemberId: p.memberId,
         rawPlot: p,
       });
     });
     activityLogs.slice(0, 10).forEach((l) => {
-      const plotName = plots.find((p) => p.id === l.plotId)?.name ?? 'แปลงนา';
+      const plot = plots.find((p) => p.id === l.plotId);
+      const plotName = plot?.name ?? 'แปลงนา';
       list.push({
         id: `log:${l.id}`,
         kind: 'LOG',
@@ -205,6 +217,7 @@ export default function ChecklistBoardView({
         done: l.done,
         color: l.done ? '#15803d' : '#0284c7',
         imageUrl: l.photoUrl || undefined,
+        ownerMemberId: plot?.memberId,
         rawLog: l,
       });
     });
@@ -221,6 +234,28 @@ export default function ChecklistBoardView({
     });
     return list;
   }, [quickNotes, noteFolders, plots, activityLogs, photoCards]);
+
+  const visibleNodes = useMemo(() => {
+    const q = boardSearch.trim().toLowerCase();
+    return nodes.filter((node) => {
+      if (boardScope === 'MINE' && activeActor.memberId) {
+        if (node.kind !== 'PHOTO' && node.ownerMemberId !== activeActor.memberId) {
+          return false;
+        }
+      }
+      if (q) {
+        const matchesTitle = node.title.toLowerCase().includes(q);
+        const matchesSubtitle = node.subtitle.toLowerCase().includes(q);
+        if (!matchesTitle && !matchesSubtitle) return false;
+      }
+      return true;
+    });
+  }, [nodes, boardScope, boardSearch, activeActor.memberId]);
+
+  const visibleNodeIds = useMemo(
+    () => new Set(visibleNodes.map((n) => n.id)),
+    [visibleNodes]
+  );
 
   // คำนวณตำแหน่งเริ่มต้นอัตโนมัติสำหรับการ์ดใหม่ที่ยังไม่มีพิกัด
   const resolvedPositions = useMemo(() => {
@@ -298,7 +333,7 @@ export default function ChecklistBoardView({
         const dropX = Math.max(8, ds.origX + dx) + CARD_WIDTH / 2;
         const dropY = Math.max(8, ds.origY + dy) + CARD_HEIGHT_EST / 2;
 
-        const targetFolder = nodes.find((n) => {
+        const targetFolder = visibleNodes.find((n) => {
           if (n.kind !== 'CUSTOM_FOLDER' && n.kind !== 'PLOT_FOLDER') return false;
           const pos = resolvedPositions[n.id];
           if (!pos) return false;
@@ -325,7 +360,7 @@ export default function ChecklistBoardView({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, [zoom, nodes, resolvedPositions, onMoveQuickNote]);
+  }, [zoom, visibleNodes, resolvedPositions, onMoveQuickNote]);
 
   const handleLinkClick = (nodeId: string) => {
     if (!linkingFromId) {
@@ -387,6 +422,17 @@ export default function ChecklistBoardView({
     return { width: maxX, height: maxY };
   }, [resolvedPositions]);
 
+  const handleFitView = () => {
+    const vp = boardViewportRef.current;
+    if (!vp) return;
+    const scaleX = vp.clientWidth / canvasBounds.width;
+    const scaleY = vp.clientHeight / canvasBounds.height;
+    const idealZoom = Math.min(1, Math.max(0.5, Number(Math.min(scaleX, scaleY).toFixed(2))));
+    setZoom(idealZoom);
+    vp.scrollLeft = 0;
+    vp.scrollTop = 0;
+  };
+
   return (
     <div className="space-y-3">
       {/* แถบเครื่องมือบนกระดาน (สไตล์ Miro) */}
@@ -419,6 +465,50 @@ export default function ChecklistBoardView({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
+            <Input
+              value={boardSearch}
+              onChange={(e) => setBoardSearch(e.target.value)}
+              placeholder="ค้นหาบนกระดาน..."
+              aria-label="ค้นหาบนกระดาน"
+              className="h-9 w-44 rounded-lg pl-8 pr-7 text-xs"
+            />
+            {boardSearch && (
+              <button
+                type="button"
+                aria-label="ล้างคำค้นหา"
+                onClick={() => setBoardSearch('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <div className="inline-flex h-9 items-center rounded-lg border border-stone-300 bg-stone-100 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setBoardScope('MINE')}
+              className={`h-full rounded-md px-2.5 font-semibold transition-colors ${
+                boardScope === 'MINE'
+                  ? 'bg-white text-emerald-900 shadow-2xs'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              ของฉัน
+            </button>
+            <button
+              type="button"
+              onClick={() => setBoardScope('ALL')}
+              className={`h-full rounded-md px-2.5 font-semibold transition-colors ${
+                boardScope === 'ALL'
+                  ? 'bg-white text-emerald-900 shadow-2xs'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              ทั้งหมด
+            </button>
+          </div>
           <Button type="button" size="sm" variant="outline" onClick={handleAutoArrange} className="min-h-9 rounded-lg text-xs">
             <LayoutGrid className="h-3.5 w-3.5 mr-1" />
             <span>จัดเรียง</span>
@@ -426,7 +516,7 @@ export default function ChecklistBoardView({
           <button
             type="button"
             aria-label="ซูมออก"
-            onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.1).toFixed(2))))}
+            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
           >
             <ZoomOut className="h-4 w-4" />
@@ -437,11 +527,22 @@ export default function ChecklistBoardView({
           <button
             type="button"
             aria-label="ซูมเข้า"
-            onClick={() => setZoom((z) => Math.min(1.3, Number((z + 0.1).toFixed(2))))}
+            onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
             className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
           >
             <ZoomIn className="h-4 w-4" />
           </button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={handleFitView}
+            title="ย่อ/ขยายให้พอดีหน้าจอ"
+            className="min-h-9 rounded-lg text-xs"
+          >
+            <Maximize2 className="h-3.5 w-3.5 mr-1" />
+            <span>พอดีจอ</span>
+          </Button>
         </div>
       </div>
 
@@ -450,7 +551,10 @@ export default function ChecklistBoardView({
       </p>
 
       {/* พื้นที่กระดาน Dotted Canvas */}
-      <div className="relative h-[640px] w-full overflow-auto rounded-2xl border border-stone-300 bg-[#fafaf8] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] shadow-inner dark:border-stone-700 dark:bg-[#0f1512] dark:bg-[radial-gradient(#334155_1px,transparent_1px)]">
+      <div
+        ref={boardViewportRef}
+        className="relative h-[640px] w-full overflow-auto rounded-2xl border border-stone-300 bg-[#fafaf8] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] shadow-inner dark:border-stone-700 dark:bg-[#0f1512] dark:bg-[radial-gradient(#334155_1px,transparent_1px)]"
+      >
         <div
           style={{
             width: canvasBounds.width * zoom,
@@ -487,6 +591,7 @@ export default function ChecklistBoardView({
                 </marker>
               </defs>
               {connections.map((conn) => {
+                if (!visibleNodeIds.has(conn.fromId) || !visibleNodeIds.has(conn.toId)) return null;
                 const p1 = resolvedPositions[conn.fromId];
                 const p2 = resolvedPositions[conn.toId];
                 if (!p1 || !p2) return null;
@@ -518,7 +623,7 @@ export default function ChecklistBoardView({
             </svg>
 
             {/* การ์ดทั้งหมดบนกระดาน */}
-            {nodes.map((node) => {
+            {visibleNodes.map((node) => {
               const pos = resolvedPositions[node.id] ?? { x: 24, y: 24 };
               const isLinkingThis = linkingFromId === node.id;
               const isDraggingThis = draggingId === node.id;

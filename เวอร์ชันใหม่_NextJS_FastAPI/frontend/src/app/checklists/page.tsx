@@ -185,6 +185,9 @@ export default function FarmingChecklistsPage() {
 
   // เลือกดูรายชื่อสมาชิกรายบุคคล (ค่าเริ่มต้นดูของทุกคนหรือเลือกเฉพาะบุคคลได้)
   const [selectedMemberId, setSelectedMemberId] = useState<string>('ALL');
+  const [scopeFilter, setScopeFilter] = useState<'MINE' | 'ALL'>(() =>
+    activeActor.memberId ? 'MINE' : 'ALL'
+  );
   const [activitySearchQuery, setActivitySearchQuery] = useState<string>('');
   const [statusTab, setStatusTab] = useState<ChecklistStatusTab>('ALL');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
@@ -767,6 +770,21 @@ export default function FarmingChecklistsPage() {
     }
   }, [plots]);
 
+  const hasOwnedItems = useMemo(() => {
+    if (!activeActor.memberId) return false;
+    const ownsPlot = plots.some((p) => p.memberId === activeActor.memberId && !p.archived);
+    const ownsFolder = noteFolders.some((f) => f.ownerMemberId === activeActor.memberId);
+    return ownsPlot || ownsFolder;
+  }, [activeActor.memberId, noteFolders, plots]);
+
+  useEffect(() => {
+    if (!activeActor.memberId) {
+      setScopeFilter('ALL');
+      return;
+    }
+    setScopeFilter(hasOwnedItems ? 'MINE' : 'ALL');
+  }, [activeActor.memberId, hasOwnedItems]);
+
   // แปลงนาที่แสดงแยกเป็นการ์ดตามรายชื่อสมาชิกที่เลือก
   const memberPlots = useMemo(() => {
     if (selectedMemberId === 'ALL') return plots;
@@ -774,12 +792,25 @@ export default function FarmingChecklistsPage() {
   }, [plots, selectedMemberId]);
 
   const visibleMemberPlots = useMemo(
-    () => memberPlots.filter((plot) =>
-      normalizeVisibilityMode(plot.historyVisibility ?? plot.visibilityMode) !== 'PRIVATE' ||
-      canViewActivityLog(activeActor, plot)
-    ),
-    [activeActor, memberPlots]
+    () =>
+      memberPlots.filter((plot) => {
+        if (scopeFilter === 'MINE' && activeActor.memberId && plot.memberId !== activeActor.memberId) {
+          return false;
+        }
+        return (
+          normalizeVisibilityMode(plot.historyVisibility ?? plot.visibilityMode) !== 'PRIVATE' ||
+          canViewActivityLog(activeActor, plot)
+        );
+      }),
+    [activeActor, memberPlots, scopeFilter]
   );
+
+  const visibleNoteFolders = useMemo(() => {
+    if (scopeFilter === 'MINE' && activeActor.memberId) {
+      return noteFolders.filter((f) => f.ownerMemberId === activeActor.memberId);
+    }
+    return noteFolders;
+  }, [activeActor.memberId, noteFolders, scopeFilter]);
 
   const varietyNameMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -1076,8 +1107,46 @@ export default function FarmingChecklistsPage() {
 
           {viewMode === 'FOLDERS' && (
           <div className="relative rounded-xl border border-stone-200 bg-stone-50 p-2 xl:p-2 space-y-0 xl:space-y-2">
-            <div className="relative flex items-center gap-2 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(12rem,17rem)] xl:gap-3">
-              <label className="relative block min-w-0 flex-1">
+            <div
+              className={`relative flex flex-wrap items-center gap-2 xl:grid xl:gap-3 ${
+                activeActor.memberId
+                  ? 'xl:grid-cols-[auto_minmax(0,1fr)_minmax(12rem,17rem)]'
+                  : 'xl:grid-cols-[minmax(0,1fr)_minmax(12rem,17rem)]'
+              }`}
+            >
+              {Boolean(activeActor.memberId) && (
+                <div
+                  className="inline-flex shrink-0 rounded-lg border border-stone-300 bg-white p-1 text-xs font-bold"
+                  role="group"
+                  aria-label="ขอบเขตการแสดงผล"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={scopeFilter === 'MINE'}
+                    onClick={() => setScopeFilter('MINE')}
+                    className={`min-h-9 rounded-md px-2.5 py-1 transition ${
+                      scopeFilter === 'MINE'
+                        ? 'bg-emerald-900 text-white'
+                        : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                    }`}
+                  >
+                    ของฉัน
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={scopeFilter === 'ALL'}
+                    onClick={() => setScopeFilter('ALL')}
+                    className={`min-h-9 rounded-md px-2.5 py-1 transition ${
+                      scopeFilter === 'ALL'
+                        ? 'bg-emerald-900 text-white'
+                        : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                    }`}
+                  >
+                    ทั้งหมด
+                  </button>
+                </div>
+              )}
+              <label className="relative block min-w-[11rem] flex-1">
                 <span className="sr-only">ค้นหาแปลงและกิจกรรม</span>
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-600" />
                 <Input
@@ -1321,25 +1390,28 @@ export default function FarmingChecklistsPage() {
                         onChange={(e) => setNewNoteTitle(e.target.value)}
                         placeholder="หัวข้อโน้ต เช่น นัดตรวจน้ำแปลงเหนือ / ซื้อปุ๋ย"
                       />
-                      <div className="grid grid-cols-2 gap-2">
-                        <select
-                          aria-label="เลือกแฟ้มปลายทาง"
-                          value={newNoteTargetFolderId}
-                          onChange={(e) => setNewNoteTargetFolderId(e.target.value)}
-                          className="min-h-10 rounded-lg border border-stone-300 bg-white px-2 text-xs font-semibold text-stone-900"
-                        >
-                          <option value="">อยู่นอกแฟ้มก่อน (Inbox)</option>
-                          {noteFolders.map((f) => (
-                            <option key={f.id} value={f.id}>
-                              แฟ้ม: {f.name}
-                            </option>
-                          ))}
-                          {memberPlots.filter((p) => canManagePlot(activeActor, p)).map((p) => (
-                            <option key={p.id} value={p.id}>
-                              แปลง: {p.name}
-                            </option>
-                          ))}
-                        </select>
+                      <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-2">
+                        <label className="flex min-w-0 items-center gap-1.5">
+                          <span className="shrink-0 text-xs font-bold text-stone-700">เก็บไว้ที่:</span>
+                          <select
+                            aria-label="เลือกแฟ้มปลายทาง"
+                            value={newNoteTargetFolderId}
+                            onChange={(e) => setNewNoteTargetFolderId(e.target.value)}
+                            className="min-h-10 w-full min-w-0 rounded-lg border border-stone-300 bg-white px-2 text-xs font-semibold text-stone-900"
+                          >
+                            <option value="">อยู่นอกแฟ้มก่อน (Inbox)</option>
+                            {noteFolders.map((f) => (
+                              <option key={f.id} value={f.id}>
+                                แฟ้ม: {f.name}
+                              </option>
+                            ))}
+                            {memberPlots.filter((p) => canManagePlot(activeActor, p)).map((p) => (
+                              <option key={p.id} value={p.id}>
+                                แปลง: {p.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
                         <select
                           aria-label="ระดับสิทธิ์การมองเห็นของโน้ต"
                           value={newNoteVisibility}
@@ -1482,7 +1554,7 @@ export default function FarmingChecklistsPage() {
             )}
 
             {/* 2. แฟ้มอิสระที่ผู้ใช้สร้างเอง (รองรับ Drag & Drop และสิทธิ์ 3 ระดับ) */}
-            {noteFolders.map((folder) => {
+            {visibleNoteFolders.map((folder) => {
               const folderNotes = quickNotes.filter((n) => n.folderId === folder.id);
               const isOpen = openFolderPlots[folder.id] ?? true;
               const isOwnerOrAdmin =
@@ -1535,11 +1607,11 @@ export default function FarmingChecklistsPage() {
                       </button>
 
                       {isOwnerOrAdmin && (
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {folderLinkedPlots.length === 1 ? (
                             <Link
                               href={`/?plotId=${encodeURIComponent(folderLinkedPlots[0].id)}#village-gis-map-section`}
-                              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 hover:bg-stone-50"
+                              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-stone-800 hover:bg-stone-50"
                             >
                               <MapPin className="h-3.5 w-3.5 text-emerald-700" />
                               <span>ดูพิกัด</span>
@@ -1555,7 +1627,7 @@ export default function FarmingChecklistsPage() {
                                   folderName: folder.name,
                                 })
                               }
-                              className="min-h-10 rounded-lg px-3 text-xs"
+                              className="min-h-9 rounded-lg px-2.5 text-xs"
                             >
                               <MapPin className="h-3.5 w-3.5 text-emerald-700" />
                               <span>ดูพิกัด ({folderLinkedPlots.length})</span>
@@ -1565,7 +1637,7 @@ export default function FarmingChecklistsPage() {
                             type="button"
                             variant="outline"
                             onClick={() => setLinkingPlotId(folder.id)}
-                            className="min-h-10 rounded-lg px-3 text-xs"
+                            className="min-h-9 rounded-lg px-2.5 text-xs"
                           >
                             <Link2 className="h-3.5 w-3.5 text-sky-700" />
                             <span>แนบแปลง ({folderLinkedPlots.length})</span>
@@ -1579,7 +1651,7 @@ export default function FarmingChecklistsPage() {
                                 e.target.value as CanonicalVisibilityMode
                               )
                             }
-                            className="min-h-10 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-stone-900"
+                            className="min-h-9 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-stone-900"
                           >
                             <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
                             <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
@@ -1592,7 +1664,7 @@ export default function FarmingChecklistsPage() {
                               setNewNoteTargetFolderId(folder.id);
                               setIsInboxFormOpen(true);
                             }}
-                            className="min-h-10 rounded-lg text-xs"
+                            className="min-h-9 rounded-lg px-2.5 text-xs"
                           >
                             <Plus className="h-3.5 w-3.5 mr-1" />
                             <span>เพิ่มโน้ต</span>
@@ -1601,7 +1673,7 @@ export default function FarmingChecklistsPage() {
                             type="button"
                             title="ลบแฟ้มนี้"
                             onClick={() => void handleDeleteCustomFolder(folder.id, folder.name)}
-                            className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                            className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -1866,14 +1938,14 @@ export default function FarmingChecklistsPage() {
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200/70 pt-2.5">
-                      <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-stone-200/70 pt-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {linkedPlots.length > 0 ? (
                           <Button
                             type="button"
                             variant="outline"
                             onClick={() => setMapChoiceTarget({ primary: plot, linked: linkedPlots })}
-                            className="min-h-11 rounded-lg px-3 text-xs"
+                            className="min-h-9 rounded-lg px-2.5 text-xs"
                           >
                             <MapPin className="h-3.5 w-3.5 text-emerald-700" />
                             <span>ดูพิกัด ({linkedPlots.length + 1})</span>
@@ -1881,7 +1953,7 @@ export default function FarmingChecklistsPage() {
                         ) : (
                           <Link
                             href={`/?plotId=${encodeURIComponent(plot.id)}#village-gis-map-section`}
-                            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 shadow-2xs transition hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
+                            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-stone-800 shadow-2xs transition hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
                           >
                             <MapPin className="h-3.5 w-3.5 text-emerald-700" />
                             <span>ดูพิกัด</span>
@@ -1892,7 +1964,7 @@ export default function FarmingChecklistsPage() {
                             type="button"
                             variant="outline"
                             onClick={() => setLinkingPlotId(plot.id)}
-                            className="min-h-11 rounded-lg px-3 text-xs"
+                            className="min-h-9 rounded-lg px-2.5 text-xs"
                           >
                             <Link2 className="h-3.5 w-3.5 text-sky-700" />
                             <span>แนบแปลง ({linkedPlots.length})</span>
@@ -1900,7 +1972,7 @@ export default function FarmingChecklistsPage() {
                         )}
 
                         {isPlotOwnerOrAdmin ? (
-                          <div className="relative inline-flex min-h-11 items-center">
+                          <div className="relative inline-flex min-h-9 items-center">
                             {visibilityMode === 'PUBLIC' ? (
                               <Globe className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
                             ) : visibilityMode === 'GROUP_ONLY' ? (
@@ -1919,7 +1991,7 @@ export default function FarmingChecklistsPage() {
                                   void handleChangePlotVisibility(nextMode, plot.id);
                                 }
                               }}
-                              className="min-h-11 rounded-lg border border-stone-300 bg-white pl-8 pr-3 text-xs font-bold text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
+                              className="min-h-9 rounded-lg border border-stone-300 bg-white pl-8 pr-2.5 text-xs font-bold text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
                             >
                               <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
                               <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
@@ -1927,7 +1999,7 @@ export default function FarmingChecklistsPage() {
                             </select>
                           </div>
                         ) : (
-                          <span className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-3 text-xs font-bold text-stone-700">
+                          <span className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 text-xs font-bold text-stone-700">
                             {visibilityMode === 'PUBLIC' ? (
                               <Globe className="h-3.5 w-3.5 text-emerald-800" aria-hidden="true" />
                             ) : visibilityMode === 'GROUP_ONLY' ? (
@@ -1946,7 +2018,7 @@ export default function FarmingChecklistsPage() {
                               variant="outline"
                               aria-label={`ตัวเลือกเพิ่มเติมของแฟ้ม ${plot.name}`}
                               title="ตัวเลือกเพิ่มเติม"
-                              className="min-h-11 min-w-11 rounded-lg px-2.5"
+                              className="min-h-9 min-w-9 rounded-lg px-2"
                             >
                               <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                             </Button>
@@ -1997,7 +2069,7 @@ export default function FarmingChecklistsPage() {
                             setOpenFolderPlots((prev) => ({ ...prev, [plot.id]: true }));
                             setOpenAddPlotId(isAddOpenForThisPlot ? null : plot.id);
                           }}
-                          className="min-h-11 w-full rounded-lg px-3.5 text-sm sm:w-auto sm:text-xs"
+                          className="min-h-9 w-full rounded-lg px-3 text-xs sm:w-auto"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           <span>เพิ่มบันทึก</span>
