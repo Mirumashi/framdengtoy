@@ -312,6 +312,13 @@ html.dark [class*="bg-gray-200"] {
   background-color: var(--surface-hover) !important;
 }
 
+html.dark .hover\:bg-white:hover,
+html.dark .hover\:bg-stone-50:hover,
+html.dark .hover\:bg-stone-100:hover,
+html.dark .hover\:bg-stone-200:hover {
+  background-color: var(--surface-hover) !important;
+}
+
 /* Tinted pastel surfaces (any opacity variant) -> deep translucent surfaces in dark mode */
 html.dark [class*="bg-emerald-50"],
 html.dark [class*="bg-emerald-100"],

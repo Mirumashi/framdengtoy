@@ -358,7 +358,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             <Link
               href="/profile"
               title={`แก้ไขโปรไฟล์ • ${activeActor.name} (${displayRoleLabel})`}
-              className="flex items-center gap-2 pl-2 ml-0.5 border-l border-stone-200 rounded-lg py-1 pr-2 hover:bg-stone-100 transition"
+              className="flex items-center gap-2 pl-2 ml-0.5 border-l border-stone-200 dark:border-stone-700 rounded-lg py-1 pr-2 hover:bg-stone-100 dark:hover:bg-[#1c2620] transition"
             >
               {activeActor.avatarUrl ? (
                 <img
