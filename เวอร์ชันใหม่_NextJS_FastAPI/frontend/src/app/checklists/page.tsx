@@ -2043,15 +2043,22 @@ export default function FarmingChecklistsPage() {
                 return canViewActivityLog(activeActor, targetPlot, log);
               });
               return (
-                <section
+                <motion.section
                   key={folder.id}
+                  layout={!prefersReducedMotion ? 'position' : false}
+                  transition={{ layout: { duration: 0.22, ease: [0.16, 1, 0.3, 1] } }}
                   onDragOver={(e) => {
                     if (!draggedNoteId && (!draggedFolderId || draggedFolderId === folder.id)) return;
                     e.preventDefault();
-                    setDragOverFolderId(folder.id);
+                    if (dragOverFolderId !== folder.id) setDragOverFolderId(folder.id);
                   }}
-                  onDragLeave={() => {
-                    if (dragOverFolderId === folder.id) setDragOverFolderId(null);
+                  onDragLeave={(e) => {
+                    if (
+                      !e.currentTarget.contains(e.relatedTarget as Node) &&
+                      dragOverFolderId === folder.id
+                    ) {
+                      setDragOverFolderId(null);
+                    }
                   }}
                   onDrop={(e) => {
                     e.preventDefault();
@@ -2079,18 +2086,16 @@ export default function FarmingChecklistsPage() {
                     if (nid) void handleMoveQuickNote(nid, folder.id);
                   }}
                   style={{ borderLeftColor: folder.color || '#1b5e20', borderLeftWidth: '5px' }}
-                  className={`overflow-hidden rounded-xl border bg-white transition-all duration-150 ${
+                  className={`relative overflow-hidden rounded-xl border bg-white transition-shadow duration-150 ${
                     draggedFolderId === folder.id
-                      ? 'relative z-20 -translate-y-1.5 scale-[1.015] opacity-95 border-emerald-500 ring-2 ring-emerald-400 shadow-[0_18px_38px_-10px_rgba(16,185,129,0.35)]'
+                      ? 'z-20 opacity-90 border-emerald-500 ring-2 ring-emerald-400 shadow-[0_18px_38px_-10px_rgba(16,185,129,0.35)]'
                       : dragOverFolderId === folder.id
-                      ? 'border-emerald-600 ring-2 ring-emerald-500/60 shadow-lg bg-emerald-50/30'
+                      ? 'border-emerald-600 ring-2 ring-emerald-500/70 shadow-lg'
                       : 'border-stone-200 shadow-sm hover:shadow-md'
                   }`}
                 >
                   {dragOverFolderId === folder.id && draggedFolderId && draggedFolderId !== folder.id && (
-                    <div className="bg-emerald-600 px-3 py-1 text-center text-[11px] font-bold text-white">
-                      ปล่อยตรงนี้เพื่อสลับตำแหน่งแฟ้ม
-                    </div>
+                    <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-1 bg-emerald-500" />
                   )}
                   <div className="flex flex-col gap-2 border-b border-stone-100 bg-stone-50/70 p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2677,7 +2682,7 @@ export default function FarmingChecklistsPage() {
                       )}
                     </div>
                   )}
-                </section>
+                </motion.section>
               );
             })}
             {searchablePlots.length === 0 ? (
@@ -2742,7 +2747,13 @@ export default function FarmingChecklistsPage() {
               const linkedPlots = plots.filter((p) => linkedIds.includes(p.id) && p.id !== plot.id);
 
               return (
-                <div key={plot.id} id={`plot-${plot.id}`} className="group">
+                <motion.div
+                  key={plot.id}
+                  id={`plot-${plot.id}`}
+                  layout={!prefersReducedMotion ? 'position' : false}
+                  transition={{ layout: { duration: 0.22, ease: [0.16, 1, 0.3, 1] } }}
+                  className="group"
+                >
                   {/* หูแฟ้มเอกสารด้านบน (Folder Tab) */}
                   <div className="flex items-center justify-between px-1">
                     <div className="inline-flex items-center gap-1.5 rounded-t-xl border border-b-0 border-stone-200 bg-stone-100/90 px-3 py-1 text-xs font-bold text-stone-700">
@@ -2761,10 +2772,15 @@ export default function FarmingChecklistsPage() {
                       const canDropPlot = Boolean(draggedPlotId && draggedPlotId !== plot.id);
                       if (!canDropNote && !canDropPlot) return;
                       e.preventDefault();
-                      setDragOverFolderId(plot.id);
+                      if (dragOverFolderId !== plot.id) setDragOverFolderId(plot.id);
                     }}
-                    onDragLeave={() => {
-                      if (dragOverFolderId === plot.id) setDragOverFolderId(null);
+                    onDragLeave={(e) => {
+                      if (
+                        !e.currentTarget.contains(e.relatedTarget as Node) &&
+                        dragOverFolderId === plot.id
+                      ) {
+                        setDragOverFolderId(null);
+                      }
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
@@ -2792,18 +2808,16 @@ export default function FarmingChecklistsPage() {
                       if (nid && isPlotOwnerOrAdmin) void handleMoveQuickNote(nid, plot.id);
                     }}
                     style={{ borderLeftColor: plot.color, borderLeftWidth: '5px' }}
-                    className={`overflow-hidden rounded-b-xl rounded-tr-xl border bg-white transition-all duration-150 ${
+                    className={`relative overflow-hidden rounded-b-xl rounded-tr-xl border bg-white transition-shadow duration-150 ${
                       draggedPlotId === plot.id
-                        ? 'relative z-20 -translate-y-1.5 scale-[1.015] opacity-95 border-emerald-500 ring-2 ring-emerald-400 shadow-[0_18px_38px_-10px_rgba(16,185,129,0.35)]'
+                        ? 'z-20 opacity-90 border-emerald-500 ring-2 ring-emerald-400 shadow-[0_18px_38px_-10px_rgba(16,185,129,0.35)]'
                         : dragOverFolderId === plot.id
-                        ? 'border-emerald-600 ring-2 ring-emerald-500/60 shadow-lg bg-emerald-50/30'
+                        ? 'border-emerald-600 ring-2 ring-emerald-500/70 shadow-lg'
                         : 'border-stone-200 shadow-sm hover:shadow-md'
                     }`}
                   >
                   {dragOverFolderId === plot.id && draggedPlotId && draggedPlotId !== plot.id && (
-                    <div className="bg-emerald-600 px-3 py-1 text-center text-[11px] font-bold text-white">
-                      ปล่อยตรงนี้เพื่อสลับตำแหน่งแฟ้มแปลง
-                    </div>
+                    <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-1 bg-emerald-500" />
                   )}
                   {/* สันแฟ้มแต่ละแปลงนา — คลิกเพื่อเปิด/ปิดแฟ้ม */}
                   <div className="flex flex-col gap-2 border-b border-stone-100 bg-stone-50/70 p-3 sm:p-4 xl:p-3.5">
@@ -3689,7 +3703,7 @@ export default function FarmingChecklistsPage() {
                     )}
                   </AnimatePresence>
                 </section>
-                </div>
+                </motion.div>
               );
             })}
           </div>
