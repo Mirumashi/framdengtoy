@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
+  Bell,
   Calendar as CalendarIcon,
   Check,
   ChevronLeft,
@@ -220,10 +221,28 @@ function WeatherMiniIcon({
   }
 }
 
+export interface CalendarScheduledAlert {
+  id: string;
+  mode: 'ONCE' | 'WINDOW';
+  time: string;
+  windowStart: string;
+  windowEnd: string;
+  intervalMins: number;
+  subject: string;
+  body: string;
+  dateMode?: 'EVERY_DAY' | 'SINGLE_DATE' | 'DATE_RANGE';
+  date?: string;
+  dateStart?: string;
+  dateEnd?: string;
+  enabled?: boolean;
+}
+
 export interface ChecklistCalendarViewProps {
   activeActor: ActorContextLike;
   plots: FarmPlot[];
   activityLogs: FarmingActivityLog[];
+  scheduledAlerts?: CalendarScheduledAlert[];
+  onOpenAlertModal?: () => void;
   onToggleLogDone: (logId: string) => void;
   onAddActivityLog: (payload: {
     plotId: string;
@@ -243,10 +262,27 @@ export default function ChecklistCalendarView({
   activeActor,
   plots,
   activityLogs,
+  scheduledAlerts = [],
+  onOpenAlertModal,
   onToggleLogDone,
   onAddActivityLog,
   onNotify,
 }: ChecklistCalendarViewProps) {
+  const getAlertsForDate = useCallback(
+    (isoDate: string) =>
+      scheduledAlerts.filter((item) => {
+        if (item.enabled === false) return false;
+        const dMode = item.dateMode ?? 'EVERY_DAY';
+        if (dMode === 'SINGLE_DATE') return item.date === isoDate;
+        if (dMode === 'DATE_RANGE') {
+          return Boolean(
+            item.dateStart && item.dateEnd && isoDate >= item.dateStart && isoDate <= item.dateEnd
+          );
+        }
+        return true;
+      }),
+    [scheduledAlerts]
+  );
   const todayIso = useMemo(() => toIsoDateLocal(new Date()), []);
   const [currentMonth, setCurrentMonth] = useState<Date>(() => {
     const now = new Date();
@@ -781,11 +817,22 @@ export default function ChecklistCalendarView({
                       >
                         {cell.dayNum}
                       </span>
-                      {items.length > 0 && (
-                        <span className="rounded-full bg-emerald-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                          {items.length}
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1">
+                        {getAlertsForDate(cell.iso).length > 0 && (
+                          <span
+                            title="มีรายการตั้งเวลาแจ้งเตือน"
+                            className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-bold text-white"
+                          >
+                            <Bell className="h-2.5 w-2.5" />
+                            <span>{getAlertsForDate(cell.iso).length}</span>
+                          </span>
+                        )}
+                        {items.length > 0 && (
+                          <span className="rounded-full bg-emerald-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            {items.length}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* ชั้นข้อมูลฝนตก-ฝนแล้ง */}
@@ -902,6 +949,42 @@ export default function ChecklistCalendarView({
                 ไม่มีข้อมูลพยากรณ์ล่วงหน้าสำหรับวันนี้ (Open-Meteo แสดงล่วงหน้า 16 วันนับจากวันนี้)
               </div>
             ) : null}
+
+            {/* แจ้งเตือนที่ตั้งเวลาไว้ในวันนี้ */}
+            {getAlertsForDate(selectedDate).length > 0 && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-bold text-amber-950">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Bell className="h-3.5 w-3.5 text-amber-600" />
+                    <span>ตั้งเตือนวันนี้ ({getAlertsForDate(selectedDate).length})</span>
+                  </span>
+                  {onOpenAlertModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenAlertModal}
+                      className="text-[11px] font-bold text-emerald-800 underline underline-offset-2"
+                    >
+                      จัดการเวลาเตือน
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  {getAlertsForDate(selectedDate).map((al) => (
+                    <div
+                      key={al.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-white px-2.5 py-1.5 text-[11px]"
+                    >
+                      <span className="truncate font-bold text-stone-900">{al.subject}</span>
+                      <span className="shrink-0 font-semibold text-amber-800">
+                        {al.mode === 'ONCE'
+                          ? `${al.time} น.`
+                          : `${al.windowStart}–${al.windowEnd} น.`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* รายการกิจกรรมในวันนี้ */}
             <div className="space-y-2">

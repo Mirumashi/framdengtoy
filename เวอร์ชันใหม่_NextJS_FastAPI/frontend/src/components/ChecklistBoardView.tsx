@@ -629,18 +629,10 @@ export default function ChecklistBoardView({
 
   return (
     <div className="space-y-3">
-      {/* แถบเครื่องมือบนกระดาน (สไตล์ Miro) */}
+      {/* แถบเครื่องมือบนกระดาน (สไตล์ Miro — เข้าชุดกับแถบกรองหน้าแฟ้ม) */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white p-3 shadow-2xs">
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" onClick={onOpenCreateNote} className="min-h-10 rounded-lg text-xs">
-            <Plus className="h-3.5 w-3.5 mr-1" />
-            <span>จดโน้ตบนกระดาน</span>
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={onOpenCreateFolder} className="min-h-10 rounded-lg text-xs">
-            <FolderPlus className="h-3.5 w-3.5 mr-1" />
-            <span>สร้างแฟ้ม</span>
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => setShowPhotoModal(true)} className="min-h-10 rounded-lg text-xs">
+          <Button type="button" size="sm" variant="outline" onClick={() => setShowPhotoModal(true)} className="min-h-9 rounded-lg text-xs">
             <Camera className="h-3.5 w-3.5 mr-1" />
             <span>แปะรูปภาพ</span>
           </Button>
@@ -650,7 +642,7 @@ export default function ChecklistBoardView({
               size="sm"
               variant="outline"
               onClick={() => setLinkingFromId(null)}
-              className="min-h-10 rounded-lg border-amber-400 bg-amber-50 text-xs text-amber-900"
+              className="min-h-9 rounded-lg border-amber-400 bg-amber-50 text-xs text-amber-900"
             >
               <X className="h-3.5 w-3.5 mr-1" />
               <span>ยกเลิกการโยงเส้น</span>
@@ -683,9 +675,9 @@ export default function ChecklistBoardView({
             <button
               type="button"
               onClick={() => setBoardScope('MINE')}
-              className={`h-full rounded-md px-2.5 font-semibold transition-colors ${
+              className={`h-full rounded-md px-2.5 font-bold transition-colors ${
                 boardScope === 'MINE'
-                  ? 'bg-white text-emerald-900 shadow-2xs'
+                  ? 'bg-emerald-700 text-white shadow-2xs'
                   : 'text-stone-600 hover:text-stone-900'
               }`}
             >
@@ -694,9 +686,9 @@ export default function ChecklistBoardView({
             <button
               type="button"
               onClick={() => setBoardScope('ALL')}
-              className={`h-full rounded-md px-2.5 font-semibold transition-colors ${
+              className={`h-full rounded-md px-2.5 font-bold transition-colors ${
                 boardScope === 'ALL'
-                  ? 'bg-white text-emerald-900 shadow-2xs'
+                  ? 'bg-emerald-700 text-white shadow-2xs'
                   : 'text-stone-600 hover:text-stone-900'
               }`}
             >

@@ -85,6 +85,10 @@ interface ScheduledAlert {
   body: string;
   withEmail: boolean;
   toEmail?: string;
+  dateMode?: 'EVERY_DAY' | 'SINGLE_DATE' | 'DATE_RANGE';
+  date?: string;
+  dateStart?: string;
+  dateEnd?: string;
   repeatDaily?: boolean;
   enabled?: boolean;
   lastFiredSlot?: string;
@@ -358,7 +362,14 @@ export default function FarmingChecklistsPage() {
   const [alertWindowStart, setAlertWindowStart] = useState<string>('14:00');
   const [alertWindowEnd, setAlertWindowEnd] = useState<string>('16:00');
   const [alertIntervalMins, setAlertIntervalMins] = useState<number>(30);
-  const [alertRepeatDaily, setAlertRepeatDaily] = useState<boolean>(true);
+  const [alertDateMode, setAlertDateMode] = useState<'EVERY_DAY' | 'SINGLE_DATE' | 'DATE_RANGE'>('EVERY_DAY');
+  const [alertDate, setAlertDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [alertDateStart, setAlertDateStart] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [alertDateEnd, setAlertDateEnd] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 2);
+    return d.toISOString().slice(0, 10);
+  });
   const [activeReminderToast, setActiveReminderToast] = useState<{
     subject: string;
     body: string;
@@ -641,7 +652,16 @@ export default function FarmingChecklistsPage() {
       const dueItems = scheduledAlerts.filter((item) => {
         if (item.enabled === false) return false;
         if (item.lastFiredSlot === slot) return false;
-        if (item.repeatDaily === false && item.lastFiredSlot?.startsWith(today)) return false;
+        const dMode = item.dateMode ?? (item.repeatDaily === false ? 'SINGLE_DATE' : 'EVERY_DAY');
+        if (dMode === 'SINGLE_DATE' && item.date && today !== item.date) return false;
+        if (dMode === 'DATE_RANGE') {
+          if (!item.dateStart || !item.dateEnd || today < item.dateStart || today > item.dateEnd) {
+            return false;
+          }
+        }
+        if (item.repeatDaily === false && !item.dateMode && item.lastFiredSlot?.startsWith(today)) {
+          return false;
+        }
         if (item.mode === 'ONCE') {
           return hhmm === item.time;
         }
@@ -718,6 +738,10 @@ export default function FarmingChecklistsPage() {
             return;
           }
         }
+        if (alertDateMode === 'DATE_RANGE' && alertDateEnd < alertDateStart) {
+          setStatusBanner('กรุณาระบุวันสิ้นสุดให้มากกว่าหรือเท่ากับวันเริ่มต้น');
+          return;
+        }
         if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
           await Notification.requestPermission();
         }
@@ -735,7 +759,11 @@ export default function FarmingChecklistsPage() {
           body: alertBody.trim(),
           withEmail,
           toEmail: alertEmailTo.trim() || undefined,
-          repeatDaily: alertRepeatDaily,
+          dateMode: alertDateMode,
+          date: alertDateMode === 'SINGLE_DATE' ? alertDate : undefined,
+          dateStart: alertDateMode === 'DATE_RANGE' ? alertDateStart : undefined,
+          dateEnd: alertDateMode === 'DATE_RANGE' ? alertDateEnd : undefined,
+          repeatDaily: alertDateMode === 'EVERY_DAY',
           enabled: true,
         };
         setScheduledAlerts((prev) => [newScheduled, ...prev]);
@@ -1678,6 +1706,8 @@ export default function FarmingChecklistsPage() {
             activeActor={activeActor}
             plots={plots}
             activityLogs={activityLogs}
+            scheduledAlerts={scheduledAlerts}
+            onOpenAlertModal={() => setAlertModalOpen(true)}
             onToggleLogDone={handleToggleLogDone}
             onAddActivityLog={handleAddActivityLog}
             onNotify={setStatusBanner}
@@ -4589,15 +4619,64 @@ export default function FarmingChecklistsPage() {
               )}
 
               {alertScheduleMode !== 'NOW' && (
-                <label className="flex items-center gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={alertRepeatDaily}
-                    onChange={(e) => setAlertRepeatDaily(e.target.checked)}
-                    className="h-4 w-4 accent-emerald-800"
-                  />
-                  <span className="font-medium">เตือนซ้ำทุกวันตามเวลานี้ (ไม่ติ๊ก = เตือนเฉพาะวันนี้)</span>
-                </label>
+                <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 space-y-2">
+                  <FieldLabel>วันที่ต้องการแจ้งเตือน</FieldLabel>
+                  <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-stone-200/70 p-1">
+                    {(
+                      [
+                        ['EVERY_DAY', 'ทุกวัน'],
+                        ['SINGLE_DATE', 'ระบุวันที่'],
+                        ['DATE_RANGE', 'ช่วงวันที่ (6–8)'],
+                      ] as const
+                    ).map(([modeKey, modeLabel]) => (
+                      <button
+                        key={modeKey}
+                        type="button"
+                        onClick={() => setAlertDateMode(modeKey)}
+                        className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+                          alertDateMode === modeKey
+                            ? 'bg-white text-emerald-900 shadow-xs'
+                            : 'text-stone-600 hover:text-stone-900'
+                        }`}
+                      >
+                        {modeLabel}
+                      </button>
+                    ))}
+                  </div>
+                  {alertDateMode === 'SINGLE_DATE' && (
+                    <div>
+                      <FieldLabel>เลือกวันที่</FieldLabel>
+                      <input
+                        type="date"
+                        value={alertDate}
+                        onChange={(e) => setAlertDate(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
+                      />
+                    </div>
+                  )}
+                  {alertDateMode === 'DATE_RANGE' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <FieldLabel>ตั้งแต่วันที่</FieldLabel>
+                        <input
+                          type="date"
+                          value={alertDateStart}
+                          onChange={(e) => setAlertDateStart(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <FieldLabel>ถึงวันที่</FieldLabel>
+                        <input
+                          type="date"
+                          value={alertDateEnd}
+                          onChange={(e) => setAlertDateEnd(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
 
               <div>
@@ -4691,6 +4770,13 @@ export default function FarmingChecklistsPage() {
                             {item.mode === 'ONCE'
                               ? `เวลา ${item.time} น.`
                               : `${item.windowStart}–${item.windowEnd} น. (ทุก ${item.intervalMins} นาที)`}
+                          </span>
+                          <span className="inline-flex items-center rounded-md bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900">
+                            {item.dateMode === 'SINGLE_DATE' && item.date
+                              ? `วันที่ ${item.date}`
+                              : item.dateMode === 'DATE_RANGE' && item.dateStart && item.dateEnd
+                              ? `${item.dateStart} ถึง ${item.dateEnd}`
+                              : 'ทุกวัน'}
                           </span>
                           {item.withEmail && (
                             <span className="inline-flex items-center rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
