@@ -134,12 +134,70 @@ function parseHHMMToMins(hhmm: string): number | null {
 
 const NOTE_COLOR_PRESETS = [
   '#15803d',
-  '#d97706',
+  '#0d9488',
   '#0284c7',
+  '#2563eb',
   '#7c3aed',
   '#db2777',
   '#dc2626',
+  '#ea580c',
+  '#d97706',
+  '#475569',
 ] as const;
+
+function ColorPickerField({
+  label,
+  value,
+  fallbackColor = '#15803d',
+  onChange,
+  onClear,
+}: {
+  label: string;
+  value: string;
+  fallbackColor?: string;
+  onChange: (color: string) => void;
+  onClear: () => void;
+}) {
+  return (
+    <div>
+      <FieldLabel>{label}</FieldLabel>
+      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+        {NOTE_COLOR_PRESETS.map((c) => (
+          <button
+            key={c}
+            type="button"
+            title={`เลือกสี ${c}`}
+            aria-label={`เลือกสี ${c}`}
+            onClick={() => onChange(c)}
+            style={{ backgroundColor: c }}
+            className={`h-6 w-6 rounded-full border transition ${
+              value.toLowerCase() === c.toLowerCase()
+                ? 'scale-110 border-stone-900 ring-2 ring-stone-400 ring-offset-1'
+                : 'border-white/80 opacity-85 hover:opacity-100'
+            }`}
+          />
+        ))}
+        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-50">
+          <input
+            type="color"
+            aria-label="เลือกสีอิสระ"
+            value={value || fallbackColor}
+            onChange={(e) => onChange(e.target.value)}
+            className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0"
+          />
+          <span>เลือกสีเอง</span>
+        </label>
+        <button
+          type="button"
+          onClick={onClear}
+          className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
+        >
+          ล้างสี
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function sortByOrderIds<T extends { id: string }>(items: T[], orderIds: string[]): T[] {
   if (orderIds.length === 0) return items;
@@ -351,6 +409,21 @@ export default function FarmingChecklistsPage() {
     date: string;
     done: boolean;
     isPublic: boolean;
+    color: string;
+  } | null>(null);
+  const [editingFolder, setEditingFolder] = useState<{
+    id: string;
+    name: string;
+    description: string;
+    visibilityMode: CanonicalVisibilityMode;
+    color: string;
+  } | null>(null);
+  const [editingNote, setEditingNote] = useState<{
+    id: string;
+    title: string;
+    note: string;
+    visibilityMode: CanonicalVisibilityMode;
+    color: string;
   } | null>(null);
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState<boolean>(false);
   const [newFolderName, setNewFolderName] = useState<string>('');
@@ -609,7 +682,14 @@ export default function FarmingChecklistsPage() {
   };
 
   const handleChangeNoteColor = (noteId: string, color: string) => {
-    setNoteColors((prev) => ({ ...prev, [noteId]: color }));
+    setNoteColors((prev) => {
+      if (!color) {
+        const next = { ...prev };
+        delete next[noteId];
+        return next;
+      }
+      return { ...prev, [noteId]: color };
+    });
   };
 
   useEffect(() => {
@@ -1949,23 +2029,24 @@ export default function FarmingChecklistsPage() {
 
                             {isOwnerOrAdmin && (
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <div className="flex items-center gap-1" role="group" aria-label={`เลือกสีโน้ต ${note.title}`}>
-                                  {NOTE_COLOR_PRESETS.map((c) => (
-                                    <button
-                                      key={c}
-                                      type="button"
-                                      title={`เปลี่ยนสีโน้ตเป็น ${c}`}
-                                      aria-label={`เปลี่ยนสีโน้ตเป็น ${c}`}
-                                      onClick={() => handleChangeNoteColor(note.id, c)}
-                                      style={{ backgroundColor: c }}
-                                      className={`h-4 w-4 rounded-full border transition ${
-                                        noteColors[note.id] === c
-                                          ? 'scale-110 border-stone-900 ring-1 ring-stone-400'
-                                          : 'border-white/80 opacity-80 hover:opacity-100'
-                                      }`}
-                                    />
-                                  ))}
-                                </div>
+                                <button
+                                  type="button"
+                                  title="แก้ไขโน้ต"
+                                  aria-label={`แก้ไขโน้ต ${note.title}`}
+                                  onClick={() =>
+                                    setEditingNote({
+                                      id: note.id,
+                                      title: note.title,
+                                      note: note.note || '',
+                                      visibilityMode: note.visibilityMode,
+                                      color: noteColors[note.id] || '#15803d',
+                                    })
+                                  }
+                                  className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-bold text-stone-800 hover:bg-stone-100"
+                                >
+                                  <Pencil className="h-3.5 w-3.5 text-emerald-700" />
+                                  <span>แก้ไข</span>
+                                </button>
                                 <select
                                   aria-label={`ย้ายโน้ต ${note.title} เข้าแฟ้ม`}
                                   value=""
@@ -2250,6 +2331,24 @@ export default function FarmingChecklistsPage() {
                           )}
                           <button
                             type="button"
+                            title="แก้ไขแฟ้มนี้"
+                            aria-label={`แก้ไขแฟ้ม ${folder.name}`}
+                            onClick={() =>
+                              setEditingFolder({
+                                id: folder.id,
+                                name: folder.name,
+                                description: folder.description || '',
+                                visibilityMode: folder.visibilityMode,
+                                color: folder.color || '#1b5e20',
+                              })
+                            }
+                            className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                          >
+                            <Pencil className="h-3.5 w-3.5 text-emerald-700" />
+                            <span>แก้ไข</span>
+                          </button>
+                          <button
+                            type="button"
                             title="ลบแฟ้มนี้"
                             onClick={() => void handleDeleteCustomFolder(folder.id, folder.name)}
                             className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
@@ -2500,23 +2599,24 @@ export default function FarmingChecklistsPage() {
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {isOwnerOrAdmin && (
                                   <>
-                                    <div className="flex items-center gap-1" role="group" aria-label={`เลือกสีโน้ต ${note.title}`}>
-                                      {NOTE_COLOR_PRESETS.map((c) => (
-                                        <button
-                                          key={c}
-                                          type="button"
-                                          title={`เปลี่ยนสีโน้ตเป็น ${c}`}
-                                          aria-label={`เปลี่ยนสีโน้ตเป็น ${c}`}
-                                          onClick={() => handleChangeNoteColor(note.id, c)}
-                                          style={{ backgroundColor: c }}
-                                          className={`h-4 w-4 rounded-full border transition ${
-                                            noteColors[note.id] === c
-                                              ? 'scale-110 border-stone-900 ring-1 ring-stone-400'
-                                              : 'border-white/80 opacity-80 hover:opacity-100'
-                                          }`}
-                                        />
-                                      ))}
-                                    </div>
+                                    <button
+                                      type="button"
+                                      title="แก้ไขโน้ต"
+                                      aria-label={`แก้ไขโน้ต ${note.title}`}
+                                      onClick={() =>
+                                        setEditingNote({
+                                          id: note.id,
+                                          title: note.title,
+                                          note: note.note || '',
+                                          visibilityMode: note.visibilityMode,
+                                          color: noteColors[note.id] || '#15803d',
+                                        })
+                                      }
+                                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-bold text-stone-800 hover:bg-stone-100"
+                                    >
+                                      <Pencil className="h-3 w-3 text-emerald-700" />
+                                      <span>แก้ไข</span>
+                                    </button>
                                     <select
                                       aria-label={`สิทธิ์การมองเห็นของโน้ต ${note.title}`}
                                       value={note.visibilityMode}
@@ -2662,25 +2762,6 @@ export default function FarmingChecklistsPage() {
                                           <div className="text-[10.5px] text-stone-500">
                                             {log.isPublic ? 'เปิดเผยสาธารณะ' : 'เปิดเผยตามสิทธิ์แปลง'}
                                           </div>
-                                          {canManageThisPlot && (
-                                            <div className="flex flex-wrap items-center gap-1 pt-1">
-                                              {NOTE_COLOR_PRESETS.map((c) => (
-                                                <button
-                                                  key={c}
-                                                  type="button"
-                                                  aria-label={`เปลี่ยนสีบันทึกเป็น ${c}`}
-                                                  title="เปลี่ยนสีบันทึก"
-                                                  onClick={() => handleChangeNoteColor(log.id, c)}
-                                                  style={{ backgroundColor: c }}
-                                                  className={`h-3.5 w-3.5 rounded-full transition-transform hover:scale-110 ${
-                                                    noteColors[log.id] === c
-                                                      ? 'ring-2 ring-stone-800 ring-offset-1'
-                                                      : 'opacity-80 hover:opacity-100'
-                                                  }`}
-                                                />
-                                              ))}
-                                            </div>
-                                          )}
                                         </div>
                                       </div>
                                       <div className="flex items-center gap-1.5 shrink-0">
@@ -2698,6 +2779,7 @@ export default function FarmingChecklistsPage() {
                                                 date: log.date.slice(0, 10),
                                                 done: log.done,
                                                 isPublic: log.isPublic,
+                                                color: noteColors[log.id] || '#15803d',
                                               })
                                             }
                                             className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-800 hover:bg-stone-100"
@@ -3245,23 +3327,24 @@ export default function FarmingChecklistsPage() {
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     {isPlotOwnerOrAdmin && (
                                       <>
-                                        <div className="flex items-center gap-1" role="group" aria-label={`เลือกสีโน้ต ${note.title}`}>
-                                          {NOTE_COLOR_PRESETS.map((c) => (
-                                            <button
-                                              key={c}
-                                              type="button"
-                                              title={`เปลี่ยนสีโน้ตเป็น ${c}`}
-                                              aria-label={`เปลี่ยนสีโน้ตเป็น ${c}`}
-                                              onClick={() => handleChangeNoteColor(note.id, c)}
-                                              style={{ backgroundColor: c }}
-                                              className={`h-4 w-4 rounded-full border transition ${
-                                                noteColors[note.id] === c
-                                                  ? 'scale-110 border-stone-900 ring-1 ring-stone-400'
-                                                  : 'border-white/80 opacity-80 hover:opacity-100'
-                                              }`}
-                                            />
-                                          ))}
-                                        </div>
+                                        <button
+                                          type="button"
+                                          title="แก้ไขโน้ต"
+                                          aria-label={`แก้ไขโน้ต ${note.title}`}
+                                          onClick={() =>
+                                            setEditingNote({
+                                              id: note.id,
+                                              title: note.title,
+                                              note: note.note || '',
+                                              visibilityMode: note.visibilityMode,
+                                              color: noteColors[note.id] || '#15803d',
+                                            })
+                                          }
+                                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-bold text-stone-800 hover:bg-stone-100"
+                                        >
+                                          <Pencil className="h-3 w-3 text-emerald-700" />
+                                          <span>แก้ไข</span>
+                                        </button>
                                         <button
                                           type="button"
                                           onClick={() => void handleMoveQuickNote(note.id, '')}
@@ -3666,25 +3749,6 @@ export default function FarmingChecklistsPage() {
                                         )}
                                       </span>
                                     </div>
-                                    {isPlotOwnerOrAdmin && (
-                                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                        {NOTE_COLOR_PRESETS.map((c) => (
-                                          <button
-                                            key={c}
-                                            type="button"
-                                            aria-label={`เปลี่ยนสีบันทึกเป็น ${c}`}
-                                            title="เปลี่ยนสีบันทึก"
-                                            onClick={() => handleChangeNoteColor(log.id, c)}
-                                            style={{ backgroundColor: c }}
-                                            className={`h-3.5 w-3.5 rounded-full transition-transform hover:scale-110 ${
-                                              noteColors[log.id] === c
-                                                ? 'ring-2 ring-stone-800 ring-offset-1'
-                                                : 'opacity-80 hover:opacity-100'
-                                            }`}
-                                          />
-                                        ))}
-                                      </div>
-                                    )}
                                   </div>
                                 </div>
 
@@ -3704,6 +3768,7 @@ export default function FarmingChecklistsPage() {
                                           date: log.date.slice(0, 10),
                                           done: log.done,
                                           isPublic: log.isPublic,
+                                          color: noteColors[log.id] || '#15803d',
                                         })
                                       }
                                       className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
@@ -5012,7 +5077,10 @@ export default function FarmingChecklistsPage() {
                   done: editingLog.done,
                   isPublic: editingLog.isPublic,
                 });
-                if (ok) setEditingLog(null);
+                if (ok) {
+                  handleChangeNoteColor(editingLog.id, editingLog.color);
+                  setEditingLog(null);
+                }
               }}
               className="space-y-3 text-xs"
             >
@@ -5066,6 +5134,16 @@ export default function FarmingChecklistsPage() {
                   }
                 />
               </div>
+              <ColorPickerField
+                label="สีแถบกำกับบันทึก"
+                value={editingLog.color}
+                onChange={(color) =>
+                  setEditingLog((prev) => (prev ? { ...prev, color } : null))
+                }
+                onClear={() =>
+                  setEditingLog((prev) => (prev ? { ...prev, color: '' } : null))
+                }
+              />
               <div className="flex flex-wrap items-center gap-4">
                 <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-stone-800">
                   <input
@@ -5092,6 +5170,255 @@ export default function FarmingChecklistsPage() {
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={() => setEditingLog(null)}>
+                  ยกเลิก
+                </Button>
+                <Button type="submit">บันทึกการแก้ไข</Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: แก้ไขแฟ้มอิสระ */}
+      {editingFolder && (
+        <div
+          className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setEditingFolder(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
+              <h3 className="font-heading text-base font-bold text-stone-950 flex items-center gap-2">
+                <Pencil className="h-4 w-4 text-emerald-700" />
+                <span>แก้ไขแฟ้มอิสระ</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingFolder(null)}
+                className="rounded-lg p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const name = editingFolder.name.trim();
+                if (!name) return;
+                const payload = {
+                  name,
+                  description: editingFolder.description.trim(),
+                  visibilityMode: editingFolder.visibilityMode,
+                  color: editingFolder.color || '#1b5e20',
+                };
+                if (editingFolder.id.startsWith('local-folder-')) {
+                  const nowIso = new Date().toISOString();
+                  setNoteFolders((prev) =>
+                    prev.map((f) =>
+                      f.id === editingFolder.id
+                        ? { ...f, ...payload, updatedAt: nowIso }
+                        : f
+                    )
+                  );
+                  try {
+                    const raw = window.localStorage.getItem('thunglom_local_note_folders_v1');
+                    const existing: NoteFolder[] = raw ? JSON.parse(raw) : [];
+                    if (Array.isArray(existing)) {
+                      window.localStorage.setItem(
+                        'thunglom_local_note_folders_v1',
+                        JSON.stringify(
+                          existing.map((f) =>
+                            f.id === editingFolder.id
+                              ? { ...f, ...payload, updatedAt: nowIso }
+                              : f
+                          )
+                        )
+                      );
+                    }
+                  } catch {
+                    // ignore storage quota errors
+                  }
+                  setStatusBanner(`แก้ไขแฟ้ม "${name}" เรียบร้อยแล้ว`);
+                  setEditingFolder(null);
+                  return;
+                }
+                const res = await apiClient.updateNoteFolder(editingFolder.id, payload, activeActor);
+                if (res.ok && res.data) {
+                  setNoteFolders((prev) =>
+                    prev.map((f) => (f.id === editingFolder.id ? res.data! : f))
+                  );
+                  setStatusBanner(`แก้ไขแฟ้ม "${res.data.name}" เรียบร้อยแล้ว`);
+                  setEditingFolder(null);
+                } else {
+                  setStatusBanner(res.errorMessage || 'ไม่สามารถแก้ไขแฟ้มได้');
+                }
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div>
+                <FieldLabel>ชื่อแฟ้ม *</FieldLabel>
+                <Input
+                  required
+                  value={editingFolder.name}
+                  onChange={(e) =>
+                    setEditingFolder((prev) => (prev ? { ...prev, name: e.target.value } : null))
+                  }
+                />
+              </div>
+              <div>
+                <FieldLabel>คำอธิบายแฟ้ม</FieldLabel>
+                <Textarea
+                  rows={2}
+                  value={editingFolder.description}
+                  onChange={(e) =>
+                    setEditingFolder((prev) =>
+                      prev ? { ...prev, description: e.target.value } : null
+                    )
+                  }
+                />
+              </div>
+              <div>
+                <FieldLabel>สิทธิ์การมองเห็น</FieldLabel>
+                <select
+                  value={editingFolder.visibilityMode}
+                  onChange={(e) =>
+                    setEditingFolder((prev) =>
+                      prev
+                        ? { ...prev, visibilityMode: e.target.value as CanonicalVisibilityMode }
+                        : null
+                    )
+                  }
+                  className="mt-1 min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-semibold text-stone-900"
+                >
+                  <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
+                  <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
+                  <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
+                </select>
+              </div>
+              <ColorPickerField
+                label="สีแถบแฟ้ม"
+                value={editingFolder.color}
+                fallbackColor="#1b5e20"
+                onChange={(color) =>
+                  setEditingFolder((prev) => (prev ? { ...prev, color } : null))
+                }
+                onClear={() =>
+                  setEditingFolder((prev) => (prev ? { ...prev, color: '' } : null))
+                }
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setEditingFolder(null)}>
+                  ยกเลิก
+                </Button>
+                <Button type="submit">บันทึกการแก้ไข</Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: แก้ไขโน้ตด่วน */}
+      {editingNote && (
+        <div
+          className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setEditingNote(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
+              <h3 className="font-heading text-base font-bold text-stone-950 flex items-center gap-2">
+                <Pencil className="h-4 w-4 text-emerald-700" />
+                <span>แก้ไขโน้ตด่วน</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingNote(null)}
+                className="rounded-lg p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const title = editingNote.title.trim();
+                if (!title) return;
+                const res = await apiClient.updateQuickNote(
+                  editingNote.id,
+                  {
+                    title,
+                    note: editingNote.note.trim(),
+                    visibilityMode: editingNote.visibilityMode,
+                  },
+                  activeActor
+                );
+                if (res.ok && res.data) {
+                  setQuickNotes((prev) =>
+                    prev.map((n) => (n.id === editingNote.id ? res.data! : n))
+                  );
+                  handleChangeNoteColor(editingNote.id, editingNote.color);
+                  setStatusBanner(`แก้ไขโน้ต "${res.data.title}" เรียบร้อยแล้ว`);
+                  setEditingNote(null);
+                } else {
+                  setStatusBanner(res.errorMessage || 'ไม่สามารถแก้ไขโน้ตได้');
+                }
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div>
+                <FieldLabel>หัวข้อโน้ต *</FieldLabel>
+                <Input
+                  required
+                  value={editingNote.title}
+                  onChange={(e) =>
+                    setEditingNote((prev) => (prev ? { ...prev, title: e.target.value } : null))
+                  }
+                />
+              </div>
+              <div>
+                <FieldLabel>รายละเอียดโน้ต</FieldLabel>
+                <Textarea
+                  rows={3}
+                  value={editingNote.note}
+                  onChange={(e) =>
+                    setEditingNote((prev) => (prev ? { ...prev, note: e.target.value } : null))
+                  }
+                />
+              </div>
+              <div>
+                <FieldLabel>สิทธิ์การมองเห็น</FieldLabel>
+                <select
+                  value={editingNote.visibilityMode}
+                  onChange={(e) =>
+                    setEditingNote((prev) =>
+                      prev
+                        ? { ...prev, visibilityMode: e.target.value as CanonicalVisibilityMode }
+                        : null
+                    )
+                  }
+                  className="mt-1 min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-semibold text-stone-900"
+                >
+                  <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
+                  <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
+                  <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
+                </select>
+              </div>
+              <ColorPickerField
+                label="สีแถบกำกับโน้ต"
+                value={editingNote.color}
+                onChange={(color) =>
+                  setEditingNote((prev) => (prev ? { ...prev, color } : null))
+                }
+                onClear={() =>
+                  setEditingNote((prev) => (prev ? { ...prev, color: '' } : null))
+                }
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setEditingNote(null)}>
                   ยกเลิก
                 </Button>
                 <Button type="submit">บันทึกการแก้ไข</Button>
