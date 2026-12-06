@@ -573,6 +573,16 @@ html.dark .leaflet-popup-tip {
   color: #82c9a5 !important;
 }
 
+html.dark .leaflet-bar a {
+  background-color: var(--surface-panel-alpha) !important;
+  color: var(--ink-primary) !important;
+  border-color: var(--border-hairline) !important;
+}
+
+html.dark .leaflet-bar a:hover {
+  background-color: var(--surface-subtle) !important;
+}
+
 @media (max-width: 639px) {
   .leaflet-bar a,
   .leaflet-touch .leaflet-bar a {

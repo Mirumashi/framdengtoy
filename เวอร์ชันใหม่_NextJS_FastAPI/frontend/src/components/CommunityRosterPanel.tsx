@@ -1901,8 +1901,47 @@ export default function CommunityRosterPanel({
               )}
             </div>
 
-            {/* ตารางทำเนียบสมาชิก 28 คน */}
-            <div className="overflow-x-auto rounded-lg border border-[#d4d6ce]">
+            {/* มุมมองการ์ดบนมือถือ (< md) */}
+            <div className="space-y-2.5 md:hidden">
+              {filteredRoster.length === 0 ? (
+                <div className="rounded-lg border border-[#d4d6ce] bg-white p-6 text-center text-xs text-[#5a655c]">
+                  ไม่พบข้อมูลสมาชิกที่ตรงกับคำค้นหา
+                </div>
+              ) : (
+                filteredRoster.map((member) => (
+                  <div
+                    key={`m-roster-${member.id}`}
+                    className="rounded-lg border border-[#d4d6ce] bg-white p-3.5 text-xs space-y-2 shadow-2xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-[#1c241e] truncate">{member.name}</div>
+                        <div className="text-[11px] text-[#5a655c]">{member.code} • {member.plotName}</div>
+                      </div>
+                      <span className={`shrink-0 inline-flex rounded border px-2 py-0.5 text-[10px] font-semibold ${getRoleBadgeClasses(member.roleGroup)}`}>
+                        {member.roleTitle}
+                      </span>
+                    </div>
+                    <div className="text-[#2d3830]">
+                      พันธุ์: <strong>{dynamicVarietyLabel[member.riceVariety] ?? member.riceVariety}</strong> •{' '}
+                      {member.decimalRai > 0 ? `${member.rai} ไร่ ${member.ngan} งาน` : 'ไม่มีแปลง'}
+                    </div>
+                    {member.phone && (
+                      <a
+                        href={`tel:${member.phone.replace(/[^0-9+]/g, '')}`}
+                        className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 font-bold text-emerald-900"
+                      >
+                        <Phone className="h-4 w-4" />
+                        <span>โทร. {member.phone}</span>
+                      </a>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* ตารางทำเนียบสมาชิก */}
+            <div className="hidden md:block overflow-x-auto rounded-lg border border-[#d4d6ce]">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-[#d4d6ce] bg-[#f4f3ee] text-[11px] font-bold uppercase text-[#3d473f]">
@@ -1937,10 +1976,13 @@ export default function CommunityRosterPanel({
                           <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#5a655c]">
                             <span className="font-mono">{member.code}</span>
                             <span>•</span>
-                            <span className="inline-flex items-center gap-1">
-                              <Phone className="h-3 w-3 text-[#7a847b]" />
-                              {member.phone}
-                            </span>
+                            <a
+                              href={`tel:${member.phone.replace(/[^0-9+]/g, '')}`}
+                              className="inline-flex items-center gap-1 font-semibold text-[#1b5e20] hover:underline"
+                            >
+                              <Phone className="h-3 w-3" />
+                              <span>{member.phone}</span>
+                            </a>
                           </div>
                         </td>
                         <td className="whitespace-nowrap px-3.5 py-3">

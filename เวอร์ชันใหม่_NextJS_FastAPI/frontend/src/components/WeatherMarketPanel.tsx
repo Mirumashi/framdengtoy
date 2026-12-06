@@ -434,6 +434,7 @@ export default function WeatherMarketPanel({
   const [isLoadingWeather, setIsLoadingWeather] = useState<boolean>(false);
   const [weatherSource, setWeatherSource] = useState<'LIVE' | 'FALLBACK'>('FALLBACK');
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string>('กำลังตรวจสอบข้อมูลล่าสุด...');
+  const [activeSectionTab, setActiveSectionTab] = useState<'WEATHER' | 'MARKET'>('WEATHER');
 
   // Load saved rice prices from backend API & localStorage, with optional auto-sync every 5 minutes
   const syncRicePricesFromApi = useCallback(async (forceRefresh = false) => {
@@ -676,11 +677,80 @@ export default function WeatherMarketPanel({
   }, [editPriceToday, editPriceTomorrow]);
 
   return (
-    <div className="space-y-8 text-[#1c241e]">
+    <div className="space-y-6 text-[#1c241e]">
+      {/* แถบสรุปตัดสินใจเร็วกลางแปลง + สลับแท็บ อากาศ / ราคาข้าว */}
+      {(() => {
+        const todayRain = weatherData.daily.precipitation_sum[0] ?? 0;
+        const todayProb = weatherData.daily.precipitation_probability_max[0] ?? 0;
+        const canDryOrSpray = todayRain < 1 && todayProb < 40;
+        return (
+          <div className="rounded-xl border border-stone-200 bg-white p-3.5 shadow-2xs space-y-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-xs">
+              <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2">
+                <div className="text-[11px] font-bold text-sky-900">ฝนวันนี้</div>
+                <div className="mt-0.5 text-sm font-extrabold text-sky-950">
+                  {todayRain.toFixed(1)} มม. · โอกาสตก {todayProb}%
+                </div>
+              </div>
+              <div
+                className={`rounded-lg border px-3 py-2 ${
+                  canDryOrSpray
+                    ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
+                    : 'border-amber-200 bg-amber-50/80 text-amber-950'
+                }`}
+              >
+                <div className="text-[11px] font-bold">ตากข้าว / พ่นยาวันนี้</div>
+                <div className="mt-0.5 text-sm font-extrabold">
+                  {canDryOrSpray ? 'เหมาะสม (ฝนน้อย)' : 'ควรเลี่ยง (มีโอกาสฝน)'}
+                </div>
+              </div>
+              <div
+                className={`rounded-lg border px-3 py-2 ${
+                  weatherAnalysis.isDroughtWatch
+                    ? 'border-amber-300 bg-amber-50/90 text-amber-950'
+                    : 'border-stone-200 bg-stone-50 text-stone-900'
+                }`}
+              >
+                <div className="text-[11px] font-bold">แนวโน้ม 7 วัน</div>
+                <div className="mt-0.5 text-sm font-extrabold">
+                  {weatherAnalysis.isDroughtWatch
+                    ? `เฝ้าระวังแล้ง (แห้ง ${weatherAnalysis.dryDaysCount} วัน)`
+                    : `ฝนรวม ${weatherAnalysis.total7DayRain.toFixed(1)} มม.`}
+                </div>
+              </div>
+            </div>
+            <div className="inline-flex w-full sm:w-auto rounded-lg border border-stone-300 bg-stone-100 p-1 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setActiveSectionTab('WEATHER')}
+                className={`flex-1 sm:flex-initial min-h-11 sm:min-h-9 rounded-md px-3.5 py-1.5 transition ${
+                  activeSectionTab === 'WEATHER'
+                    ? 'bg-emerald-900 text-white shadow-2xs'
+                    : 'text-stone-700 hover:bg-white'
+                }`}
+              >
+                สภาพอากาศ & พยากรณ์ฝน
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSectionTab('MARKET')}
+                className={`flex-1 sm:flex-initial min-h-11 sm:min-h-9 rounded-md px-3.5 py-1.5 transition ${
+                  activeSectionTab === 'MARKET'
+                    ? 'bg-emerald-900 text-white shadow-2xs'
+                    : 'text-stone-700 hover:bg-white'
+                }`}
+              >
+                ราคาข้าว & โรงสี ({displayRicePrices.length})
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* ===================================================================== */}
       {/* ส่วนที่ 1: แนวโน้มราคาข้าวเปลือกและเมล็ดพันธุ์ (วันนี้ และ คาดการณ์วันพรุ่งนี้) */}
       {/* ===================================================================== */}
-      <section className="space-y-4">
+      <section className={activeSectionTab === 'MARKET' ? 'space-y-4' : 'hidden'}>
         <div className="rounded-lg border border-[#143d18] bg-[#163d1b] p-6 text-white shadow-sm">
           <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
             <div className="space-y-1.5">
@@ -735,7 +805,7 @@ export default function WeatherMarketPanel({
               <button
                 type="button"
                 onClick={() => onNavigateTab('map')}
-                className="inline-flex items-center gap-2 rounded-md bg-amber-400 px-4 py-2 text-xs font-bold text-[#1c241e] shadow-sm transition hover:bg-amber-300"
+                className="inline-flex min-h-11 sm:min-h-9 items-center gap-2 rounded-md border border-white/30 bg-white/15 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-white/25"
               >
                 <MapPin className="h-4 w-4" />
                 <span>ดูแผนที่พิกัดโรงสีข้าว</span>
@@ -873,7 +943,7 @@ export default function WeatherMarketPanel({
                     <button
                       type="button"
                       onClick={() => openEditModal(variety)}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 font-semibold text-[#1b5e20] transition hover:bg-[#edf5ef]"
+                      className="inline-flex min-h-11 sm:min-h-8 items-center gap-1 rounded px-2.5 py-1 font-semibold text-[#1b5e20] transition hover:bg-[#edf5ef]"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                       <span>แก้ไขราคาวันนี้/พรุ่งนี้</span>
@@ -889,7 +959,7 @@ export default function WeatherMarketPanel({
       {/* ===================================================================== */}
       {/* ส่วนที่ 2: สถานะฝนตกและแนวโน้มภาวะฝนแล้ง (Open-Meteo API + Fallback)   */}
       {/* ===================================================================== */}
-      <section className="rounded-lg border border-[#d4d6ce] bg-white p-6 shadow-sm space-y-5">
+      <section className={activeSectionTab === 'WEATHER' ? 'rounded-lg border border-[#d4d6ce] bg-white p-6 shadow-sm space-y-5' : 'hidden'}>
         <div className="flex flex-col gap-3 border-b border-[#e6e8e1] pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#1b5e20]">
@@ -1151,7 +1221,7 @@ export default function WeatherMarketPanel({
       {/* ===================================================================== */}
       {/* ส่วนที่ 3: เปรียบเทียบราคารับซื้อของโรงสีข้าวแต่ละแห่งในพื้นที่ใกล้เคียง   */}
       {/* ===================================================================== */}
-      <section className="rounded-lg border border-[#d4d6ce] bg-white p-6 shadow-sm space-y-4">
+      <section className={activeSectionTab === 'MARKET' ? 'rounded-lg border border-[#d4d6ce] bg-white p-6 shadow-sm space-y-4' : 'hidden'}>
         <div className="flex flex-col gap-3 border-b border-[#e6e8e1] pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#1b5e20]">
@@ -1190,10 +1260,13 @@ export default function WeatherMarketPanel({
                     <span>โรงสีข้าว</span>
                   </span>
                   <h3 className="text-sm font-bold text-[#1c241e]">{mill.name}</h3>
-                  <span className="inline-flex items-center gap-1 text-xs text-[#5f6b61]">
-                    <Phone className="h-3 w-3" />
+                  <a
+                    href={`tel:${mill.phone.replace(/[^0-9+]/g, '')}`}
+                    className="inline-flex min-h-11 sm:min-h-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                  >
+                    <Phone className="h-3.5 w-3.5" />
                     <span>โทร. {mill.phone}</span>
-                  </span>
+                  </a>
                 </div>
 
                 <div className="text-xs font-bold text-amber-800">

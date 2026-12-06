@@ -156,6 +156,7 @@ export default function IssueReportsPage() {
   const isExecutiveOrAdmin = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role);
   const [categoryTab, setCategoryTab] = useState<ReportCategoryTab>('ALL');
   const [audienceFilter, setAudienceFilter] = useState<'ALL' | IssueTargetAudience>('ALL');
+  const [mobileReportTab, setMobileReportTab] = useState<'CREATE' | 'TRACK'>('CREATE');
 
   useEffect(() => {
     if (selectedPlot?.id) {
@@ -426,9 +427,35 @@ export default function IssueReportsPage() {
           </div>
         </section>
 
+        {/* สลับแท็บบนมือถือ (< lg): แจ้งปัญหาใหม่ | ติดตามแฟ้ม */}
+        <div className="lg:hidden inline-flex w-full rounded-xl border border-stone-300 bg-stone-100 p-1 text-xs font-bold">
+          <button
+            type="button"
+            onClick={() => setMobileReportTab('CREATE')}
+            className={`flex-1 min-h-11 rounded-lg px-3 py-2 transition ${
+              mobileReportTab === 'CREATE'
+                ? 'bg-emerald-900 text-white shadow-xs'
+                : 'text-stone-700'
+            }`}
+          >
+            + แจ้งปัญหา / ขอต้นกล้า
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileReportTab('TRACK')}
+            className={`flex-1 min-h-11 rounded-lg px-3 py-2 transition ${
+              mobileReportTab === 'TRACK'
+                ? 'bg-emerald-900 text-white shadow-xs'
+                : 'text-stone-700'
+            }`}
+          >
+            ติดตามแฟ้ม ({summary.pending + summary.reviewing + summary.resolved + summary.escalated})
+          </button>
+        </div>
+
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
           {/* ฝั่งซ้าย 5 คอลัมน์: ฟอร์มเปิดแฟ้มแจ้งปัญหาใหม่ */}
-          <section className="rounded-xl border border-stone-200 bg-white p-5 sm:p-6 shadow-2xs lg:col-span-5 space-y-4">
+          <section className={`${mobileReportTab === 'CREATE' ? 'block' : 'hidden lg:block'} rounded-xl border border-stone-200 bg-white p-5 sm:p-6 shadow-2xs lg:col-span-5 space-y-4`}>
             <div className="border-b border-stone-100 pb-3">
               <h2 className="font-heading text-lg font-bold text-stone-950">
                 สร้างแฟ้มแจ้งปัญหาหรือขอรับต้นกล้าใหม่
@@ -535,12 +562,13 @@ export default function IssueReportsPage() {
                   3. แนบรูปภาพหลักฐาน (บังคับสำหรับเกษตรกร / ขอรับต้นกล้า):
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-900">
+                  <label className="inline-flex min-h-11 sm:min-h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-900">
                     <Camera className="h-4 w-4" />
-                    <span>ถ่ายรูป / เลือกรูปจากเครื่อง</span>
+                    <span>ถ่ายรูปจากกล้อง / เลือกจากเครื่อง</span>
                     <input
                       type="file"
                       accept="image/*"
+                      capture="environment"
                       onChange={handlePhotoUpload}
                       className="hidden"
                     />
@@ -745,7 +773,7 @@ export default function IssueReportsPage() {
           </section>
 
           {/* ฝั่งขวา 7 คอลัมน์: ตู้แฟ้มเปิด-ปิดรายการปัญหา */}
-          <section className="rounded-xl border border-stone-200 bg-white p-5 sm:p-6 shadow-2xs lg:col-span-7 space-y-4">
+          <section className={`${mobileReportTab === 'TRACK' ? 'block' : 'hidden lg:block'} rounded-xl border border-stone-200 bg-white p-5 sm:p-6 shadow-2xs lg:col-span-7 space-y-4`}>
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-3">
               <div>
                 <h2 className="font-heading text-lg font-bold text-stone-950">

@@ -87,7 +87,25 @@ export default function CommunityPage() {
               </span>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-3">
+              {/* มือถือ: แถบสรุปพับได้เพื่อไม่ดันกระดานชุมชนตกขอบ */}
+              <details className="md:hidden rounded-lg border border-[#e2e5dd] bg-[#fafaf7] p-3 text-xs">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-bold text-[#1c241e]">
+                  <span>
+                    สรุปกลุ่ม: {executiveStats.totalMembers} คน • {executiveStats.areaFormatted} • {executiveStats.totalIssues} เคส
+                  </span>
+                  <span className="text-[11px] text-[#1b5e20]">ดูเพิ่ม ▾</span>
+                </summary>
+                <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-[#eceee7] pt-2.5">
+                  <div>พื้นที่ในแผนที่ ({executiveStats.totalPlots} แปลง): <strong>{executiveStats.areaFormatted}</strong></div>
+                  <div>ปัญหา: รอ {executiveStats.pending} • กำลังตรวจ {executiveStats.reviewing} • เสร็จ {executiveStats.resolved}</div>
+                  <Link href="/reports" className="inline-flex min-h-10 items-center font-bold text-[#6b21a8] underline">
+                    ไปหน้าคัดกรองและอนุมัติ ({executiveStats.escalated} รายการ) →
+                  </Link>
+                </div>
+              </details>
+
+              <div className="hidden md:block space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eceee7] pb-3">
                 <div className="flex items-center gap-2">
                   <BarChart3 className="h-5 w-5 text-[#1b5e20]" />
@@ -160,6 +178,7 @@ export default function CommunityPage() {
                     ไปหน้าคัดกรองและอนุมัติ →
                   </Link>
                 </div>
+              </div>
               </div>
             </div>
           )}

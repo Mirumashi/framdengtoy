@@ -660,18 +660,46 @@ export default function FarmingChecklistsPage() {
       if (newNoteColor) {
         handleChangeNoteColor(res.data.id, newNoteColor);
       }
+      if (newNotePhotoUrl) {
+        setNotePhotos((prev) => {
+          const next = { ...prev, [res.data!.id]: newNotePhotoUrl };
+          try {
+            window.localStorage.setItem('thunglom_note_photos_v1', JSON.stringify(next));
+          } catch {
+            // ignore
+          }
+          return next;
+        });
+      }
       if (newNoteEnableAlert) {
-        appendScheduledAlertFromLog(
-          res.data.title,
-          newNoteAlertDate || new Date().toISOString().slice(0, 10),
-          newNoteAlertEndDate,
-          newNoteAlertTime,
-          newNoteBody.trim()
-        );
+        const isRange = newNoteAlertDateMode === 'DATE_RANGE' && newNoteAlertEndDate >= newNoteAlertDate;
+        const newScheduled: ScheduledAlert = {
+          id:
+            typeof crypto !== 'undefined' && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `sched-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          mode: newNoteAlertMode,
+          time: newNoteAlertTime || '08:00',
+          windowStart: newNoteAlertWindowStart || '08:00',
+          windowEnd: newNoteAlertWindowEnd || '17:00',
+          intervalMins: 30,
+          subject: res.data.title,
+          body: newNoteBody.trim(),
+          withEmail: false,
+          dateMode: newNoteAlertDateMode,
+          date: newNoteAlertDateMode === 'SINGLE_DATE' ? newNoteAlertDate : undefined,
+          dateStart: isRange ? newNoteAlertDate : undefined,
+          dateEnd: isRange ? newNoteAlertEndDate : undefined,
+          repeatDaily: newNoteAlertDateMode === 'EVERY_DAY',
+          enabled: true,
+          createdAt: new Date().toISOString(),
+        };
+        setScheduledAlerts((prev) => [newScheduled, ...prev]);
       }
       setNewNoteTitle('');
       setNewNoteBody('');
       setNewNoteColor('');
+      setNewNotePhotoUrl('');
       setNewNoteEnableAlert(false);
       setNewNoteAlertEndDate('');
       setIsInboxFormOpen(false);
@@ -990,6 +1018,12 @@ export default function FarmingChecklistsPage() {
   const [newNoteAlertDate, setNewNoteAlertDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [newNoteAlertEndDate, setNewNoteAlertEndDate] = useState<string>('');
   const [newNoteAlertTime, setNewNoteAlertTime] = useState<string>('08:00');
+  const [newNoteAlertMode, setNewNoteAlertMode] = useState<'ONCE' | 'WINDOW'>('ONCE');
+  const [newNoteAlertWindowStart, setNewNoteAlertWindowStart] = useState<string>('08:00');
+  const [newNoteAlertWindowEnd, setNewNoteAlertWindowEnd] = useState<string>('17:00');
+  const [newNoteAlertDateMode, setNewNoteAlertDateMode] = useState<'SINGLE_DATE' | 'DATE_RANGE' | 'EVERY_DAY'>('SINGLE_DATE');
+  const [newNotePhotoUrl, setNewNotePhotoUrl] = useState<string>('');
+  const [notePhotos, setNotePhotos] = useState<Record<string, string>>({});
   const [createModalKind, setCreateModalKind] = useState<'NOTE_FOLDER' | 'PLOT_FOLDER'>('NOTE_FOLDER');
   const [newPlotVarietyInput, setNewPlotVarietyInput] = useState<string>('กข43');
 
@@ -1122,6 +1156,13 @@ export default function FarmingChecklistsPage() {
             if (typeof v === 'string') clean[k] = v;
           }
           setNoteColors(clean);
+        }
+      }
+      const rawNotePhotos = window.localStorage.getItem('thunglom_note_photos_v1');
+      if (rawNotePhotos) {
+        const parsedPhotos = JSON.parse(rawNotePhotos);
+        if (parsedPhotos && typeof parsedPhotos === 'object' && !Array.isArray(parsedPhotos)) {
+          setNotePhotos(parsedPhotos as Record<string, string>);
         }
       }
     } catch {
@@ -2021,6 +2062,18 @@ export default function FarmingChecklistsPage() {
             onChangeNoteColor={handleChangeNoteColor}
             logEndDates={logEndDates}
             onAttachPhotoToLog={(logId, photoUrl) => void handleUpdateActivityLog(logId, { photoUrl })}
+            notePhotos={notePhotos}
+            onAttachPhotoToNote={(noteId, photoUrl) => {
+              setNotePhotos((prev) => {
+                const next = { ...prev, [noteId]: photoUrl };
+                try {
+                  window.localStorage.setItem('thunglom_note_photos_v1', JSON.stringify(next));
+                } catch {
+                  // ignore
+                }
+                return next;
+              });
+            }}
             onRemindNode={(title, body) => {
               setAlertSubject(`แจ้งเตือน: ${title}`);
               setAlertBody(body);
@@ -2137,57 +2190,163 @@ export default function FarmingChecklistsPage() {
                       onChange={(e) => setNewNoteBody(e.target.value)}
                       placeholder="รายละเอียดเพิ่มเติม (ไม่บังคับ)..."
                     />
-                    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-stone-200 bg-white px-3 py-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] font-bold text-stone-700">สีโน้ต:</span>
-                        {['', '#15803d', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#db2777'].map((c) => (
-                          <button
-                            key={c || 'default'}
-                            type="button"
-                            aria-label={c ? `เลือกสี ${c}` : 'สีปกติ'}
-                            onClick={() => setNewNoteColor(c)}
-                            style={c ? { backgroundColor: c } : undefined}
-                            className={`h-5 w-5 rounded-full border transition ${
-                              c ? 'border-white shadow-2xs' : 'border-stone-300 bg-stone-100'
-                            } ${newNoteColor === c ? 'ring-2 ring-emerald-700 ring-offset-1 scale-110' : ''}`}
-                          />
-                        ))}
-                      </div>
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1 text-[11px] font-bold text-amber-950">
-                        <input
-                          type="checkbox"
-                          checked={newNoteEnableAlert}
-                          onChange={(e) => setNewNoteEnableAlert(e.target.checked)}
-                          className="h-4 w-4 accent-amber-600"
-                        />
-                        <Bell className="h-3.5 w-3.5 text-amber-700" />
-                        <span>ตั้งเวลาแจ้งเตือน</span>
-                      </label>
-                      {newNoteEnableAlert && (
+                    <div className="space-y-3 rounded-lg border border-stone-200 bg-white px-3 py-2.5">
+                      <div className="flex flex-wrap items-center gap-3">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <Input
-                            type="date"
-                            value={newNoteAlertDate}
-                            onChange={(e) => setNewNoteAlertDate(e.target.value)}
-                            aria-label="วันที่เริ่มแจ้งเตือน"
-                            className="h-8 w-36 text-xs"
+                          <span className="text-[11px] font-bold text-stone-700">สีโน้ต:</span>
+                          {['', '#15803d', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#db2777'].map((c) => (
+                            <button
+                              key={c || 'default'}
+                              type="button"
+                              aria-label={c ? `เลือกสี ${c}` : 'สีปกติ'}
+                              onClick={() => setNewNoteColor(c)}
+                              style={c ? { backgroundColor: c } : undefined}
+                              className={`h-5 w-5 rounded-full border transition ${
+                                c ? 'border-white shadow-2xs' : 'border-stone-300 bg-stone-100'
+                              } ${newNoteColor === c ? 'ring-2 ring-emerald-700 ring-offset-1 scale-110' : ''}`}
+                            />
+                          ))}
+                          <input
+                            type="color"
+                            value={newNoteColor || '#15803d'}
+                            onChange={(e) => setNewNoteColor(e.target.value)}
+                            aria-label="เลือกสีโน้ตอิสระ"
+                            className="h-6 w-6 cursor-pointer rounded border border-stone-300 bg-transparent p-0"
                           />
-                          <span className="text-[11px] text-stone-500">ถึง</span>
-                          <Input
-                            type="date"
-                            min={newNoteAlertDate}
-                            value={newNoteAlertEndDate}
-                            onChange={(e) => setNewNoteAlertEndDate(e.target.value)}
-                            aria-label="ถึงวันที่ (ไม่บังคับ)"
-                            className="h-8 w-36 text-xs"
+                        </div>
+                        <label className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-stone-300 bg-stone-50 px-2.5 py-1 text-[11px] font-bold text-stone-800 hover:bg-stone-100">
+                          <Camera className="h-3.5 w-3.5 text-emerald-700" />
+                          <span>{newNotePhotoUrl ? 'เปลี่ยนรูปภาพ' : 'แนบรูปภาพ'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                if (typeof reader.result === 'string') setNewNotePhotoUrl(reader.result);
+                              };
+                              reader.readAsDataURL(file);
+                            }}
+                            className="hidden"
                           />
-                          <Input
-                            type="time"
-                            value={newNoteAlertTime}
-                            onChange={(e) => setNewNoteAlertTime(e.target.value)}
-                            aria-label="เวลาแจ้งเตือน"
-                            className="h-8 w-28 text-xs"
+                        </label>
+                        <label className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1 text-[11px] font-bold text-amber-950">
+                          <input
+                            type="checkbox"
+                            checked={newNoteEnableAlert}
+                            onChange={(e) => setNewNoteEnableAlert(e.target.checked)}
+                            className="h-4 w-4 accent-amber-600"
                           />
+                          <Bell className="h-3.5 w-3.5 text-amber-700" />
+                          <span>ตั้งเวลาแจ้งเตือน</span>
+                        </label>
+                      </div>
+                      {newNotePhotoUrl && (
+                        <div className="flex items-center gap-2">
+                          <img src={newNotePhotoUrl} alt="ตัวอย่างรูปแนบโน้ต" className="h-14 w-20 rounded-md border border-stone-200 object-cover" />
+                          <button
+                            type="button"
+                            onClick={() => setNewNotePhotoUrl('')}
+                            className="text-[11px] font-bold text-rose-700 hover:underline"
+                          >
+                            ลบรูปแนบ
+                          </button>
+                        </div>
+                      )}
+                      {newNoteEnableAlert && (
+                        <div className="space-y-2.5 rounded-lg border border-amber-200/80 bg-amber-50/40 p-2.5">
+                          <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                            {(
+                              [
+                                ['SINGLE_DATE', 'เฉพาะวันที่'],
+                                ['DATE_RANGE', 'ช่วงวันที่ (ลากแถบปฏิทิน)'],
+                                ['EVERY_DAY', 'ทุกวัน'],
+                              ] as const
+                            ).map(([m, lbl]) => (
+                              <button
+                                key={m}
+                                type="button"
+                                onClick={() => setNewNoteAlertDateMode(m)}
+                                className={`rounded-md px-2.5 py-1 transition ${
+                                  newNoteAlertDateMode === m
+                                    ? 'bg-emerald-800 text-white'
+                                    : 'border border-stone-300 bg-white text-stone-700'
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                          {newNoteAlertDateMode !== 'EVERY_DAY' && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Input
+                                type="date"
+                                value={newNoteAlertDate}
+                                onChange={(e) => setNewNoteAlertDate(e.target.value)}
+                                aria-label="วันที่เริ่มแจ้งเตือน"
+                                className="h-9 w-36 text-xs"
+                              />
+                              {newNoteAlertDateMode === 'DATE_RANGE' && (
+                                <>
+                                  <span className="text-[11px] text-stone-600">ถึง</span>
+                                  <Input
+                                    type="date"
+                                    min={newNoteAlertDate}
+                                    value={newNoteAlertEndDate}
+                                    onChange={(e) => setNewNoteAlertEndDate(e.target.value)}
+                                    aria-label="ถึงวันที่"
+                                    className="h-9 w-36 text-xs"
+                                  />
+                                </>
+                              )}
+                            </div>
+                          )}
+                          <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() => setNewNoteAlertMode('ONCE')}
+                              className={`rounded-md px-2.5 py-1 ${
+                                newNoteAlertMode === 'ONCE'
+                                  ? 'bg-amber-600 text-white'
+                                  : 'border border-stone-300 bg-white text-stone-700'
+                              }`}
+                            >
+                              ตั้งเวลาเดี่ยว
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setNewNoteAlertMode('WINDOW')}
+                              className={`rounded-md px-2.5 py-1 ${
+                                newNoteAlertMode === 'WINDOW'
+                                  ? 'bg-amber-600 text-white'
+                                  : 'border border-stone-300 bg-white text-stone-700'
+                              }`}
+                            >
+                              ช่วงเวลา (เช่น 08:00–17:00)
+                            </button>
+                          </div>
+                          {newNoteAlertMode === 'ONCE' ? (
+                            <TimeWheelPicker
+                              label="เวลาแจ้งเตือน (24 ชม.)"
+                              value={newNoteAlertTime}
+                              onChange={setNewNoteAlertTime}
+                            />
+                          ) : (
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <TimeWheelPicker
+                                label="เวลาเริ่มต้น"
+                                value={newNoteAlertWindowStart}
+                                onChange={setNewNoteAlertWindowStart}
+                              />
+                              <TimeWheelPicker
+                                label="เวลาสิ้นสุด"
+                                value={newNoteAlertWindowEnd}
+                                onChange={setNewNoteAlertWindowEnd}
+                              />
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -2283,6 +2442,25 @@ export default function FarmingChecklistsPage() {
                                   <span>{note.title}</span>
                                 </div>
                                 {note.note && <div className="text-[11px] text-stone-600">{note.note}</div>}
+                                {notePhotos[note.id] && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setLightboxPhoto({
+                                        url: notePhotos[note.id],
+                                        title: note.title,
+                                        meta: `${note.ownerName} • ${formatThaiDateTime(note.createdAt)}`,
+                                      })
+                                    }
+                                    className="mt-1.5 block overflow-hidden rounded-lg border border-stone-200"
+                                  >
+                                    <img
+                                      src={notePhotos[note.id]}
+                                      alt={note.title}
+                                      className="h-24 w-36 object-cover hover:opacity-90"
+                                    />
+                                  </button>
+                                )}
                                 <div className="mt-0.5 text-[10px] text-stone-500">
                                   {note.ownerName} • {HISTORY_VISIBILITY_META[note.visibilityMode].shortLabel}
                                   {note.createdAt && (
@@ -2899,6 +3077,25 @@ export default function FarmingChecklistsPage() {
                                   <span>{note.title}</span>
                                 </div>
                                 {note.note && <div className="text-[11px] text-stone-600">{note.note}</div>}
+                                {notePhotos[note.id] && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setLightboxPhoto({
+                                        url: notePhotos[note.id],
+                                        title: note.title,
+                                        meta: `${note.ownerName} • ${formatThaiDateTime(note.createdAt)}`,
+                                      })
+                                    }
+                                    className="mt-1.5 block overflow-hidden rounded-lg border border-stone-200"
+                                  >
+                                    <img
+                                      src={notePhotos[note.id]}
+                                      alt={note.title}
+                                      className="h-24 w-36 object-cover hover:opacity-90"
+                                    />
+                                  </button>
+                                )}
                                 <div className="mt-0.5 text-[10px] text-stone-500">
                                   {note.ownerName} • {HISTORY_VISIBILITY_META[note.visibilityMode].shortLabel}
                                   {note.createdAt && (

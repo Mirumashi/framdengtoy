@@ -96,6 +96,8 @@ export interface ChecklistBoardViewProps {
   onRemindNode?: (title: string, body: string) => void;
   logEndDates?: Record<string, string>;
   onAttachPhotoToLog?: (logId: string, photoUrl: string) => void;
+  notePhotos?: Record<string, string>;
+  onAttachPhotoToNote?: (noteId: string, photoUrl: string) => void;
 }
 
 const CARD_WIDTH = 248;
@@ -136,6 +138,8 @@ export default function ChecklistBoardView({
   onRemindNode,
   logEndDates,
   onAttachPhotoToLog,
+  notePhotos,
+  onAttachPhotoToNote,
 }: ChecklistBoardViewProps) {
   const actorKey = activeActor.memberId || activeActor.userId || 'guest';
   const layoutStorageKey = `thunglom_miro_layout_v1_${actorKey}`;
@@ -244,6 +248,7 @@ export default function ChecklistBoardView({
         subtitle: n.note || `${n.ownerName} • ${HISTORY_VISIBILITY_META[n.visibilityMode].shortLabel}`,
         done: n.isDone,
         color: noteColors?.[n.id] || localNoteColors[n.id] || '#f59e0b',
+        imageUrl: notePhotos?.[n.id],
         folderId: n.folderId,
         ownerMemberId: n.ownerMemberId,
         rawNote: n,
@@ -301,7 +306,7 @@ export default function ChecklistBoardView({
       });
     });
     return list;
-  }, [quickNotes, noteFolders, plots, activityLogs, photoCards, noteColors, localNoteColors, logEndDates]);
+  }, [quickNotes, noteFolders, plots, activityLogs, photoCards, noteColors, localNoteColors, logEndDates, notePhotos]);
 
   const childCountByFolderId = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -741,6 +746,8 @@ export default function ChecklistBoardView({
     ]);
     if (photoTargetNodeId.startsWith('log:') && onAttachPhotoToLog) {
       onAttachPhotoToLog(photoTargetNodeId.replace('log:', ''), pendingPhotoDataUrl);
+    } else if (photoTargetNodeId.startsWith('note:') && onAttachPhotoToNote) {
+      onAttachPhotoToNote(photoTargetNodeId.replace('note:', ''), pendingPhotoDataUrl);
     }
     setPhotoTitleInput('');
     setPendingPhotoDataUrl(null);
