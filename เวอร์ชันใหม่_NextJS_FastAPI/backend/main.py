@@ -2972,3 +2972,62 @@ def decide_plot_size_request_endpoint(
     )
     assert updated is not None
     return updated
+
+
+@app.get("/api/calendar.ics", tags=["Calendar Sync"])
+def export_calendar_ics():
+    """Live iCalendar (.ics) subscription feed for Apple Calendar, Google Calendar, and Outlook."""
+    from fastapi.responses import Response
+    from datetime import datetime as _dt, timedelta as _td
+
+    logs = storage.list_activity_logs()
+    plots = {p["id"]: p for p in storage.list_plots()}
+    now_stamp = _dt.utcnow().strftime("%Y%m%dT%H%M%SZ")
+
+    def _esc(val: str) -> str:
+        return (
+            (val or "")
+            .replace("\\", "\\\\")
+            .replace("\n", "\\n")
+            .replace(",", "\\,")
+            .replace(";", "\\;")
+        )
+
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//ThungLom Rice Seed GIS//Calendar Feed//TH",
+        "X-WR-CALNAME:กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9",
+        "X-WR-TIMEZONE:Asia/Bangkok",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+    ]
+    for log in logs:
+        date_str = str(log.get("date") or "")[:10]
+        if len(date_str) != 10:
+            continue
+        try:
+            start_dt = _dt.strptime(date_str, "%Y-%m-%d")
+        except ValueError:
+            continue
+        end_dt = start_dt + _td(days=1)
+        plot = plots.get(log.get("plot_id", ""))
+        plot_name = plot["name"] if plot else "แปลงนา"
+        title = f"{log.get('title', 'กิจกรรมทำนา')} ({plot_name})"
+        desc = f"{log.get('stage', '')} — {log.get('note', '')}".strip(" —")
+        lines.extend([
+            "BEGIN:VEVENT",
+            f"UID:log-{log.get('id', '')}@thunglom.local",
+            f"DTSTAMP:{now_stamp}",
+            f"DTSTART;VALUE=DATE:{start_dt.strftime('%Y%m%d')}",
+            f"DTEND;VALUE=DATE:{end_dt.strftime('%Y%m%d')}",
+            f"SUMMARY:{_esc(title)}",
+            f"DESCRIPTION:{_esc(desc)}",
+            "END:VEVENT",
+        ])
+    lines.append("END:VCALENDAR")
+    return Response(
+        content="\r\n".join(lines),
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": 'inline; filename="thunglom-calendar.ics"'},
+    )

@@ -416,6 +416,7 @@ export default function ChecklistCalendarView({
   const [addIsPublic, setAddIsPublic] = useState<boolean>(true);
   const [addEnableAlert, setAddEnableAlert] = useState<boolean>(false);
   const [addAlertTime, setAddAlertTime] = useState<string>('08:00');
+  const [showCalendarSyncModal, setShowCalendarSyncModal] = useState<boolean>(false);
 
   const plotById = useMemo(() => {
     const map = new Map<string, FarmPlot>();
@@ -906,38 +907,12 @@ export default function ChecklistCalendarView({
 
             <button
               type="button"
-              onClick={() => {
-                const events = [
-                  ...scopedLogs.map(({ log, plot }) => ({
-                    uid: `log-${log.id}`,
-                    title: `${log.title} (${plot.name})`,
-                    description: `${log.stage}${log.note ? ` — ${log.note}` : ''}`,
-                    startIso: (log.date || '').slice(0, 10),
-                    endIso: logEndDates?.[log.id],
-                  })),
-                  ...scheduledAlerts
-                    .filter((a) => a.enabled !== false && (a.date || a.dateStart))
-                    .map((a) => ({
-                      uid: `alert-${a.id}`,
-                      title: `🔔 ${a.subject}`,
-                      description: a.body,
-                      startIso: (a.dateStart || a.date || todayIso).slice(0, 10),
-                      endIso: a.dateEnd,
-                      time: a.mode === 'ONCE' ? a.time : a.windowStart,
-                    })),
-                ].filter((ev) => Boolean(ev.startIso));
-                if (events.length === 0) {
-                  onNotify('ยังไม่มีกิจกรรมหรือแจ้งเตือนสำหรับส่งออก');
-                  return;
-                }
-                downloadIcsEvents(events, `thunglom-${selectedDate.slice(0, 7)}.ics`);
-                onNotify(`ส่งออก ${events.length} รายการเป็นไฟล์ปฏิทิน (.ics) สำหรับมือถือ/คอมแล้ว`);
-              }}
+              onClick={() => setShowCalendarSyncModal(true)}
               className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
-              title="ส่งออกไฟล์ .ics เพื่อนำเข้าปฏิทิน iPhone / Android / Windows / Mac"
+              title="เชื่อมปฏิทินบนมือถือและคอมพิวเตอร์อัตโนมัติ (Webcal / Google Calendar / .ics)"
             >
-              <Download className="h-3.5 w-3.5" />
-              <span>เชื่อมปฏิทินเครื่อง (.ics)</span>
+              <CalendarPlus className="h-3.5 w-3.5" />
+              <span>เชื่อมปฏิทินเครื่อง / มือถือ</span>
             </button>
 
             <button
@@ -1436,6 +1411,97 @@ export default function ChecklistCalendarView({
           </div>
         </div>
       </section>
+
+      {/* Modal เชื่อมปฏิทินเครื่อง / มือถืออัตโนมัติ */}
+      {showCalendarSyncModal && (() => {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1';
+        const feedHttpUrl = `http://${host}:8000/api/calendar.ics`;
+        const feedWebcalUrl = `webcal://${host}:8000/api/calendar.ics`;
+        return (
+          <div
+            className="fixed inset-0 z-[1200] flex items-center justify-center bg-stone-950/65 p-4"
+            onClick={() => setShowCalendarSyncModal(false)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-2xl space-y-3 text-xs"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
+                <h3 className="font-heading text-base font-bold text-stone-950 flex items-center gap-2">
+                  <CalendarPlus className="h-4 w-4 text-emerald-700" />
+                  <span>เชื่อมปฏิทินเครื่องและมือถือ</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowCalendarSyncModal(false)}
+                  className="rounded-lg p-1 text-stone-500 hover:bg-stone-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-stone-600 leading-relaxed">
+                เลือกวิธีเชื่อมตารางบันทึกทำนาและแจ้งเตือนเข้าแอปปฏิทินบน iPhone, Android, Windows หรือ Mac ได้ทันที:
+              </p>
+              <div className="space-y-2">
+                <a
+                  href={feedWebcalUrl}
+                  className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 font-bold text-white hover:bg-emerald-900"
+                >
+                  <CalendarPlus className="h-4 w-4" />
+                  <span>เปิดเชื่อมปฏิทินอัตโนมัติทันที (iOS / Mac / Outlook)</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(feedHttpUrl);
+                    onNotify('คัดลอกลิงก์ปฏิทิน (.ics) แล้ว — นำไปวางใน Google Calendar → จาก URL ได้เลย');
+                  }}
+                  className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-4 font-bold text-sky-900 hover:bg-sky-100"
+                >
+                  <span>คัดลอกลิงก์ Feed สำหรับ Google Calendar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const events = [
+                      ...scopedLogs.map(({ log, plot }) => ({
+                        uid: `log-${log.id}`,
+                        title: `${log.title} (${plot.name})`,
+                        description: `${log.stage}${log.note ? ` — ${log.note}` : ''}`,
+                        startIso: (log.date || '').slice(0, 10),
+                        endIso: logEndDates?.[log.id],
+                      })),
+                      ...scheduledAlerts
+                        .filter((a) => a.enabled !== false && (a.date || a.dateStart))
+                        .map((a) => ({
+                          uid: `alert-${a.id}`,
+                          title: `🔔 ${a.subject}`,
+                          description: a.body,
+                          startIso: (a.dateStart || a.date || todayIso).slice(0, 10),
+                          endIso: a.dateEnd,
+                          time: a.mode === 'ONCE' ? a.time : a.windowStart,
+                        })),
+                    ].filter((ev) => Boolean(ev.startIso));
+                    if (events.length === 0) {
+                      onNotify('ยังไม่มีกิจกรรมหรือแจ้งเตือนสำหรับส่งออก');
+                      return;
+                    }
+                    downloadIcsEvents(events, `thunglom-${selectedDate.slice(0, 7)}.ics`);
+                    onNotify(`ดาวน์โหลดไฟล์ปฏิทิน ${events.length} รายการ (.ics) แล้ว`);
+                  }}
+                  className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-stone-300 bg-white px-4 font-bold text-stone-800 hover:bg-stone-50"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>ดาวน์โหลดไฟล์ .ics (บันทึก + แจ้งเตือนเดือนนี้)</span>
+                </button>
+              </div>
+              <div className="rounded-lg bg-stone-50 p-2.5 text-[11px] text-stone-600 break-all">
+                ลิงก์ Feed: <code>{feedHttpUrl}</code>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal เพิ่มบันทึกในวันนี้ (ตั้งค่า activityDate = selectedDate อัตโนมัติ) */}
       {showAddModal && (

@@ -2229,6 +2229,78 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     return true;
   };
 
+  // Global scheduled alert checker so alerts set on /checklists also fire when user is on Home/other pages
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const checkGlobalAlerts = () => {
+      try {
+        const raw = window.localStorage.getItem('thunglom_scheduled_alerts_v1');
+        if (!raw) return;
+        const list = JSON.parse(raw) as Array<{
+          id: string;
+          mode: 'ONCE' | 'WINDOW';
+          time: string;
+          windowStart: string;
+          windowEnd: string;
+          intervalMins: number;
+          subject: string;
+          body: string;
+          dateMode?: 'EVERY_DAY' | 'SINGLE_DATE' | 'DATE_RANGE';
+          date?: string;
+          dateStart?: string;
+          dateEnd?: string;
+          repeatDaily?: boolean;
+          enabled?: boolean;
+          lastFiredSlot?: string;
+        }>;
+        if (!Array.isArray(list) || list.length === 0) return;
+        const now = new Date();
+        const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const totalMins = now.getHours() * 60 + now.getMinutes();
+        const slot = `${today}-${hhmm}`;
+        let changed = false;
+
+        const updated = list.map((item) => {
+          if (item.enabled === false || item.lastFiredSlot === slot) return item;
+          const dMode = item.dateMode ?? (item.repeatDaily === false ? 'SINGLE_DATE' : 'EVERY_DAY');
+          if (dMode === 'SINGLE_DATE' && item.date && today !== item.date) return item;
+          if (dMode === 'DATE_RANGE') {
+            if (!item.dateStart || !item.dateEnd || today < item.dateStart || today > item.dateEnd) return item;
+          }
+          let isDue = false;
+          if (item.mode === 'ONCE' && item.time) {
+            const [h, m] = item.time.split(':').map(Number);
+            if (!Number.isNaN(h) && !Number.isNaN(m)) {
+              const targetMins = h * 60 + m;
+              const firedToday = item.lastFiredSlot?.startsWith(today);
+              isDue = !firedToday && totalMins >= targetMins && totalMins <= targetMins + 2;
+            }
+          }
+          if (!isDue) return item;
+          changed = true;
+          setStatusBanner(`🔔 ถึงเวลาแจ้งเตือน (${hhmm} น.): ${item.subject}`);
+          if ('Notification' in window && Notification.permission === 'granted') {
+            try {
+              new Notification(item.subject, { body: item.body || 'แจ้งเตือนงานทำนา กลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9' });
+            } catch {
+              // ignore notification error
+            }
+          }
+          return { ...item, lastFiredSlot: slot };
+        });
+        if (changed) {
+          window.localStorage.setItem('thunglom_scheduled_alerts_v1', JSON.stringify(updated));
+        }
+      } catch {
+        // ignore storage errors
+      }
+    };
+    checkGlobalAlerts();
+    const timer = window.setInterval(checkGlobalAlerts, 10_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const value: ThungLomContextValue = useMemo(
     () => ({
       apiClient,

@@ -644,13 +644,28 @@ export default function FarmingChecklistsPage() {
     );
     if (res.ok && res.data) {
       setQuickNotes((prev) => [res.data!, ...prev]);
+      if (newNoteColor) {
+        handleChangeNoteColor(res.data.id, newNoteColor);
+      }
+      if (newNoteEnableAlert) {
+        appendScheduledAlertFromLog(
+          res.data.title,
+          newNoteAlertDate || new Date().toISOString().slice(0, 10),
+          newNoteAlertEndDate,
+          newNoteAlertTime,
+          newNoteBody.trim()
+        );
+      }
       setNewNoteTitle('');
       setNewNoteBody('');
+      setNewNoteColor('');
+      setNewNoteEnableAlert(false);
+      setNewNoteAlertEndDate('');
       setIsInboxFormOpen(false);
       setStatusBanner(
         newNoteTargetFolderId
           ? `บันทึกโน้ต "${res.data.title}" ลงในแฟ้มเรียบร้อยแล้ว`
-          : `บันทึกโน้ตนอกแฟ้ม "${res.data.title}" แล้ว (ลากหรือกดย้ายเข้าแฟ้มได้)`
+          : `บันทึกโน้ตนอกแฟ้ม "${res.data.title}" แล้ว (ลากไปเก็บในแฟ้มได้ทันที)`
       );
     } else {
       setStatusBanner(res.errorMessage || 'ไม่สามารถบันทึกโน้ตได้');
@@ -956,6 +971,11 @@ export default function FarmingChecklistsPage() {
   const [newLogPhotoUrl, setNewLogPhotoUrl] = useState<string>('');
   const [newLogEnableAlert, setNewLogEnableAlert] = useState<boolean>(false);
   const [newLogAlertTime, setNewLogAlertTime] = useState<string>('08:00');
+  const [newNoteColor, setNewNoteColor] = useState<string>('');
+  const [newNoteEnableAlert, setNewNoteEnableAlert] = useState<boolean>(false);
+  const [newNoteAlertDate, setNewNoteAlertDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [newNoteAlertEndDate, setNewNoteAlertEndDate] = useState<string>('');
+  const [newNoteAlertTime, setNewNoteAlertTime] = useState<string>('08:00');
   const [createModalKind, setCreateModalKind] = useState<'NOTE_FOLDER' | 'PLOT_FOLDER'>('NOTE_FOLDER');
   const [newPlotVarietyInput, setNewPlotVarietyInput] = useState<string>('กข43');
 
@@ -2102,6 +2122,60 @@ export default function FarmingChecklistsPage() {
                       onChange={(e) => setNewNoteBody(e.target.value)}
                       placeholder="รายละเอียดเพิ่มเติม (ไม่บังคับ)..."
                     />
+                    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-stone-200 bg-white px-3 py-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold text-stone-700">สีโน้ต:</span>
+                        {['', '#15803d', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#db2777'].map((c) => (
+                          <button
+                            key={c || 'default'}
+                            type="button"
+                            aria-label={c ? `เลือกสี ${c}` : 'สีปกติ'}
+                            onClick={() => setNewNoteColor(c)}
+                            style={c ? { backgroundColor: c } : undefined}
+                            className={`h-5 w-5 rounded-full border transition ${
+                              c ? 'border-white shadow-2xs' : 'border-stone-300 bg-stone-100'
+                            } ${newNoteColor === c ? 'ring-2 ring-emerald-700 ring-offset-1 scale-110' : ''}`}
+                          />
+                        ))}
+                      </div>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1 text-[11px] font-bold text-amber-950">
+                        <input
+                          type="checkbox"
+                          checked={newNoteEnableAlert}
+                          onChange={(e) => setNewNoteEnableAlert(e.target.checked)}
+                          className="h-4 w-4 accent-amber-600"
+                        />
+                        <Bell className="h-3.5 w-3.5 text-amber-700" />
+                        <span>ตั้งเวลาแจ้งเตือน</span>
+                      </label>
+                      {newNoteEnableAlert && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Input
+                            type="date"
+                            value={newNoteAlertDate}
+                            onChange={(e) => setNewNoteAlertDate(e.target.value)}
+                            aria-label="วันที่เริ่มแจ้งเตือน"
+                            className="h-8 w-36 text-xs"
+                          />
+                          <span className="text-[11px] text-stone-500">ถึง</span>
+                          <Input
+                            type="date"
+                            min={newNoteAlertDate}
+                            value={newNoteAlertEndDate}
+                            onChange={(e) => setNewNoteAlertEndDate(e.target.value)}
+                            aria-label="ถึงวันที่ (ไม่บังคับ)"
+                            className="h-8 w-36 text-xs"
+                          />
+                          <Input
+                            type="time"
+                            value={newNoteAlertTime}
+                            onChange={(e) => setNewNoteAlertTime(e.target.value)}
+                            aria-label="เวลาแจ้งเตือน"
+                            className="h-8 w-28 text-xs"
+                          />
+                        </div>
+                      )}
+                    </div>
                     <div className="flex justify-end gap-2">
                       <Button type="button" size="sm" variant="outline" onClick={() => setIsInboxFormOpen(false)}>
                         ยกเลิก
