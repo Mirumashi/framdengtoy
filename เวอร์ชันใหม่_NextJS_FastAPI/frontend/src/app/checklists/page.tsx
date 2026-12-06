@@ -51,6 +51,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu';
+import { TimeWheelPicker } from '../../components/ui/TimeWheelPicker';
 import { useThungLom } from '../../context/ThungLomContext';
 import {
   ActivityLogShareRequest,
@@ -4511,59 +4512,6 @@ export default function FarmingChecklistsPage() {
               </button>
             </div>
             <form onSubmit={(e) => void handleSendAlertSubmit(e, false)} className="space-y-3 text-xs">
-              {/* ทางลัดตั้งเวลา 1 คลิก */}
-              <div className="space-y-1.5">
-                <FieldLabel>เลือกแบบเร็ว (1 คลิก)</FieldLabel>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAlertScheduleMode('ONCE');
-                      setAlertTime('12:00');
-                    }}
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
-                      alertScheduleMode === 'ONCE' && alertTime === '12:00'
-                        ? 'border-emerald-700 bg-emerald-50 text-emerald-900'
-                        : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
-                    }`}
-                  >
-                    🕛 เที่ยง (12:00)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAlertScheduleMode('WINDOW');
-                      setAlertWindowStart('14:00');
-                      setAlertWindowEnd('16:00');
-                      setAlertIntervalMins(30);
-                    }}
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
-                      alertScheduleMode === 'WINDOW' &&
-                      alertWindowStart === '14:00' &&
-                      alertWindowEnd === '16:00'
-                        ? 'border-emerald-700 bg-emerald-50 text-emerald-900'
-                        : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
-                    }`}
-                  >
-                    🕑 บ่าย 2–4 โมง (14:00–16:00)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAlertScheduleMode('ONCE');
-                      setAlertTime('07:30');
-                    }}
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
-                      alertScheduleMode === 'ONCE' && alertTime === '07:30'
-                        ? 'border-emerald-700 bg-emerald-50 text-emerald-900'
-                        : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
-                    }`}
-                  >
-                    🌅 เช้า (07:30)
-                  </button>
-                </div>
-              </div>
-
               <div>
                 <FieldLabel>รูปแบบการส่ง</FieldLabel>
                 <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-stone-100 p-1">
@@ -4604,60 +4552,26 @@ export default function FarmingChecklistsPage() {
               </div>
 
               {alertScheduleMode === 'ONCE' && (
-                <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 space-y-2">
-                  <div>
-                    <FieldLabel>เวลาที่ต้องการแจ้งเตือน</FieldLabel>
-                    <input
-                      type="time"
-                      value={alertTime}
-                      onChange={(e) => setAlertTime(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {[
-                      { label: '12:00 (เที่ยง)', value: '12:00' },
-                      { label: '08:00', value: '08:00' },
-                      { label: '17:00', value: '17:00' },
-                    ].map((preset) => (
-                      <button
-                        key={preset.value}
-                        type="button"
-                        onClick={() => setAlertTime(preset.value)}
-                        className={`rounded-full border px-2.5 py-1 text-[11px] transition ${
-                          alertTime === preset.value
-                            ? 'border-emerald-700 bg-emerald-50 text-emerald-900 font-medium'
-                            : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <TimeWheelPicker
+                  label="เวลาที่ต้องการแจ้งเตือน (24 ชม.)"
+                  value={alertTime}
+                  onChange={setAlertTime}
+                />
               )}
 
               {alertScheduleMode === 'WINDOW' && (
-                <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 space-y-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <FieldLabel>เวลาเริ่มต้น</FieldLabel>
-                      <input
-                        type="time"
-                        value={alertWindowStart}
-                        onChange={(e) => setAlertWindowStart(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <FieldLabel>เวลาสิ้นสุด</FieldLabel>
-                      <input
-                        type="time"
-                        value={alertWindowEnd}
-                        onChange={(e) => setAlertWindowEnd(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
-                      />
-                    </div>
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <TimeWheelPicker
+                      label="เวลาเริ่มต้น"
+                      value={alertWindowStart}
+                      onChange={setAlertWindowStart}
+                    />
+                    <TimeWheelPicker
+                      label="เวลาสิ้นสุด"
+                      value={alertWindowEnd}
+                      onChange={setAlertWindowEnd}
+                    />
                   </div>
                   <div>
                     <FieldLabel>ความถี่ในการแจ้งเตือน</FieldLabel>
@@ -4670,22 +4584,6 @@ export default function FarmingChecklistsPage() {
                       <option value={30}>ทุก 30 นาที</option>
                       <option value={60}>ทุก 1 ชม.</option>
                     </select>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAlertWindowStart('14:00');
-                        setAlertWindowEnd('16:00');
-                      }}
-                      className={`rounded-full border px-2.5 py-1 text-[11px] transition ${
-                        alertWindowStart === '14:00' && alertWindowEnd === '16:00'
-                          ? 'border-emerald-700 bg-emerald-50 text-emerald-900 font-medium'
-                          : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
-                      }`}
-                    >
-                      14:00–16:00 (บ่าย 2–4 โมง)
-                    </button>
                   </div>
                 </div>
               )}
