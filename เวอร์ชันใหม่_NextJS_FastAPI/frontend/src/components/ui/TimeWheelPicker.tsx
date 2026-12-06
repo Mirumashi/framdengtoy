@@ -57,19 +57,29 @@ export function TimeWheelPicker({ label, value, onChange }: TimeWheelPickerProps
     dragStartRef.current = null;
   };
 
+  const setToNow = () => {
+    const now = new Date();
+    setHourDraft(null);
+    setMinDraft(null);
+    commitTime(now.getHours(), now.getMinutes());
+  };
+
   return (
     <div className="rounded-xl border border-stone-200 bg-gradient-to-b from-stone-50 to-white p-2.5 shadow-2xs dark:border-stone-700 dark:from-[#121a15] dark:to-[#0f1612]">
-      {label && (
-        <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold text-stone-700 dark:text-stone-300">
-          <span className="inline-flex items-center gap-1">
-            <Clock className="h-3 w-3 text-emerald-700 dark:text-emerald-400" />
-            <span>{label}</span>
-          </span>
-          <span className="text-[10px] font-normal text-stone-500 dark:text-stone-400">
-            พิมพ์หรือเลื่อนหมุน
-          </span>
-        </div>
-      )}
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] font-bold text-stone-700 dark:text-stone-300">
+        <span className="inline-flex min-w-0 items-center gap-1 truncate">
+          <Clock className="h-3 w-3 shrink-0 text-emerald-700 dark:text-emerald-400" />
+          <span className="truncate">{label || 'เลือกเวลา (24 ชม.)'}</span>
+        </span>
+        <button
+          type="button"
+          onClick={setToNow}
+          title="ตั้งเป็นเวลาปัจจุบัน"
+          className="shrink-0 rounded-md border border-emerald-600/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-800 transition hover:bg-emerald-500/20 dark:text-emerald-300"
+        >
+          เวลาตอนนี้
+        </button>
+      </div>
 
       <div className="flex items-center justify-center gap-1.5 select-none">
         {/* วงล้อชั่วโมง (00-23) */}
