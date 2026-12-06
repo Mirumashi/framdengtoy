@@ -344,7 +344,6 @@ export default function ChecklistBoardView({
   const canManageBoardNode = useCallback(
     (node: BoardNode) => {
       if (activeActor.role === 'PUBLIC' || !activeActor.memberId) return false;
-      if (['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role)) return true;
       if (node.kind === 'PHOTO') return true;
       return node.ownerMemberId === activeActor.memberId;
     },
@@ -640,8 +639,8 @@ export default function ChecklistBoardView({
     let maxX = 1160;
     let maxY = 720;
     Object.values(resolvedPositions).forEach((pos) => {
-      if (pos.x + CARD_WIDTH + 80 > maxX) maxX = pos.x + CARD_WIDTH + 80;
-      if (pos.y + 240 > maxY) maxY = pos.y + 240;
+      if (pos.x + CARD_WIDTH + 200 > maxX) maxX = pos.x + CARD_WIDTH + 200;
+      if (pos.y + 280 > maxY) maxY = pos.y + 280;
     });
     return { width: maxX, height: maxY };
   }, [resolvedPositions]);
@@ -822,7 +821,7 @@ export default function ChecklistBoardView({
             <svg
               width={canvasBounds.width}
               height={canvasBounds.height}
-              className="pointer-events-none absolute inset-0 z-0"
+              className="pointer-events-none absolute inset-0 z-0 overflow-visible"
             >
               <defs>
                 <marker
