@@ -2079,12 +2079,19 @@ export default function FarmingChecklistsPage() {
                     if (nid) void handleMoveQuickNote(nid, folder.id);
                   }}
                   style={{ borderLeftColor: folder.color || '#1b5e20', borderLeftWidth: '5px' }}
-                  className={`overflow-hidden rounded-xl border bg-white shadow-sm transition ${
-                    dragOverFolderId === folder.id
-                      ? 'border-emerald-700 ring-2 ring-emerald-600/40'
-                      : 'border-stone-200'
+                  className={`overflow-hidden rounded-xl border bg-white transition-all duration-150 ${
+                    draggedFolderId === folder.id
+                      ? 'scale-[0.98] opacity-55 border-amber-400 ring-2 ring-amber-400/70 shadow-2xl'
+                      : dragOverFolderId === folder.id
+                      ? 'border-emerald-600 ring-2 ring-emerald-500/60 shadow-lg bg-emerald-50/30'
+                      : 'border-stone-200 shadow-sm hover:shadow-md'
                   }`}
                 >
+                  {dragOverFolderId === folder.id && draggedFolderId && draggedFolderId !== folder.id && (
+                    <div className="bg-emerald-600 px-3 py-1 text-center text-[11px] font-bold text-white">
+                      ปล่อยตรงนี้เพื่อสลับตำแหน่งแฟ้ม
+                    </div>
+                  )}
                   <div className="flex flex-col gap-2 border-b border-stone-100 bg-stone-50/70 p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span
@@ -2093,7 +2100,12 @@ export default function FarmingChecklistsPage() {
                         onDragStart={(e) => {
                           e.stopPropagation();
                           setDraggedFolderId(folder.id);
+                          e.dataTransfer.effectAllowed = 'move';
                           e.dataTransfer.setData('text/plain', `reorder-folder:${folder.id}`);
+                          const cardEl = e.currentTarget.closest('section');
+                          if (cardEl && e.dataTransfer.setDragImage) {
+                            e.dataTransfer.setDragImage(cardEl, 24, 24);
+                          }
                         }}
                         onDragEnd={() => {
                           setDraggedFolderId(null);
@@ -2765,12 +2777,19 @@ export default function FarmingChecklistsPage() {
                       if (nid && isPlotOwnerOrAdmin) void handleMoveQuickNote(nid, plot.id);
                     }}
                     style={{ borderLeftColor: plot.color, borderLeftWidth: '5px' }}
-                    className={`overflow-hidden rounded-b-xl rounded-tr-xl border bg-white shadow-sm transition-shadow hover:shadow-md ${
-                      dragOverFolderId === plot.id
-                        ? 'border-emerald-700 ring-2 ring-emerald-600/40'
-                        : 'border-stone-200'
+                    className={`overflow-hidden rounded-b-xl rounded-tr-xl border bg-white transition-all duration-150 ${
+                      draggedPlotId === plot.id
+                        ? 'scale-[0.98] opacity-55 border-amber-400 ring-2 ring-amber-400/70 shadow-2xl'
+                        : dragOverFolderId === plot.id
+                        ? 'border-emerald-600 ring-2 ring-emerald-500/60 shadow-lg bg-emerald-50/30'
+                        : 'border-stone-200 shadow-sm hover:shadow-md'
                     }`}
                   >
+                  {dragOverFolderId === plot.id && draggedPlotId && draggedPlotId !== plot.id && (
+                    <div className="bg-emerald-600 px-3 py-1 text-center text-[11px] font-bold text-white">
+                      ปล่อยตรงนี้เพื่อสลับตำแหน่งแฟ้มแปลง
+                    </div>
+                  )}
                   {/* สันแฟ้มแต่ละแปลงนา — คลิกเพื่อเปิด/ปิดแฟ้ม */}
                   <div className="flex flex-col gap-2 border-b border-stone-100 bg-stone-50/70 p-3 sm:p-4 xl:p-3.5">
                     <div className="flex items-start gap-1.5">
@@ -2780,7 +2799,12 @@ export default function FarmingChecklistsPage() {
                         onDragStart={(e) => {
                           e.stopPropagation();
                           setDraggedPlotId(plot.id);
+                          e.dataTransfer.effectAllowed = 'move';
                           e.dataTransfer.setData('text/plain', `reorder-plot:${plot.id}`);
+                          const cardEl = e.currentTarget.closest('section');
+                          if (cardEl && e.dataTransfer.setDragImage) {
+                            e.dataTransfer.setDragImage(cardEl, 24, 24);
+                          }
                         }}
                         onDragEnd={() => {
                           setDraggedPlotId(null);
