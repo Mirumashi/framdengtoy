@@ -27,6 +27,7 @@ import {
   Mail,
   MapPin,
   MoreHorizontal,
+  Pencil,
   Plus,
   Search,
   Share2,
@@ -279,6 +280,7 @@ export default function FarmingChecklistsPage() {
     handleDeletePlot,
     handleToggleSingleLogVisibility,
     handleToggleLogDone,
+    handleUpdateActivityLog,
     handleAddActivityLog,
     handleDeleteActivityLog,
     handleSubmitIssueReport,
@@ -340,6 +342,16 @@ export default function FarmingChecklistsPage() {
   const [noteOrderHydrated, setNoteOrderHydrated] = useState<boolean>(false);
   const [noteColors, setNoteColors] = useState<Record<string, string>>({});
   const [noteColorsHydrated, setNoteColorsHydrated] = useState<boolean>(false);
+  const [editingLog, setEditingLog] = useState<{
+    id: string;
+    plotId: string;
+    title: string;
+    note: string;
+    stage: string;
+    date: string;
+    done: boolean;
+    isPublic: boolean;
+  } | null>(null);
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState<boolean>(false);
   const [newFolderName, setNewFolderName] = useState<string>('');
   const [newFolderDesc, setNewFolderDesc] = useState<string>('');
@@ -2590,11 +2602,19 @@ export default function FarmingChecklistsPage() {
                                 const lp = folderLinkedPlots.find((p) => p.id === log.plotId);
                                 if (!lp) return null;
                                 const canManageThisPlot = canManagePlot(activeActor, lp);
+                                const logColor = noteColors[log.id];
                                 return (
                                   <div
                                     key={log.id}
+                                    style={
+                                      logColor
+                                        ? { borderLeftColor: logColor, borderLeftWidth: '4px' }
+                                        : undefined
+                                    }
                                     className={`rounded-lg border bg-white p-3 text-xs ${
-                                      log.done
+                                      logColor
+                                        ? 'border-stone-200'
+                                        : log.done
                                         ? 'border-stone-200'
                                         : 'border-stone-200 border-l-4 border-l-amber-500'
                                     }`}
@@ -2642,9 +2662,50 @@ export default function FarmingChecklistsPage() {
                                           <div className="text-[10.5px] text-stone-500">
                                             {log.isPublic ? 'เปิดเผยสาธารณะ' : 'เปิดเผยตามสิทธิ์แปลง'}
                                           </div>
+                                          {canManageThisPlot && (
+                                            <div className="flex flex-wrap items-center gap-1 pt-1">
+                                              {NOTE_COLOR_PRESETS.map((c) => (
+                                                <button
+                                                  key={c}
+                                                  type="button"
+                                                  aria-label={`เปลี่ยนสีบันทึกเป็น ${c}`}
+                                                  title="เปลี่ยนสีบันทึก"
+                                                  onClick={() => handleChangeNoteColor(log.id, c)}
+                                                  style={{ backgroundColor: c }}
+                                                  className={`h-3.5 w-3.5 rounded-full transition-transform hover:scale-110 ${
+                                                    noteColors[log.id] === c
+                                                      ? 'ring-2 ring-stone-800 ring-offset-1'
+                                                      : 'opacity-80 hover:opacity-100'
+                                                  }`}
+                                                />
+                                              ))}
+                                            </div>
+                                          )}
                                         </div>
                                       </div>
                                       <div className="flex items-center gap-1.5 shrink-0">
+                                        {canManageThisPlot && (
+                                          <button
+                                            type="button"
+                                            title="แก้ไขบันทึกนี้"
+                                            onClick={() =>
+                                              setEditingLog({
+                                                id: log.id,
+                                                plotId: log.plotId,
+                                                title: log.title,
+                                                note: log.note || '',
+                                                stage: log.stage,
+                                                date: log.date.slice(0, 10),
+                                                done: log.done,
+                                                isPublic: log.isPublic,
+                                              })
+                                            }
+                                            className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-800 hover:bg-stone-100"
+                                          >
+                                            <Pencil className="h-3 w-3 text-emerald-700" />
+                                            <span>แก้ไข</span>
+                                          </button>
+                                        )}
                                         {Boolean(activeActor.memberId) && (
                                           <button
                                             type="button"
@@ -3497,11 +3558,20 @@ export default function FarmingChecklistsPage() {
                             ไม่พบรายการบันทึกในหมวดที่เลือกสำหรับแปลงนี้
                           </div>
                         ) : (
-                          displayedLogs.map((log) => (
+                          displayedLogs.map((log) => {
+                            const customLogColor = noteColors[log.id];
+                            return (
                             <div
                               key={log.id}
+                              style={
+                                customLogColor
+                                  ? { borderLeftColor: customLogColor, borderLeftWidth: '4px' }
+                                  : undefined
+                              }
                               className={`rounded-xl border bg-white p-3.5 transition ${
-                                log.done
+                                customLogColor
+                                  ? 'border-stone-200'
+                                  : log.done
                                   ? 'border-stone-200'
                                   : 'border-stone-200 border-l-4 border-l-amber-500'
                               }`}
@@ -3596,10 +3666,51 @@ export default function FarmingChecklistsPage() {
                                         )}
                                       </span>
                                     </div>
+                                    {isPlotOwnerOrAdmin && (
+                                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                        {NOTE_COLOR_PRESETS.map((c) => (
+                                          <button
+                                            key={c}
+                                            type="button"
+                                            aria-label={`เปลี่ยนสีบันทึกเป็น ${c}`}
+                                            title="เปลี่ยนสีบันทึก"
+                                            onClick={() => handleChangeNoteColor(log.id, c)}
+                                            style={{ backgroundColor: c }}
+                                            className={`h-3.5 w-3.5 rounded-full transition-transform hover:scale-110 ${
+                                              noteColors[log.id] === c
+                                                ? 'ring-2 ring-stone-800 ring-offset-1'
+                                                : 'opacity-80 hover:opacity-100'
+                                            }`}
+                                          />
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
 
                                 <div className="flex shrink-0 items-center gap-2">
+                                  {isPlotOwnerOrAdmin && (
+                                    <button
+                                      type="button"
+                                      title="แก้ไขบันทึกนี้"
+                                      aria-label={`แก้ไข ${log.title}`}
+                                      onClick={() =>
+                                        setEditingLog({
+                                          id: log.id,
+                                          plotId: log.plotId,
+                                          title: log.title,
+                                          note: log.note || '',
+                                          stage: log.stage,
+                                          date: log.date.slice(0, 10),
+                                          done: log.done,
+                                          isPublic: log.isPublic,
+                                        })
+                                      }
+                                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
+                                    >
+                                      <Pencil className="h-4 w-4 text-emerald-700" />
+                                    </button>
+                                  )}
                                   {log.photoUrl && (
                                     <button
                                       type="button"
@@ -3693,7 +3804,8 @@ export default function FarmingChecklistsPage() {
                                 </div>
                               </div>
                             </div>
-                          ))
+                            );
+                          })
                         )}
                       </div>
                     </>
@@ -4865,6 +4977,130 @@ export default function FarmingChecklistsPage() {
           </div>
         </div>
       )}
+      {/* Modal: แก้ไขบันทึกการทำนา (เฉพาะเจ้าของบันทึก/แอดมิน) */}
+      {editingLog && (
+        <div
+          className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setEditingLog(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
+              <h3 className="font-heading text-base font-bold text-stone-950 flex items-center gap-2">
+                <Pencil className="h-4 w-4 text-emerald-700" />
+                <span>แก้ไขบันทึกการทำนา</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingLog(null)}
+                className="rounded-lg p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!editingLog.title.trim()) return;
+                const ok = await handleUpdateActivityLog(editingLog.id, {
+                  title: editingLog.title.trim(),
+                  note: editingLog.note.trim(),
+                  stage: editingLog.stage,
+                  date: editingLog.date,
+                  done: editingLog.done,
+                  isPublic: editingLog.isPublic,
+                });
+                if (ok) setEditingLog(null);
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div>
+                <FieldLabel>หัวข้อบันทึก *</FieldLabel>
+                <Input
+                  required
+                  value={editingLog.title}
+                  onChange={(e) =>
+                    setEditingLog((prev) => (prev ? { ...prev, title: e.target.value } : null))
+                  }
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <FieldLabel>ระยะการเพาะปลูก</FieldLabel>
+                  <select
+                    value={editingLog.stage}
+                    onChange={(e) =>
+                      setEditingLog((prev) => (prev ? { ...prev, stage: e.target.value } : null))
+                    }
+                    className="mt-1 min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-semibold text-stone-900"
+                  >
+                    <option value="ไม่ระบุระยะ (บันทึกทั่วไป)">ไม่ระบุระยะ (บันทึกทั่วไป)</option>
+                    <option value="ระยะเตรียมดินและเพาะกล้า">ระยะเตรียมดินและเพาะกล้า</option>
+                    <option value="ระยะปักดำ">ระยะปักดำ</option>
+                    <option value="ระยะแตกกอ">ระยะแตกกอ</option>
+                    <option value="ระยะตั้งท้องและออกรวง">ระยะตั้งท้องและออกรวง</option>
+                    <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
+                    <option value="อื่นๆ">อื่นๆ</option>
+                  </select>
+                </div>
+                <div>
+                  <FieldLabel>วันที่บันทึก</FieldLabel>
+                  <Input
+                    type="date"
+                    value={editingLog.date}
+                    onChange={(e) =>
+                      setEditingLog((prev) => (prev ? { ...prev, date: e.target.value } : null))
+                    }
+                  />
+                </div>
+              </div>
+              <div>
+                <FieldLabel>รายละเอียดเพิ่มเติม</FieldLabel>
+                <Textarea
+                  rows={3}
+                  value={editingLog.note}
+                  onChange={(e) =>
+                    setEditingLog((prev) => (prev ? { ...prev, note: e.target.value } : null))
+                  }
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-stone-800">
+                  <input
+                    type="checkbox"
+                    checked={editingLog.done}
+                    onChange={(e) =>
+                      setEditingLog((prev) => (prev ? { ...prev, done: e.target.checked } : null))
+                    }
+                    className="h-4 w-4 accent-emerald-800"
+                  />
+                  <span>ทำเสร็จแล้ว</span>
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-stone-800">
+                  <input
+                    type="checkbox"
+                    checked={editingLog.isPublic}
+                    onChange={(e) =>
+                      setEditingLog((prev) => (prev ? { ...prev, isPublic: e.target.checked } : null))
+                    }
+                    className="h-4 w-4 accent-emerald-800"
+                  />
+                  <span>เปิดเผยเป็นสาธารณะ</span>
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setEditingLog(null)}>
+                  ยกเลิก
+                </Button>
+                <Button type="submit">บันทึกการแก้ไข</Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {activeReminderToast && (
         <div
           role="alert"

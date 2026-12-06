@@ -295,6 +295,18 @@ interface ThungLomContextValue {
   handleDeleteIssueReport: (issueId: string) => Promise<boolean>;
   handleToggleSingleLogVisibility: (log: FarmingActivityLog) => Promise<void>;
   handleToggleLogDone: (logId: string) => Promise<void>;
+  handleUpdateActivityLog: (
+    logId: string,
+    patch: {
+      done?: boolean;
+      title?: string;
+      note?: string;
+      stage?: string;
+      date?: string;
+      isPublic?: boolean;
+      photoUrl?: string;
+    }
+  ) => Promise<boolean>;
   handleAddActivityLog: (payload: {
     plotId?: string;
     stage: string;
@@ -1389,6 +1401,45 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  const handleUpdateActivityLog = async (
+    logId: string,
+    patch: {
+      done?: boolean;
+      title?: string;
+      note?: string;
+      stage?: string;
+      date?: string;
+      isPublic?: boolean;
+      photoUrl?: string;
+    }
+  ): Promise<boolean> => {
+    const targetLog = activityLogs.find((item) => item.id === logId);
+    if (!targetLog) return false;
+    const targetPlot = plots.find((p) => p.id === targetLog.plotId) ?? selectedPlot;
+    if (!canManagePlot(activeActor, targetPlot)) {
+      setStatusBanner('ระบบป้องกันการแก้ไขข้ามเจ้าของ: ท่านไม่สามารถแก้ไขบันทึกของผู้อื่นได้');
+      return false;
+    }
+    const res = await apiClient.updateActivityLog(logId, patch, activeActor);
+    if (res.statusCode && res.statusCode >= 400 && res.errorMessage) {
+      setStatusBanner(res.errorMessage);
+      return false;
+    }
+    setActivityLogs((prev) =>
+      prev.map((item) =>
+        item.id === logId
+          ? {
+              ...item,
+              ...(res.data ?? {}),
+              ...patch,
+            }
+          : item
+      )
+    );
+    setStatusBanner('อัปเดตบันทึกการทำนาเรียบร้อยแล้ว');
+    return true;
+  };
+
   const handleAddActivityLog = async (payload: {
     plotId?: string;
     stage: string;
@@ -2225,6 +2276,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     handleDeleteIssueReport,
     handleToggleSingleLogVisibility,
     handleToggleLogDone,
+    handleUpdateActivityLog,
     handleAddActivityLog,
     handleDeleteActivityLog,
     handleApproveServicePin,

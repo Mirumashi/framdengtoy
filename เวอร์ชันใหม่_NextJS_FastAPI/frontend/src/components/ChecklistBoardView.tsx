@@ -275,7 +275,7 @@ export default function ChecklistBoardView({
         title: l.title,
         subtitle: `${plotName} • ${l.stage} (${l.date})`,
         done: l.done,
-        color: l.done ? '#15803d' : '#0284c7',
+        color: noteColors?.[l.id] || localNoteColors[l.id] || (l.done ? '#15803d' : '#0284c7'),
         folderId: l.plotId,
         imageUrl: l.photoUrl || undefined,
         ownerMemberId: plot?.memberId,
@@ -1208,18 +1208,20 @@ export default function ChecklistBoardView({
                     </div>
                   )}
 
-                  {node.kind === 'NOTE' && node.rawNote && canEditNoteColor(node) && (
+                  {((node.kind === 'NOTE' && node.rawNote) || (node.kind === 'LOG' && node.rawLog)) &&
+                    canEditNoteColor(node) && (
                     <div className="mt-1.5 flex items-center gap-1.5">
                       {NOTE_COLOR_PRESETS.map((presetColor) => {
+                        const targetId = node.rawNote ? node.rawNote.id : node.rawLog!.id;
                         const isSelected = node.color.toLowerCase() === presetColor.toLowerCase();
                         return (
                           <button
                             key={presetColor}
                             type="button"
-                            aria-label={`เปลี่ยนสีโน้ตเป็น ${presetColor}`}
-                            title="เปลี่ยนสีโน้ต"
+                            aria-label={`เปลี่ยนสีบันทึกเป็น ${presetColor}`}
+                            title="เปลี่ยนสีบันทึก"
                             onPointerDown={(e) => e.stopPropagation()}
-                            onClick={() => handleNoteColorChange(node.rawNote!.id, presetColor)}
+                            onClick={() => handleNoteColorChange(targetId, presetColor)}
                             style={{ backgroundColor: presetColor }}
                             className={`h-3.5 w-3.5 rounded-full transition-transform hover:scale-110 ${
                               isSelected ? 'ring-2 ring-stone-800 ring-offset-1 dark:ring-stone-200' : 'opacity-80 hover:opacity-100'
