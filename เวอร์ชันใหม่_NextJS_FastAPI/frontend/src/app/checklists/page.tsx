@@ -330,9 +330,11 @@ export default function FarmingChecklistsPage() {
     apiClient,
     activeActor,
     plots,
+    selectedPlot,
     activityLogs,
     riceVarieties,
     setStatusBanner,
+    handleUpdatePlotColor,
     handleChangePlotVisibility,
     handleSetPlotArchived,
     handleDeletePlot,
@@ -400,6 +402,22 @@ export default function FarmingChecklistsPage() {
   const [noteOrderHydrated, setNoteOrderHydrated] = useState<boolean>(false);
   const [noteColors, setNoteColors] = useState<Record<string, string>>({});
   const [noteColorsHydrated, setNoteColorsHydrated] = useState<boolean>(false);
+  const [logEndDates, setLogEndDates] = useState<Record<string, string>>({});
+  const [logEndDatesHydrated, setLogEndDatesHydrated] = useState<boolean>(false);
+  const pendingLogEndDateRef = useRef<{
+    plotId: string;
+    date: string;
+    title: string;
+    endDate: string;
+  } | null>(null);
+  const [plotFolderOverrides, setPlotFolderOverrides] = useState<
+    Record<string, { name?: string; color?: string }>
+  >({});
+  const [editingPlotFolder, setEditingPlotFolder] = useState<{
+    id: string;
+    name: string;
+    color: string;
+  } | null>(null);
   const [editingLog, setEditingLog] = useState<{
     id: string;
     plotId: string;
@@ -407,6 +425,7 @@ export default function FarmingChecklistsPage() {
     note: string;
     stage: string;
     date: string;
+    endDate: string;
     done: boolean;
     isPublic: boolean;
     color: string;
@@ -692,6 +711,17 @@ export default function FarmingChecklistsPage() {
     });
   };
 
+  const handleChangeLogEndDate = (logId: string, endDate: string, startDate?: string) => {
+    setLogEndDates((prev) => {
+      if (!endDate || (startDate && endDate <= startDate)) {
+        const next = { ...prev };
+        delete next[logId];
+        return next;
+      }
+      return { ...prev, [logId]: endDate };
+    });
+  };
+
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(SCHEDULED_ALERTS_STORAGE_KEY);
@@ -917,6 +947,7 @@ export default function FarmingChecklistsPage() {
   // ฟอร์มเพิ่มบันทึกกิจกรรมการทำนารายแปลง
   const [newLogStage, setNewLogStage] = useState<string>('ระยะแตกกอ');
   const [newLogDate, setNewLogDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [newLogEndDate, setNewLogEndDate] = useState<string>('');
   const [newLogTitle, setNewLogTitle] = useState<string>('');
   const [newLogNote, setNewLogNote] = useState<string>('');
   const [newLogDone, setNewLogDone] = useState<boolean>(false);
@@ -1069,6 +1100,50 @@ export default function FarmingChecklistsPage() {
       // ignore storage quota errors
     }
   }, [noteColors, noteColorsHydrated]);
+
+  useEffect(() => {
+    try {
+      const rawEndDates = window.localStorage.getItem('thunglom_log_end_dates_v1');
+      if (rawEndDates) {
+        const parsed = JSON.parse(rawEndDates);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const clean: Record<string, string> = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            if (typeof v === 'string' && v) clean[k] = v;
+          }
+          setLogEndDates(clean);
+        }
+      }
+    } catch {
+      setLogEndDates({});
+    } finally {
+      setLogEndDatesHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!logEndDatesHydrated) return;
+    try {
+      window.localStorage.setItem('thunglom_log_end_dates_v1', JSON.stringify(logEndDates));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [logEndDates, logEndDatesHydrated]);
+
+  useEffect(() => {
+    const pending = pendingLogEndDateRef.current;
+    if (!pending) return;
+    const matched = activityLogs.find(
+      (l) =>
+        l.plotId === pending.plotId &&
+        l.date.slice(0, 10) === pending.date &&
+        l.title === pending.title
+    );
+    if (matched) {
+      handleChangeLogEndDate(matched.id, pending.endDate, pending.date);
+      pendingLogEndDateRef.current = null;
+    }
+  }, [activityLogs]);
 
   // โหลดแฟ้มในคลังและคำขอแชร์บันทึกขาเข้าเมื่อสลับบัญชี
   useEffect(() => {
@@ -1372,6 +1447,15 @@ export default function FarmingChecklistsPage() {
   const onSubmitLogForPlot = (e: React.FormEvent, plotId: string) => {
     e.preventDefault();
     if (!newLogTitle.trim()) return;
+    const trimmedTitle = newLogTitle.trim();
+    if (newLogEndDate && newLogEndDate > newLogDate) {
+      pendingLogEndDateRef.current = {
+        plotId,
+        date: newLogDate,
+        title: trimmedTitle,
+        endDate: newLogEndDate,
+      };
+    }
     void handleAddActivityLog({
       plotId,
       stage: newLogStage,
@@ -1384,6 +1468,7 @@ export default function FarmingChecklistsPage() {
     });
     setNewLogTitle('');
     setNewLogNote('');
+    setNewLogEndDate('');
     setNewLogPhotoUrl('');
     setOpenAddPlotId(null);
   };
@@ -1805,6 +1890,8 @@ export default function FarmingChecklistsPage() {
             plots={plots}
             activityLogs={activityLogs}
             scheduledAlerts={scheduledAlerts}
+            logEndDates={logEndDates}
+            noteColors={noteColors}
             onOpenAlertModal={() => setAlertModalOpen(true)}
             onToggleLogDone={handleToggleLogDone}
             onAddActivityLog={handleAddActivityLog}
@@ -1999,10 +2086,19 @@ export default function FarmingChecklistsPage() {
                             }}
                             style={
                               noteColors[note.id]
-                                ? { borderLeftWidth: '4px', borderLeftColor: noteColors[note.id] }
+                                ? {
+                                    borderColor: noteColors[note.id],
+                                    borderWidth: '2px',
+                                    backgroundColor: `${noteColors[note.id]}18`,
+                                    boxShadow: `inset 5px 0 0 ${noteColors[note.id]}`,
+                                  }
                                 : undefined
                             }
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50/70 px-3 py-2 text-xs hover:bg-stone-50"
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                              noteColors[note.id]
+                                ? ''
+                                : 'border-stone-200 bg-stone-50/70 hover:bg-stone-50'
+                            }`}
                           >
                             <div className="flex min-w-0 flex-1 items-start gap-2">
                               {isOwnerOrAdmin && (
@@ -2017,8 +2113,14 @@ export default function FarmingChecklistsPage() {
                                 {note.isDone ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4 text-stone-400" />}
                               </button>
                               <div className="min-w-0 flex-1">
-                                <div className={`font-bold text-stone-900 ${note.isDone ? 'line-through opacity-60' : ''}`}>
-                                  {note.title}
+                                <div className={`flex items-center gap-1.5 font-bold text-stone-900 ${note.isDone ? 'line-through opacity-60' : ''}`}>
+                                  {noteColors[note.id] && (
+                                    <span
+                                      className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: noteColors[note.id] }}
+                                    />
+                                  )}
+                                  <span>{note.title}</span>
                                 </div>
                                 {note.note && <div className="text-[11px] text-stone-600">{note.note}</div>}
                                 <div className="mt-0.5 text-[10px] text-stone-500">
@@ -2178,13 +2280,20 @@ export default function FarmingChecklistsPage() {
                         : raw || draggedNoteId;
                     if (nid) void handleMoveQuickNote(nid, folder.id);
                   }}
-                  style={{ borderLeftColor: folder.color || '#1b5e20', borderLeftWidth: '5px' }}
+                  style={
+                    draggedFolderId === folder.id || dragOverFolderId === folder.id
+                      ? { borderLeftColor: folder.color || '#1b5e20', borderLeftWidth: '5px' }
+                      : {
+                          borderColor: folder.color || '#1b5e20',
+                          boxShadow: `inset 5px 0 0 ${folder.color || '#1b5e20'}`,
+                        }
+                  }
                   className={`relative overflow-hidden rounded-xl border bg-white transition-shadow duration-150 ${
                     draggedFolderId === folder.id
                       ? 'z-20 opacity-90 border-emerald-500 ring-2 ring-emerald-400 shadow-[0_18px_38px_-10px_rgba(16,185,129,0.35)]'
                       : dragOverFolderId === folder.id
                       ? 'border-emerald-600 ring-2 ring-emerald-500/70 shadow-lg'
-                      : 'border-stone-200 shadow-sm hover:shadow-md'
+                      : 'shadow-sm hover:shadow-md'
                   }`}
                 >
                   {dragOverFolderId === folder.id && draggedFolderId && draggedFolderId !== folder.id && (
@@ -2429,11 +2538,20 @@ export default function FarmingChecklistsPage() {
                             e.preventDefault();
                             const targetPlotId = customFolderTargetPlotId || manageableLinkedPlots[0].id;
                             if (!newLogTitle.trim() || !targetPlotId) return;
+                            const trimmedTitle = newLogTitle.trim();
+                            if (newLogEndDate && newLogEndDate > newLogDate) {
+                              pendingLogEndDateRef.current = {
+                                plotId: targetPlotId,
+                                date: newLogDate,
+                                title: trimmedTitle,
+                                endDate: newLogEndDate,
+                              };
+                            }
                             void handleAddActivityLog({
                               plotId: targetPlotId,
                               stage: newLogStage,
                               date: newLogDate,
-                              title: newLogTitle.trim(),
+                              title: trimmedTitle,
                               note: newLogNote.trim(),
                               done: newLogDone,
                               isPublic: newLogIsPublic,
@@ -2441,6 +2559,7 @@ export default function FarmingChecklistsPage() {
                             });
                             setNewLogTitle('');
                             setNewLogNote('');
+                            setNewLogEndDate('');
                             setNewLogPhotoUrl('');
                             setCustomFolderAddLogId(null);
                           }}
@@ -2487,6 +2606,14 @@ export default function FarmingChecklistsPage() {
                               type="date"
                               value={newLogDate}
                               onChange={(e) => setNewLogDate(e.target.value)}
+                            />
+                            <Input
+                              type="date"
+                              aria-label="ถึงวันที่ (ไม่บังคับ)"
+                              title="ถึงวันที่ (ไม่บังคับ)"
+                              min={newLogDate}
+                              value={newLogEndDate}
+                              onChange={(e) => setNewLogEndDate(e.target.value)}
                             />
                           </div>
                           <Input
@@ -2571,10 +2698,17 @@ export default function FarmingChecklistsPage() {
                             }}
                             style={
                               noteColors[note.id]
-                                ? { borderLeftWidth: '4px', borderLeftColor: noteColors[note.id] }
+                                ? {
+                                    borderColor: noteColors[note.id],
+                                    borderWidth: '2px',
+                                    backgroundColor: `${noteColors[note.id]}18`,
+                                    boxShadow: `inset 5px 0 0 ${noteColors[note.id]}`,
+                                  }
                                 : undefined
                             }
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50/70 px-3 py-2 text-xs"
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                              noteColors[note.id] ? '' : 'border-stone-200 bg-stone-50/70'
+                            }`}
                           >
                             <div className="flex min-w-0 flex-1 items-start gap-2">
                               {isOwnerOrAdmin && <GripVertical className="mt-0.5 h-4 w-4 shrink-0 cursor-grab text-stone-400" />}
@@ -2586,8 +2720,14 @@ export default function FarmingChecklistsPage() {
                                 {note.isDone ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4 text-stone-400" />}
                               </button>
                               <div className="min-w-0">
-                                <div className={`font-bold text-stone-900 ${note.isDone ? 'line-through opacity-60' : ''}`}>
-                                  {note.title}
+                                <div className={`flex items-center gap-1.5 font-bold text-stone-900 ${note.isDone ? 'line-through opacity-60' : ''}`}>
+                                  {noteColors[note.id] && (
+                                    <span
+                                      className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: noteColors[note.id] }}
+                                    />
+                                  )}
+                                  <span>{note.title}</span>
                                 </div>
                                 {note.note && <div className="text-[11px] text-stone-600">{note.note}</div>}
                                 <div className="mt-0.5 text-[10px] text-stone-500">
@@ -2703,20 +2843,27 @@ export default function FarmingChecklistsPage() {
                                 if (!lp) return null;
                                 const canManageThisPlot = canManagePlot(activeActor, lp);
                                 const logColor = noteColors[log.id];
+                                const logEndDate = logEndDates[log.id];
+                                const hasValidEndDate = Boolean(logEndDate && logEndDate > log.date.slice(0, 10));
                                 return (
                                   <div
                                     key={log.id}
                                     style={
                                       logColor
-                                        ? { borderLeftColor: logColor, borderLeftWidth: '4px' }
+                                        ? {
+                                            borderColor: logColor,
+                                            borderWidth: '2px',
+                                            backgroundColor: `${logColor}18`,
+                                            boxShadow: `inset 5px 0 0 ${logColor}`,
+                                          }
                                         : undefined
                                     }
-                                    className={`rounded-lg border bg-white p-3 text-xs ${
+                                    className={`rounded-lg border p-3 text-xs ${
                                       logColor
-                                        ? 'border-stone-200'
+                                        ? ''
                                         : log.done
-                                        ? 'border-stone-200'
-                                        : 'border-stone-200 border-l-4 border-l-amber-500'
+                                        ? 'border-stone-200 bg-white'
+                                        : 'border-stone-200 border-l-4 border-l-amber-500 bg-white'
                                     }`}
                                   >
                                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -2755,9 +2902,19 @@ export default function FarmingChecklistsPage() {
                                             <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[10.5px] font-semibold text-stone-700">
                                               {log.stage}
                                             </span>
-                                            <span className="text-[10.5px] text-stone-500">{log.date}</span>
+                                            <span className="text-[10.5px] text-stone-500">
+                                              {hasValidEndDate ? `${log.date} → ${logEndDate}` : log.date}
+                                            </span>
                                           </div>
-                                          <div className="font-bold text-stone-950">{log.title}</div>
+                                          <div className="flex items-center gap-1.5 font-bold text-stone-950">
+                                            {logColor && (
+                                              <span
+                                                className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
+                                                style={{ backgroundColor: logColor }}
+                                              />
+                                            )}
+                                            <span>{log.title}</span>
+                                          </div>
                                           {log.note && <div className="text-stone-600">{log.note}</div>}
                                           <div className="text-[10.5px] text-stone-500">
                                             {log.isPublic ? 'เปิดเผยสาธารณะ' : 'เปิดเผยตามสิทธิ์แปลง'}
@@ -2777,6 +2934,7 @@ export default function FarmingChecklistsPage() {
                                                 note: log.note || '',
                                                 stage: log.stage,
                                                 date: log.date.slice(0, 10),
+                                                endDate: logEndDates[log.id] || '',
                                                 done: log.done,
                                                 isPublic: log.isPublic,
                                                 color: noteColors[log.id] || '#15803d',
@@ -2886,6 +3044,8 @@ export default function FarmingChecklistsPage() {
                 return true;
               });
               const isAddOpenForThisPlot = openAddPlotId === plot.id;
+              const effectivePlotName = plotFolderOverrides[plot.id]?.name ?? plot.name;
+              const effectivePlotColor = plotFolderOverrides[plot.id]?.color ?? plot.color;
               const linkedIds = linkedPlotIdsByPlotId[plot.id] ?? [];
               const linkedPlots = plots.filter((p) => linkedIds.includes(p.id) && p.id !== plot.id);
 
@@ -2950,13 +3110,20 @@ export default function FarmingChecklistsPage() {
                           : raw || draggedNoteId;
                       if (nid && isPlotOwnerOrAdmin) void handleMoveQuickNote(nid, plot.id);
                     }}
-                    style={{ borderLeftColor: plot.color, borderLeftWidth: '5px' }}
+                    style={
+                      draggedPlotId === plot.id || dragOverFolderId === plot.id
+                        ? { borderLeftColor: effectivePlotColor, borderLeftWidth: '5px' }
+                        : {
+                            borderColor: effectivePlotColor,
+                            boxShadow: `inset 5px 0 0 ${effectivePlotColor}`,
+                          }
+                    }
                     className={`relative overflow-hidden rounded-b-xl rounded-tr-xl border bg-white transition-shadow duration-150 ${
                       draggedPlotId === plot.id
                         ? 'z-20 opacity-90 border-emerald-500 ring-2 ring-emerald-400 shadow-[0_18px_38px_-10px_rgba(16,185,129,0.35)]'
                         : dragOverFolderId === plot.id
                         ? 'border-emerald-600 ring-2 ring-emerald-500/70 shadow-lg'
-                        : 'border-stone-200 shadow-sm hover:shadow-md'
+                        : 'shadow-sm hover:shadow-md'
                     }`}
                   >
                   {dragOverFolderId === plot.id && draggedPlotId && draggedPlotId !== plot.id && (
@@ -3021,9 +3188,9 @@ export default function FarmingChecklistsPage() {
                       </div>
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex min-w-0 items-start gap-2">
-                          <span className="mt-1.5 inline-block h-3 w-3 rounded-full border border-white shadow-sm shrink-0" style={{ backgroundColor: plot.color }} />
+                          <span className="mt-1.5 inline-block h-3 w-3 rounded-full border border-white shadow-sm shrink-0" style={{ backgroundColor: effectivePlotColor }} />
                           <h2 className="min-w-0 flex-1 font-heading text-base sm:text-lg font-bold text-stone-950">
-                            {plot.name}
+                            {effectivePlotName}
                           </h2>
                         </div>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-stone-700">
@@ -3205,17 +3372,36 @@ export default function FarmingChecklistsPage() {
                       </div>
 
                       {isPlotOwnerOrAdmin && (
-                        <Button
-                          type="button"
-                          onClick={() => {
-                            setOpenFolderPlots((prev) => ({ ...prev, [plot.id]: true }));
-                            setOpenAddPlotId(isAddOpenForThisPlot ? null : plot.id);
-                          }}
-                          className="min-h-9 w-full rounded-lg px-3 text-xs sm:w-auto"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          <span>เพิ่มบันทึก</span>
-                        </Button>
+                        <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            title="แก้ไขสี/ชื่อแฟ้มแปลง"
+                            aria-label={`แก้ไขสีหรือชื่อแฟ้มแปลง ${effectivePlotName}`}
+                            onClick={() =>
+                              setEditingPlotFolder({
+                                id: plot.id,
+                                name: effectivePlotName,
+                                color: effectivePlotColor || '#15803d',
+                              })
+                            }
+                            className="min-h-9 rounded-lg px-2.5 text-xs"
+                          >
+                            <Pencil className="h-3.5 w-3.5 text-emerald-700" />
+                            <span>แก้ไขสี/ชื่อแฟ้มแปลง</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            onClick={() => {
+                              setOpenFolderPlots((prev) => ({ ...prev, [plot.id]: true }));
+                              setOpenAddPlotId(isAddOpenForThisPlot ? null : plot.id);
+                            }}
+                            className="min-h-9 flex-1 rounded-lg px-3 text-xs sm:flex-initial"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>เพิ่มบันทึก</span>
+                          </Button>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -3302,10 +3488,17 @@ export default function FarmingChecklistsPage() {
                                 }}
                                 style={
                                   noteColors[note.id]
-                                    ? { borderLeftWidth: '4px', borderLeftColor: noteColors[note.id] }
+                                    ? {
+                                        borderColor: noteColors[note.id],
+                                        borderWidth: '2px',
+                                        backgroundColor: `${noteColors[note.id]}18`,
+                                        boxShadow: `inset 5px 0 0 ${noteColors[note.id]}`,
+                                      }
                                     : undefined
                                 }
-                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs"
+                                className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                                  noteColors[note.id] ? '' : 'border-stone-200 bg-white'
+                                }`}
                               >
                                 <div className="flex min-w-0 flex-1 items-start gap-2">
                                   {isPlotOwnerOrAdmin && <GripVertical className="mt-0.5 h-4 w-4 shrink-0 cursor-grab text-stone-400" />}
@@ -3317,8 +3510,14 @@ export default function FarmingChecklistsPage() {
                                     {note.isDone ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4 text-stone-400" />}
                                   </button>
                                   <div className="min-w-0">
-                                    <div className={`font-bold text-stone-900 ${note.isDone ? 'line-through opacity-60' : ''}`}>
-                                      {note.title}
+                                    <div className={`flex items-center gap-1.5 font-bold text-stone-900 ${note.isDone ? 'line-through opacity-60' : ''}`}>
+                                      {noteColors[note.id] && (
+                                        <span
+                                          className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
+                                          style={{ backgroundColor: noteColors[note.id] }}
+                                        />
+                                      )}
+                                      <span>{note.title}</span>
                                     </div>
                                     {note.note && <div className="text-[11px] text-stone-600">{note.note}</div>}
                                   </div>
@@ -3432,7 +3631,7 @@ export default function FarmingChecklistsPage() {
                           </div>
 
                           <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                            <div className="sm:col-span-5">
+                            <div className="sm:col-span-4">
                               <FieldLabel htmlFor={`new-log-stage-${plot.id}`} className="text-stone-800">
                                 ระยะการเพาะปลูก
                               </FieldLabel>
@@ -3459,7 +3658,18 @@ export default function FarmingChecklistsPage() {
                                 className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
                               />
                             </div>
-                            <div className="sm:col-span-4 flex items-end pb-1">
+                            <div className="sm:col-span-3">
+                              <FieldLabel htmlFor={`new-log-end-date-${plot.id}`} className="text-stone-800">ถึงวันที่ (ไม่บังคับ)</FieldLabel>
+                              <Input
+                                id={`new-log-end-date-${plot.id}`}
+                                type="date"
+                                min={newLogDate}
+                                value={newLogEndDate}
+                                onChange={(e) => setNewLogEndDate(e.target.value)}
+                                className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
+                              />
+                            </div>
+                            <div className="sm:col-span-2 flex items-end pb-1">
                               <label className="flex cursor-pointer items-center gap-2 font-bold text-emerald-950">
                                 <input
                                   type="checkbox"
@@ -3467,7 +3677,7 @@ export default function FarmingChecklistsPage() {
                                   onChange={(e) => setNewLogDone(e.target.checked)}
                                   className="h-5 w-5 accent-emerald-800"
                                 />
-                                <span>ติ๊กว่าทำเสร็จแล้ว</span>
+                                <span>ทำเสร็จแล้ว</span>
                               </label>
                             </div>
                           </div>
@@ -3643,20 +3853,27 @@ export default function FarmingChecklistsPage() {
                         ) : (
                           displayedLogs.map((log) => {
                             const customLogColor = noteColors[log.id];
+                            const logEndDate = logEndDates[log.id];
+                            const hasValidEndDate = Boolean(logEndDate && logEndDate > log.date.slice(0, 10));
                             return (
                             <div
                               key={log.id}
                               style={
                                 customLogColor
-                                  ? { borderLeftColor: customLogColor, borderLeftWidth: '4px' }
+                                  ? {
+                                      borderColor: customLogColor,
+                                      borderWidth: '2px',
+                                      backgroundColor: `${customLogColor}18`,
+                                      boxShadow: `inset 5px 0 0 ${customLogColor}`,
+                                    }
                                   : undefined
                               }
-                              className={`rounded-xl border bg-white p-3.5 transition ${
+                              className={`rounded-xl border p-3.5 transition ${
                                 customLogColor
-                                  ? 'border-stone-200'
+                                  ? ''
                                   : log.done
-                                  ? 'border-stone-200'
-                                  : 'border-stone-200 border-l-4 border-l-amber-500'
+                                  ? 'border-stone-200 bg-white'
+                                  : 'border-stone-200 border-l-4 border-l-amber-500 bg-white'
                               }`}
                             >
                               <div className="flex items-start justify-between gap-2">
@@ -3713,16 +3930,22 @@ export default function FarmingChecklistsPage() {
                                         {log.stage}
                                       </span>
                                       <span className="font-mono text-xs text-stone-600">
-                                        {log.date}
+                                        {hasValidEndDate ? `${log.date} → ${logEndDate}` : log.date}
                                       </span>
                                     </div>
 
                                     <h3
-                                      className={`mt-1.5 font-heading text-sm font-bold ${
+                                      className={`mt-1.5 flex items-center gap-1.5 font-heading text-sm font-bold ${
                                         log.done ? 'text-stone-800' : 'text-stone-950'
                                       }`}
                                     >
-                                      {log.title}
+                                      {customLogColor && (
+                                        <span
+                                          className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
+                                          style={{ backgroundColor: customLogColor }}
+                                        />
+                                      )}
+                                      <span>{log.title}</span>
                                     </h3>
                                     <p className="mt-0.5 text-xs leading-relaxed text-stone-700">
                                       {log.note}
@@ -3766,6 +3989,7 @@ export default function FarmingChecklistsPage() {
                                           note: log.note || '',
                                           stage: log.stage,
                                           date: log.date.slice(0, 10),
+                                          endDate: logEndDates[log.id] || '',
                                           done: log.done,
                                           isPublic: log.isPublic,
                                           color: noteColors[log.id] || '#15803d',
@@ -5079,6 +5303,7 @@ export default function FarmingChecklistsPage() {
                 });
                 if (ok) {
                   handleChangeNoteColor(editingLog.id, editingLog.color);
+                  handleChangeLogEndDate(editingLog.id, editingLog.endDate, editingLog.date);
                   setEditingLog(null);
                 }
               }}
@@ -5123,6 +5348,17 @@ export default function FarmingChecklistsPage() {
                     }
                   />
                 </div>
+              </div>
+              <div>
+                <FieldLabel>ถึงวันที่ (ไม่บังคับ)</FieldLabel>
+                <Input
+                  type="date"
+                  min={editingLog.date}
+                  value={editingLog.endDate}
+                  onChange={(e) =>
+                    setEditingLog((prev) => (prev ? { ...prev, endDate: e.target.value } : null))
+                  }
+                />
               </div>
               <div>
                 <FieldLabel>รายละเอียดเพิ่มเติม</FieldLabel>
@@ -5170,6 +5406,93 @@ export default function FarmingChecklistsPage() {
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={() => setEditingLog(null)}>
+                  ยกเลิก
+                </Button>
+                <Button type="submit">บันทึกการแก้ไข</Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: แก้ไขสี/ชื่อแฟ้มแปลงนา */}
+      {editingPlotFolder && (
+        <div
+          className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setEditingPlotFolder(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
+              <h3 className="font-heading text-base font-bold text-stone-950 flex items-center gap-2">
+                <Pencil className="h-4 w-4 text-emerald-700" />
+                <span>แก้ไขสี/ชื่อแฟ้มแปลงนา</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingPlotFolder(null)}
+                className="rounded-lg p-1 text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const trimmedName = editingPlotFolder.name.trim();
+                if (!trimmedName) return;
+                const chosenColor = editingPlotFolder.color || '#15803d';
+                const targetPlot = plots.find((p) => p.id === editingPlotFolder.id);
+                const nameChanged = targetPlot ? trimmedName !== targetPlot.name : true;
+                if (selectedPlot.id === editingPlotFolder.id) {
+                  await handleUpdatePlotColor(chosenColor);
+                }
+                if (nameChanged || selectedPlot.id !== editingPlotFolder.id) {
+                  const res = await apiClient.updateFarmPlot(
+                    editingPlotFolder.id,
+                    { name: trimmedName, color: chosenColor, strokeColor: chosenColor },
+                    activeActor
+                  );
+                  if (res.statusCode && res.statusCode >= 400 && res.errorMessage) {
+                    setStatusBanner(res.errorMessage);
+                    return;
+                  }
+                }
+                setPlotFolderOverrides((prev) => ({
+                  ...prev,
+                  [editingPlotFolder.id]: { name: trimmedName, color: chosenColor },
+                }));
+                setStatusBanner(`บันทึกสีและชื่อแฟ้มแปลง "${trimmedName}" แล้ว`);
+                setEditingPlotFolder(null);
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div>
+                <FieldLabel>ชื่อแฟ้มแปลงนา *</FieldLabel>
+                <Input
+                  required
+                  value={editingPlotFolder.name}
+                  onChange={(e) =>
+                    setEditingPlotFolder((prev) =>
+                      prev ? { ...prev, name: e.target.value } : null
+                    )
+                  }
+                />
+              </div>
+              <ColorPickerField
+                label="สีกรอบและแถบกำกับแฟ้มแปลงนา"
+                value={editingPlotFolder.color}
+                onChange={(color) =>
+                  setEditingPlotFolder((prev) => (prev ? { ...prev, color } : null))
+                }
+                onClear={() =>
+                  setEditingPlotFolder((prev) => (prev ? { ...prev, color: '#15803d' } : null))
+                }
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setEditingPlotFolder(null)}>
                   ยกเลิก
                 </Button>
                 <Button type="submit">บันทึกการแก้ไข</Button>

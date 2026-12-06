@@ -242,6 +242,8 @@ export interface ChecklistCalendarViewProps {
   plots: FarmPlot[];
   activityLogs: FarmingActivityLog[];
   scheduledAlerts?: CalendarScheduledAlert[];
+  logEndDates?: Record<string, string>;
+  noteColors?: Record<string, string>;
   onOpenAlertModal?: () => void;
   onToggleLogDone: (logId: string) => void;
   onAddActivityLog: (payload: {
@@ -263,6 +265,8 @@ export default function ChecklistCalendarView({
   plots,
   activityLogs,
   scheduledAlerts = [],
+  logEndDates,
+  noteColors,
   onOpenAlertModal,
   onToggleLogDone,
   onAddActivityLog,
@@ -558,6 +562,58 @@ export default function ChecklistCalendarView({
     return cells;
   }, [currentMonth]);
 
+  const weeks = useMemo(() => {
+    const rows: Array<Array<{ iso: string; dayNum: number; inMonth: boolean }>> = [];
+    for (let i = 0; i < calendarCells.length; i += 7) {
+      rows.push(calendarCells.slice(i, i + 7));
+    }
+    return rows;
+  }, [calendarCells]);
+
+  const multiDayItems = useMemo(() => {
+    const items: Array<{
+      id: string;
+      label: string;
+      startIso: string;
+      endIso: string;
+      color: string;
+    }> = [];
+
+    scopedLogs.forEach(({ log, plot }) => {
+      const startIso = (log.date || '').slice(0, 10);
+      const endIso = logEndDates?.[log.id];
+      if (startIso && endIso && endIso > startIso) {
+        items.push({
+          id: `log-${log.id}`,
+          label: `${log.title} (${plot.name})`,
+          startIso,
+          endIso,
+          color: noteColors?.[log.id] || (log.done ? '#15803d' : '#d97706'),
+        });
+      }
+    });
+
+    scheduledAlerts.forEach((al) => {
+      if (
+        al.enabled !== false &&
+        al.dateMode === 'DATE_RANGE' &&
+        al.dateStart &&
+        al.dateEnd &&
+        al.dateEnd >= al.dateStart
+      ) {
+        items.push({
+          id: `alert-${al.id}`,
+          label: `🔔 ${al.subject}`,
+          startIso: al.dateStart,
+          endIso: al.dateEnd,
+          color: '#0284c7',
+        });
+      }
+    });
+
+    return items;
+  }, [scopedLogs, logEndDates, noteColors, scheduledAlerts]);
+
   const jumpToDate = (isoDate: string) => {
     const d = new Date(`${isoDate}T00:00:00`);
     if (!Number.isNaN(d.getTime())) {
@@ -566,7 +622,15 @@ export default function ChecklistCalendarView({
     }
   };
 
-  const selectedDayLogs = logsByDate.get(selectedDate) ?? [];
+  const selectedDayLogs = useMemo(() => {
+    return scopedLogs.filter(({ log }) => {
+      const start = (log.date || '').slice(0, 10);
+      if (!start) return false;
+      if (start === selectedDate) return true;
+      const end = logEndDates?.[log.id];
+      return Boolean(end && end > start && start <= selectedDate && selectedDate <= end);
+    });
+  }, [scopedLogs, selectedDate, logEndDates]);
   const selectedDayWeather = showWeatherLayer ? weatherByDate[selectedDate] : undefined;
 
   const handleSubmitQuickAdd = async (e: React.FormEvent) => {
@@ -779,117 +843,166 @@ export default function ChecklistCalendarView({
                 </div>
               ))}
             </div>
-            <div className="grid grid-cols-7 gap-1">
-              {calendarCells.map((cell) => {
-                const items = logsByDate.get(cell.iso) ?? [];
-                const doneCount = items.filter((i) => i.log.done).length;
-                const todoCount = items.length - doneCount;
-                const w = showWeatherLayer ? weatherByDate[cell.iso] : undefined;
-                const isSelected = cell.iso === selectedDate;
-                const isToday = cell.iso === todayIso;
+            <div className="space-y-1.5">
+              {weeks.map((week, weekIdx) => {
+                const weekStart = week[0]?.iso ?? '';
+                const weekEnd = week[week.length - 1]?.iso ?? '';
+                const weekSpans = multiDayItems
+                  .filter((item) => item.startIso <= weekEnd && item.endIso >= weekStart)
+                  .map((item) => {
+                    const clampedStart = item.startIso > weekStart ? item.startIso : weekStart;
+                    const clampedEnd = item.endIso < weekEnd ? item.endIso : weekEnd;
+                    const startIdx = week.findIndex((c) => c.iso === clampedStart);
+                    const endIdx = week.findIndex((c) => c.iso === clampedEnd);
+                    if (startIdx === -1 || endIdx === -1) return null;
+                    return {
+                      ...item,
+                      startCol: startIdx + 1,
+                      endCol: endIdx + 1,
+                      isStartWeek: item.startIso >= weekStart && item.startIso <= weekEnd,
+                      isEndWeek: item.endIso >= weekStart && item.endIso <= weekEnd,
+                    };
+                  })
+                  .filter((s): s is NonNullable<typeof s> => Boolean(s));
 
                 return (
-                  <button
-                    key={cell.iso}
-                    type="button"
-                    onClick={() => setSelectedDate(cell.iso)}
-                    className={`min-h-[5.25rem] sm:min-h-[6rem] flex flex-col justify-between rounded-xl border p-1.5 text-left transition ${
-                      isSelected
-                        ? 'border-emerald-700 bg-emerald-50/90 ring-2 ring-emerald-600/30'
-                        : isToday
-                        ? 'border-amber-400 bg-amber-50/50 hover:bg-amber-50'
-                        : cell.inMonth
-                        ? 'border-stone-200 bg-white hover:bg-stone-50'
-                        : 'border-stone-100 bg-stone-50/60 text-stone-400 hover:bg-stone-100/70'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-1 w-full">
-                      <span
-                        className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
-                          isToday
-                            ? 'bg-amber-600 text-white'
-                            : isSelected
-                            ? 'bg-emerald-900 text-white'
-                            : cell.inMonth
-                            ? 'text-stone-900'
-                            : 'text-stone-400'
-                        }`}
-                      >
-                        {cell.dayNum}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        {getAlertsForDate(cell.iso).length > 0 && (
-                          <span
-                            title="มีรายการตั้งเวลาแจ้งเตือน"
-                            className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-bold text-white"
+                  <div key={week[0]?.iso ?? `week-${weekIdx}`} className="space-y-1">
+                    {weekSpans.length > 0 && (
+                      <div className="grid grid-cols-7 gap-1">
+                        {weekSpans.map((span) => (
+                          <button
+                            key={`${span.id}-${weekIdx}`}
+                            type="button"
+                            onClick={() => jumpToDate(span.startIso)}
+                            title={`${span.label} (${span.startIso} → ${span.endIso})`}
+                            style={{
+                              gridColumn: `${span.startCol} / ${span.endCol + 1}`,
+                              backgroundColor: span.color,
+                            }}
+                            className={`truncate px-2 py-0.5 text-left text-[10px] font-bold text-white shadow-2xs transition hover:opacity-90 ${
+                              span.isStartWeek ? 'rounded-l-full' : ''
+                            } ${span.isEndWeek ? 'rounded-r-full' : ''}`}
                           >
-                            <Bell className="h-2.5 w-2.5" />
-                            <span>{getAlertsForDate(cell.iso).length}</span>
-                          </span>
-                        )}
-                        {items.length > 0 && (
-                          <span className="rounded-full bg-emerald-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                            {items.length}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* ชั้นข้อมูลฝนตก-ฝนแล้ง */}
-                    {w && (
-                      <div className="mt-1.5 space-y-1 w-full">
-                        <div className="flex items-center gap-1.5">
-                          <WeatherMiniIcon type={w.icon} className="h-6 w-6 sm:h-7 sm:w-7 shrink-0" />
-                          <div className="min-w-0 leading-tight">
-                            {w.precipitationSum >= 0.2 ? (
-                              <div className="text-[11px] sm:text-xs font-extrabold text-sky-700 dark:text-sky-300 truncate">
-                                {w.precipitationSum.toFixed(1)} มม.
-                              </div>
-                            ) : (
-                              <div className="text-[11px] sm:text-xs font-extrabold text-stone-800 dark:text-stone-100 truncate">
-                                {Math.round(w.tempMax)}°C
-                              </div>
-                            )}
-                            <div className="text-[10px] font-medium text-stone-500 dark:text-stone-400 truncate">
-                              {w.label}
-                            </div>
-                          </div>
-                        </div>
-                        {w.riskTag === 'HEAVY_RAIN' && (
-                          <span className="inline-block rounded bg-sky-700 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
-                            ฝนหนัก
-                          </span>
-                        )}
-                        {w.riskTag === 'DROUGHT_RISK' && (
-                          <span className="inline-block rounded bg-amber-600 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
-                            เสี่ยงแล้ง
-                          </span>
-                        )}
+                            {span.label}
+                          </button>
+                        ))}
                       </div>
                     )}
+                    <div className="grid grid-cols-7 gap-1">
+                      {week.map((cell) => {
+                        const items = logsByDate.get(cell.iso) ?? [];
+                        const doneCount = items.filter((i) => i.log.done).length;
+                        const todoCount = items.length - doneCount;
+                        const w = showWeatherLayer ? weatherByDate[cell.iso] : undefined;
+                        const isSelected = cell.iso === selectedDate;
+                        const isToday = cell.iso === todayIso;
 
-                    {/* จุดสีสถานะงาน */}
-                    <div className="mt-auto pt-1 flex items-center gap-1 flex-wrap">
-                      {todoCount > 0 && (
-                        <span
-                          className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-800"
-                          title={`ยังไม่เสร็จ ${todoCount} รายการ`}
-                        >
-                          <span className="h-2 w-2 rounded-full bg-amber-600" />
-                          <span className="hidden sm:inline">{todoCount}</span>
-                        </span>
-                      )}
-                      {doneCount > 0 && (
-                        <span
-                          className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-800"
-                          title={`เสร็จแล้ว ${doneCount} รายการ`}
-                        >
-                          <span className="h-2 w-2 rounded-full bg-emerald-600" />
-                          <span className="hidden sm:inline">{doneCount}</span>
-                        </span>
-                      )}
+                        return (
+                          <button
+                            key={cell.iso}
+                            type="button"
+                            onClick={() => setSelectedDate(cell.iso)}
+                            className={`min-h-[5.25rem] sm:min-h-[6rem] flex flex-col justify-between rounded-xl border p-1.5 text-left transition ${
+                              isSelected
+                                ? 'border-emerald-700 bg-emerald-50/90 ring-2 ring-emerald-600/30'
+                                : isToday
+                                ? 'border-amber-400 bg-amber-50/50 hover:bg-amber-50'
+                                : cell.inMonth
+                                ? 'border-stone-200 bg-white hover:bg-stone-50'
+                                : 'border-stone-100 bg-stone-50/60 text-stone-400 hover:bg-stone-100/70'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-1 w-full">
+                              <span
+                                className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
+                                  isToday
+                                    ? 'bg-amber-600 text-white'
+                                    : isSelected
+                                    ? 'bg-emerald-900 text-white'
+                                    : cell.inMonth
+                                    ? 'text-stone-900'
+                                    : 'text-stone-400'
+                                }`}
+                              >
+                                {cell.dayNum}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                {getAlertsForDate(cell.iso).length > 0 && (
+                                  <span
+                                    title="มีรายการตั้งเวลาแจ้งเตือน"
+                                    className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-bold text-white"
+                                  >
+                                    <Bell className="h-2.5 w-2.5" />
+                                    <span>{getAlertsForDate(cell.iso).length}</span>
+                                  </span>
+                                )}
+                                {items.length > 0 && (
+                                  <span className="rounded-full bg-emerald-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                    {items.length}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* ชั้นข้อมูลฝนตก-ฝนแล้ง */}
+                            {w && (
+                              <div className="mt-1.5 space-y-1 w-full">
+                                <div className="flex items-center gap-1.5">
+                                  <WeatherMiniIcon type={w.icon} className="h-6 w-6 sm:h-7 sm:w-7 shrink-0" />
+                                  <div className="min-w-0 leading-tight">
+                                    {w.precipitationSum >= 0.2 ? (
+                                      <div className="text-[11px] sm:text-xs font-extrabold text-sky-700 dark:text-sky-300 truncate">
+                                        {w.precipitationSum.toFixed(1)} มม.
+                                      </div>
+                                    ) : (
+                                      <div className="text-[11px] sm:text-xs font-extrabold text-stone-800 dark:text-stone-100 truncate">
+                                        {Math.round(w.tempMax)}°C
+                                      </div>
+                                    )}
+                                    <div className="text-[10px] font-medium text-stone-500 dark:text-stone-400 truncate">
+                                      {w.label}
+                                    </div>
+                                  </div>
+                                </div>
+                                {w.riskTag === 'HEAVY_RAIN' && (
+                                  <span className="inline-block rounded bg-sky-700 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
+                                    ฝนหนัก
+                                  </span>
+                                )}
+                                {w.riskTag === 'DROUGHT_RISK' && (
+                                  <span className="inline-block rounded bg-amber-600 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
+                                    เสี่ยงแล้ง
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            {/* จุดสีสถานะงาน */}
+                            <div className="mt-auto pt-1 flex items-center gap-1 flex-wrap">
+                              {todoCount > 0 && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-800"
+                                  title={`ยังไม่เสร็จ ${todoCount} รายการ`}
+                                >
+                                  <span className="h-2 w-2 rounded-full bg-amber-600" />
+                                  <span className="hidden sm:inline">{todoCount}</span>
+                                </span>
+                              )}
+                              {doneCount > 0 && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-800"
+                                  title={`เสร็จแล้ว ${doneCount} รายการ`}
+                                >
+                                  <span className="h-2 w-2 rounded-full bg-emerald-600" />
+                                  <span className="hidden sm:inline">{doneCount}</span>
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -1006,6 +1119,9 @@ export default function ChecklistCalendarView({
                 <div className="max-h-[26rem] space-y-2 overflow-y-auto pr-0.5">
                   {selectedDayLogs.map(({ log, plot }) => {
                     const canToggle = canManagePlot(activeActor, plot);
+                    const start = (log.date || '').slice(0, 10);
+                    const end = logEndDates?.[log.id];
+                    const isMultiDay = Boolean(end && end > start);
                     return (
                       <div
                         key={log.id}
@@ -1060,6 +1176,11 @@ export default function ChecklistCalendarView({
                         <div className="text-[11px] text-stone-600">
                           ระยะ: {log.stage}
                         </div>
+                        {isMultiDay && (
+                          <div className="text-[11px] font-semibold text-emerald-800">
+                            ช่วงเวลา: {start} → {end}
+                          </div>
+                        )}
                         {log.note && (
                           <p className="rounded-lg bg-stone-50 px-2 py-1 text-[11px] text-stone-700">
                             {log.note}

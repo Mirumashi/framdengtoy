@@ -1441,8 +1441,10 @@ export default function ChecklistBoardView({
                     left: pos.x,
                     top: pos.y,
                     width: CARD_WIDTH,
-                    borderTopColor: node.color,
-                    borderTopWidth: '4px',
+                    borderColor: node.color,
+                    borderWidth: '2px',
+                    backgroundColor: `${node.color}14`,
+                    boxShadow: `inset 0 4px 0 ${node.color}`,
                   }}
                   className={`group absolute z-10 rounded-xl border bg-white p-2.5 text-xs shadow-sm transition-shadow select-none dark:bg-[#141c17] ${
                     isPenMode ? 'pointer-events-none' : ''
@@ -1451,7 +1453,7 @@ export default function ChecklistBoardView({
                       ? 'border-amber-500 ring-2 ring-amber-400'
                       : isDraggingThis
                       ? 'border-emerald-700 shadow-lg ring-2 ring-emerald-500/40 z-20'
-                      : 'border-stone-200 dark:border-stone-700 hover:shadow-md'
+                      : 'hover:shadow-md'
                   }`}
                 >
                   {/* จุดลากเชื่อมสายด้านซ้ายและขวา (แสดงเฉพาะการ์ดที่มีสิทธิ์เชื่อมตามบทบาท) */}
