@@ -1811,7 +1811,7 @@ export default function FarmingChecklistsPage() {
                 <summary className="flex min-h-11 cursor-pointer list-none items-center justify-center rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800">
                   ตัวกรอง ({Number(Boolean(activitySearchQuery.trim())) + Number(selectedMemberId !== 'ALL') + Number(statusTab !== 'ALL') + Number(stageFilter !== 'ALL') + Number(starredOnly)})
                 </summary>
-                <div className="absolute right-0 top-full z-30 mt-2 w-[min(21rem,calc(100vw-2.5rem))] space-y-3 rounded-xl border border-stone-200 bg-white p-3 shadow-xl">
+                <div className="absolute left-0 sm:left-auto sm:right-0 top-full z-30 mt-2 w-[min(21rem,calc(100vw-2.5rem))] space-y-3 rounded-xl border border-stone-200 bg-white p-3 shadow-xl">
                   <label className="block">
                     <span className="mb-1 block text-xs font-bold text-stone-700">สมาชิก</span>
                     <select aria-label="กรองตามสมาชิก" value={selectedMemberId} onChange={(e) => setSelectedMemberId(e.target.value)} className="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-800">
@@ -4057,7 +4057,7 @@ export default function FarmingChecklistsPage() {
                                   : 'border-stone-200 border-l-4 border-l-amber-500 bg-white'
                               }`}
                             >
-                              <div className="flex items-start justify-between gap-2">
+                              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                                 <div className="flex min-w-0 flex-1 items-start gap-2">
                                   {isPlotOwnerOrAdmin && deleteModePlotId === plot.id && (
                                     <label className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-stone-100">

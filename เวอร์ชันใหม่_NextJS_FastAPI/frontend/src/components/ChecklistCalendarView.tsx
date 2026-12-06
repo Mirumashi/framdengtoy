@@ -1041,9 +1041,9 @@ export default function ChecklistCalendarView({
                                 : 'border-stone-100 bg-stone-50/60 text-stone-400 hover:bg-stone-100/70'
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-1 w-full">
+                            <div className="flex items-start justify-between gap-0.5 sm:gap-1 w-full">
                               <span
-                                className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-extrabold ${
+                                className={`inline-flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-full text-[11px] sm:text-xs font-extrabold ${
                                   isToday
                                     ? 'bg-amber-400 text-stone-950'
                                     : isSelected
@@ -1055,18 +1055,18 @@ export default function ChecklistCalendarView({
                               >
                                 {cell.dayNum}
                               </span>
-                              <div className="flex items-center gap-1">
+                              <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
                                 {getAlertsForDate(cell.iso).length > 0 && (
                                   <span
                                     title="มีรายการตั้งเวลาแจ้งเตือน"
-                                    className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-bold text-white"
+                                    className="inline-flex items-center gap-0.5 rounded-full bg-amber-400 px-1 sm:px-1.5 py-0.5 text-[9px] sm:text-[10px] font-extrabold text-stone-950"
                                   >
-                                    <Bell className="h-2.5 w-2.5" />
+                                    <Bell className="h-2.5 w-2.5 hidden sm:inline" />
                                     <span>{getAlertsForDate(cell.iso).length}</span>
                                   </span>
                                 )}
                                 {items.length > 0 && (
-                                  <span className="rounded-full bg-emerald-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                  <span className="hidden sm:inline-flex rounded-full bg-emerald-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
                                     {items.length}
                                   </span>
                                 )}
