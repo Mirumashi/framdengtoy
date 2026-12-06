@@ -766,21 +766,23 @@ export default function ChecklistCalendarView({
   return (
     <div className="space-y-4">
       {/* แถบแจ้งเตือน: งานวันนี้และ 7 วันข้างหน้า */}
-      <section className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 shadow-2xs">
+      <section className="rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 sm:p-3 shadow-2xs dark:border-amber-700/60 dark:bg-amber-950/35">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-950">
-            <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
+          <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-950 dark:text-amber-100">
+            <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-300 shrink-0" />
             <span>
               งานวันนี้และ 7 วันข้างหน้า ({upcomingWeekTasks.length} รายการ)
             </span>
           </div>
-          <span className="text-[11px] font-semibold text-amber-800">
-            คลิกที่รายการเพื่อกระโดดไปยังวันที่ในปฏิทิน
-          </span>
+          {upcomingWeekTasks.length > 0 && (
+            <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+              คลิกที่รายการเพื่อกระโดดไปยังวันที่ในปฏิทิน
+            </span>
+          )}
         </div>
         {upcomingWeekTasks.length === 0 ? (
-          <p className="mt-1.5 text-xs text-amber-900/80">
-            ยังไม่มีกำหนดการบันทึกในช่วง 7 วันข้างหน้า สามารถกดเลือกวันในปฏิทินแล้วเพิ่มบันทึกได้ทันที
+          <p className="mt-1 text-xs font-medium text-amber-900 dark:text-amber-100">
+            ยังไม่มีงานช่วง 7 วันข้างหน้า — แตะเลือกวันในปฏิทินเพื่อเพิ่มบันทึกได้เลย
           </p>
         ) : (
           <div className="mt-2 flex flex-wrap gap-2">
@@ -1021,8 +1023,15 @@ export default function ChecklistCalendarView({
                           <button
                             key={cell.iso}
                             type="button"
-                            onClick={() => setSelectedDate(cell.iso)}
-                            className={`min-h-[5.25rem] sm:min-h-[6rem] flex flex-col justify-between rounded-xl border p-1.5 text-left transition ${
+                            onClick={() => {
+                              setSelectedDate(cell.iso);
+                              if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                                document
+                                  .getElementById('calendar-day-details')
+                                  ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                              }
+                            }}
+                            className={`min-h-[3.75rem] sm:min-h-[6rem] flex flex-col justify-between rounded-xl border p-1 sm:p-1.5 text-left transition ${
                               isSelected
                                 ? 'border-emerald-700 bg-emerald-50/90 ring-2 ring-emerald-600/30'
                                 : isToday
@@ -1034,13 +1043,13 @@ export default function ChecklistCalendarView({
                           >
                             <div className="flex items-start justify-between gap-1 w-full">
                               <span
-                                className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
+                                className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-extrabold ${
                                   isToday
-                                    ? 'bg-amber-600 text-white'
+                                    ? 'bg-amber-400 text-stone-950'
                                     : isSelected
                                     ? 'bg-emerald-900 text-white'
                                     : cell.inMonth
-                                    ? 'text-stone-900'
+                                    ? 'text-stone-900 dark:text-stone-100'
                                     : 'text-stone-400'
                                 }`}
                               >
@@ -1066,31 +1075,37 @@ export default function ChecklistCalendarView({
 
                             {/* ชั้นข้อมูลฝนตก-ฝนแล้ง */}
                             {w && (
-                              <div className="mt-1.5 space-y-1 w-full">
-                                <div className="flex items-center gap-1.5">
-                                  <WeatherMiniIcon type={w.icon} className="h-6 w-6 sm:h-7 sm:w-7 shrink-0" />
-                                  <div className="min-w-0 leading-tight">
+                              <div className="mt-1 sm:mt-1.5 space-y-1 w-full">
+                                <div className="flex items-center gap-1 sm:gap-1.5">
+                                  <WeatherMiniIcon type={w.icon} className="h-5 w-5 sm:h-7 sm:w-7 shrink-0" />
+                                  <div className="min-w-0 leading-tight hidden sm:block">
                                     {w.precipitationSum >= 0.2 ? (
-                                      <div className="text-[11px] sm:text-xs font-extrabold text-sky-700 dark:text-sky-300 truncate">
+                                      <div className="text-xs font-extrabold text-sky-700 dark:text-sky-300 truncate">
                                         {w.precipitationSum.toFixed(1)} มม.
                                       </div>
                                     ) : (
-                                      <div className="text-[11px] sm:text-xs font-extrabold text-stone-800 dark:text-stone-100 truncate">
+                                      <div className="text-xs font-extrabold text-stone-800 dark:text-stone-100 truncate">
                                         {Math.round(w.tempMax)}°C
                                       </div>
                                     )}
-                                    <div className="text-[10px] font-medium text-stone-500 dark:text-stone-400 truncate">
+                                    <div
+                                      className={`text-[10px] font-medium truncate ${
+                                        isSelected
+                                          ? 'text-emerald-900 dark:text-emerald-100'
+                                          : 'text-stone-500 dark:text-stone-300'
+                                      }`}
+                                    >
                                       {w.label}
                                     </div>
                                   </div>
                                 </div>
                                 {w.riskTag === 'HEAVY_RAIN' && (
-                                  <span className="inline-block rounded bg-sky-700 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
+                                  <span className="hidden sm:inline-block rounded bg-sky-700 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
                                     ฝนหนัก
                                   </span>
                                 )}
                                 {w.riskTag === 'DROUGHT_RISK' && (
-                                  <span className="inline-block rounded bg-amber-600 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
+                                  <span className="hidden sm:inline-block rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-extrabold text-stone-950 leading-none">
                                     เสี่ยงแล้ง
                                   </span>
                                 )}
@@ -1126,10 +1141,27 @@ export default function ChecklistCalendarView({
                 );
               })}
             </div>
+            <div className="flex flex-wrap items-center gap-3 pt-2 text-[11px] font-semibold text-stone-600 dark:text-stone-300">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />
+                <span>ทำเสร็จแล้ว</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+                <span>ยังไม่เสร็จ / แจ้งเตือน</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-5 rounded-full bg-sky-600" />
+                <span>กิจกรรม / แจ้งเตือนหลายวัน</span>
+              </span>
+            </div>
           </div>
 
           {/* แผงรายละเอียดวันที่เลือก */}
-          <div className="lg:col-span-4 rounded-xl border border-stone-200 bg-stone-50 p-3.5 space-y-3">
+          <div
+            id="calendar-day-details"
+            className="lg:col-span-4 rounded-xl border border-stone-200 bg-stone-50 p-3.5 space-y-3"
+          >
             <div className="flex items-start justify-between gap-2 border-b border-stone-200 pb-2.5">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">

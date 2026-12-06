@@ -359,9 +359,23 @@ export default function ChecklistBoardView({
     [activeActor.role, activeActor.memberId]
   );
 
-  // คำนวณตำแหน่งเริ่มต้นอัตโนมัติสำหรับการ์ดใหม่ที่ยังไม่มีพิกัด
+  // คำนวณตำแหน่งเริ่มต้นอัตโนมัติสำหรับการ์ดใหม่ที่ยังไม่มีพิกัด (ไม่เว้นคอลัมน์ว่างเมื่อไม่มีโน้ต)
   const resolvedPositions = useMemo(() => {
     const map: Record<string, CardPosition> = { ...positions };
+    const isNarrow = typeof window !== 'undefined' && window.innerWidth < 640;
+    const hasNotes = nodes.some((n) => n.kind === 'NOTE');
+    const hasFolders = nodes.some((n) => n.kind === 'CUSTOM_FOLDER' || n.kind === 'PLOT_FOLDER');
+    const hasLogs = nodes.some((n) => n.kind === 'LOG');
+
+    let nextX = 16;
+    const noteX = nextX;
+    if (hasNotes && !isNarrow) nextX += 280;
+    const folderX = nextX;
+    if (hasFolders && !isNarrow) nextX += 280;
+    const logX = nextX;
+    if (hasLogs && !isNarrow) nextX += 280;
+    const photoX = nextX;
+
     const colOffsets: Record<BoardNode['kind'], number> = {
       NOTE: 0,
       CUSTOM_FOLDER: 0,
@@ -370,20 +384,25 @@ export default function ChecklistBoardView({
       PHOTO: 0,
     };
     const colX: Record<BoardNode['kind'], number> = {
-      NOTE: 24,
-      CUSTOM_FOLDER: 304,
-      PLOT_FOLDER: 304,
-      LOG: 584,
-      PHOTO: 864,
+      NOTE: noteX,
+      CUSTOM_FOLDER: folderX,
+      PLOT_FOLDER: folderX,
+      LOG: logX,
+      PHOTO: photoX,
     };
+    let narrowRow = 0;
     nodes.forEach((node) => {
       if (!map[node.id]) {
-        const colKey = node.kind === 'PLOT_FOLDER' ? 'CUSTOM_FOLDER' : node.kind;
-        const rowIdx = colOffsets[colKey]++;
-        map[node.id] = {
-          x: colX[colKey],
-          y: 24 + rowIdx * 144,
-        };
+        if (isNarrow) {
+          map[node.id] = { x: 16, y: 16 + narrowRow++ * 136 };
+        } else {
+          const colKey = node.kind === 'PLOT_FOLDER' ? 'CUSTOM_FOLDER' : node.kind;
+          const rowIdx = colOffsets[colKey]++;
+          map[node.id] = {
+            x: colX[colKey],
+            y: 24 + rowIdx * 144,
+          };
+        }
       }
     });
     return map;
@@ -391,16 +410,32 @@ export default function ChecklistBoardView({
 
   const handleAutoArrange = () => {
     const next: Record<string, CardPosition> = {};
+    const isNarrow = typeof window !== 'undefined' && window.innerWidth < 640;
+    const hasNotes = nodes.some((n) => n.kind === 'NOTE');
+    const hasFolders = nodes.some((n) => n.kind === 'CUSTOM_FOLDER' || n.kind === 'PLOT_FOLDER');
+    const hasLogs = nodes.some((n) => n.kind === 'LOG');
+    let curX = 16;
+    const noteX = curX;
+    if (hasNotes && !isNarrow) curX += 280;
+    const folderX = curX;
+    if (hasFolders && !isNarrow) curX += 280;
+    const logX = curX;
+    if (hasLogs && !isNarrow) curX += 280;
+    const photoX = curX;
+
     const counts = { col0: 0, col1: 0, col2: 0, col3: 0 };
+    let narrowRow = 0;
     nodes.forEach((node) => {
-      if (node.kind === 'NOTE') {
-        next[node.id] = { x: 24, y: 24 + counts.col0++ * 140 };
+      if (isNarrow) {
+        next[node.id] = { x: 16, y: 16 + narrowRow++ * 136 };
+      } else if (node.kind === 'NOTE') {
+        next[node.id] = { x: noteX, y: 24 + counts.col0++ * 140 };
       } else if (node.kind === 'CUSTOM_FOLDER' || node.kind === 'PLOT_FOLDER') {
-        next[node.id] = { x: 304, y: 24 + counts.col1++ * 140 };
+        next[node.id] = { x: folderX, y: 24 + counts.col1++ * 140 };
       } else if (node.kind === 'LOG') {
-        next[node.id] = { x: 584, y: 24 + counts.col2++ * 140 };
+        next[node.id] = { x: logX, y: 24 + counts.col2++ * 140 };
       } else {
-        next[node.id] = { x: 864, y: 24 + counts.col3++ * 180 };
+        next[node.id] = { x: photoX, y: 24 + counts.col3++ * 180 };
       }
     });
     setPositions(next);
@@ -964,32 +999,34 @@ export default function ChecklistBoardView({
               </>
             )}
           </Button>
-          <button
-            type="button"
-            aria-label="ซูมออก"
-            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
-          >
-            <ZoomOut className="h-4 w-4" />
-          </button>
-          <span className="min-w-[3rem] text-center font-mono font-bold text-stone-700">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            aria-label="ซูมเข้า"
-            onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
-          >
-            <ZoomIn className="h-4 w-4" />
-          </button>
+          <div className="inline-flex shrink-0 flex-nowrap items-center gap-1">
+            <button
+              type="button"
+              aria-label="ซูมออก"
+              onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
+              className="inline-flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
+            >
+              <ZoomOut className="h-4 w-4" />
+            </button>
+            <span className="min-w-[3rem] text-center font-mono font-bold text-stone-700 dark:text-stone-200">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              aria-label="ซูมเข้า"
+              onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
+              className="inline-flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
+            >
+              <ZoomIn className="h-4 w-4" />
+            </button>
+          </div>
           <Button
             type="button"
             size="sm"
             variant={isBoardFullscreen ? 'default' : 'outline'}
             onClick={() => setIsBoardFullscreen((prev) => !prev)}
             title={isBoardFullscreen ? 'ย่อกลับขนาดปกติ (Esc)' : 'ขยายกระดานเต็มหน้าจอ'}
-            className="min-h-9 rounded-lg text-xs"
+            className="min-h-10 sm:min-h-9 rounded-lg text-xs"
           >
             {isBoardFullscreen ? (
               <>
@@ -1006,8 +1043,9 @@ export default function ChecklistBoardView({
         </div>
       </div>
 
-      <p className="text-xs text-stone-600">
-        ลากหัวการ์ดเพื่อย้ายตำแหน่งอิสระ • ลากการ์ดโน้ตไปวางบนแฟ้มเพื่อจัดเข้าแฟ้ม • กดไอคอน <Link2 className="inline h-3.5 w-3.5 text-emerald-800" /> เพื่อโยงเส้นเชื่อมหากัน • กด <kbd className="rounded border border-stone-300 bg-stone-100 px-1 py-0.5 text-[10px] font-semibold">Ctrl+V</kbd> เพื่อวางรูปจากคลิปบอร์ด
+      <p className="text-xs text-stone-600 dark:text-stone-300">
+        ลากหัวการ์ดเพื่อย้ายตำแหน่งอิสระ • ลากการ์ดโน้ตไปวางบนแฟ้มเพื่อจัดเข้าแฟ้ม • กดไอคอน <Link2 className="inline h-3.5 w-3.5 text-emerald-800 dark:text-emerald-400" /> เพื่อโยงเส้นเชื่อมหากัน
+        <span className="hidden md:inline"> • กด <kbd className="rounded border border-stone-300 bg-stone-100 px-1 py-0.5 text-[10px] font-semibold">Ctrl+V</kbd> เพื่อวางรูปจากคลิปบอร์ด</span>
       </p>
 
       {/* พื้นที่กระดาน Dotted Canvas */}

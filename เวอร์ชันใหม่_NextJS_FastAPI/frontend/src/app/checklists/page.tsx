@@ -1624,7 +1624,7 @@ export default function FarmingChecklistsPage() {
                   className={`inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-md px-3 py-1 transition ${
                     viewMode === 'FOLDERS'
                       ? 'bg-emerald-900 text-white shadow-sm'
-                      : 'text-stone-700 hover:bg-white'
+                      : 'text-stone-700 hover:bg-white dark:text-stone-300 dark:hover:bg-[#1c2620] dark:hover:text-stone-100'
                   }`}
                 >
                   <Folder className="h-3.5 w-3.5" />
@@ -1637,7 +1637,7 @@ export default function FarmingChecklistsPage() {
                   className={`inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-md px-3 py-1 transition ${
                     viewMode === 'BOARD'
                       ? 'bg-emerald-900 text-white shadow-sm'
-                      : 'text-stone-700 hover:bg-white'
+                      : 'text-stone-700 hover:bg-white dark:text-stone-300 dark:hover:bg-[#1c2620] dark:hover:text-stone-100'
                   }`}
                 >
                   <StickyNote className="h-3.5 w-3.5" />
@@ -1650,7 +1650,7 @@ export default function FarmingChecklistsPage() {
                   className={`inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 rounded-md px-3 py-1 transition ${
                     viewMode === 'CALENDAR'
                       ? 'bg-emerald-900 text-white shadow-sm'
-                      : 'text-stone-700 hover:bg-white'
+                      : 'text-stone-700 hover:bg-white dark:text-stone-300 dark:hover:bg-[#1c2620] dark:hover:text-stone-100'
                   }`}
                 >
                   <Calendar className="h-3.5 w-3.5" />
@@ -2804,7 +2804,7 @@ export default function FarmingChecklistsPage() {
 
                       {folderNotes.length === 0 ? (
                         <div className="rounded-lg border border-dashed border-stone-200 bg-stone-50 px-3 py-3 text-xs text-stone-500">
-                          ยังไม่มีโน้ตในแฟ้มนี้ — ลากโน้ตจากด้านบนมาวางที่นี่ หรือกด &ldquo;เพิ่มโน้ต&rdquo;
+                          ยังไม่มีโน้ตในแฟ้มนี้ — กด &ldquo;เพิ่มโน้ต&rdquo; เพื่อเริ่มบันทึก
                         </div>
                       ) : (
                         folderNotes.map((note) => (
@@ -3532,7 +3532,7 @@ export default function FarmingChecklistsPage() {
                                   color: effectivePlotColor || '#15803d',
                                 })
                               }
-                              className="min-h-9 rounded-lg px-2.5 text-xs"
+                              className="hidden sm:inline-flex min-h-9 rounded-lg px-2.5 text-xs"
                             >
                               <Pencil className="h-3.5 w-3.5 text-emerald-700" />
                               <span>แก้ไขสี/ชื่อแฟ้มแปลง</span>
@@ -3544,7 +3544,7 @@ export default function FarmingChecklistsPage() {
                                 title="ลบแฟ้มแปลงนา"
                                 aria-label={`ลบแฟ้มแปลงนา ${effectivePlotName}`}
                                 onClick={() => setConfirmDeletePlot(plot)}
-                                className="min-h-9 rounded-lg border-rose-200 px-2.5 text-xs text-rose-700 hover:bg-rose-50"
+                                className="hidden sm:inline-flex min-h-9 rounded-lg border-rose-200 px-2.5 text-xs text-rose-700 hover:bg-rose-50"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                                 <span>ลบแฟ้ม</span>
