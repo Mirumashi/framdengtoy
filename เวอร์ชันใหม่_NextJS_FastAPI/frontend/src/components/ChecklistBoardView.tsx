@@ -808,6 +808,12 @@ export default function ChecklistBoardView({
               const rawFolderId = node.rawFolder?.id || node.rawPlot?.id || '';
               const childCount = rawFolderId ? (childCountByFolderId[rawFolderId] ?? 0) : 0;
               const isFolded = Boolean(rawFolderId && collapsedFolders[rawFolderId]);
+              const folderChildren =
+                isFolder && rawFolderId
+                  ? nodes.filter(
+                      (n) => (n.kind === 'NOTE' || n.kind === 'LOG') && n.folderId === rawFolderId
+                    )
+                  : [];
               const canRemind =
                 node.kind === 'NOTE' ||
                 node.kind === 'LOG' ||
@@ -976,16 +982,74 @@ export default function ChecklistBoardView({
                   </p>
 
                   {isFolder && childCount > 0 && (
-                    <div
-                      className={`mt-1.5 inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-semibold ${
-                        isFolded
-                          ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                      }`}
-                    >
-                      {isFolded
-                        ? `พับเก็บไว้ ${childCount} รายการ (กดกางเพื่อดูบนกระดาน)`
-                        : `แสดง ${childCount} รายการในแฟ้มบนกระดาน`}
+                    <div className="mt-2 space-y-1.5 border-t border-stone-100 pt-1.5 dark:border-stone-800">
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() =>
+                          setCollapsedFolders((prev) => ({
+                            ...prev,
+                            [rawFolderId]: !prev[rawFolderId],
+                          }))
+                        }
+                        className={`flex w-full items-center justify-between rounded-md border px-2 py-1 text-[10.5px] font-bold transition ${
+                          isFolded
+                            ? 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200'
+                            : 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+                        }`}
+                      >
+                        <span>
+                          {isFolded
+                            ? `พับอยู่ ${childCount} รายการ (กดกางลงมา)`
+                            : `บันทึกในแฟ้ม (${childCount} รายการ)`}
+                        </span>
+                        {isFolded ? (
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                      </button>
+                      {!isFolded && (
+                        <div
+                          onPointerDown={(e) => e.stopPropagation()}
+                          className="max-h-36 space-y-1 overflow-y-auto pr-0.5"
+                        >
+                          {folderChildren.map((child) => (
+                            <div
+                              key={child.id}
+                              className="flex items-center gap-1.5 rounded-md border border-stone-200 bg-stone-50 px-2 py-1 text-[10.5px] dark:border-stone-700 dark:bg-stone-800/70"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (child.rawNote) void onToggleQuickNoteDone(child.rawNote);
+                                  if (child.rawLog) {
+                                    const plt = plots.find((p) => p.id === child.rawLog!.plotId);
+                                    if (plt && canManagePlot(activeActor, plt)) {
+                                      onToggleLogDone(child.rawLog.id);
+                                    }
+                                  }
+                                }}
+                                className="shrink-0 text-emerald-700 dark:text-emerald-400"
+                                title="ติ๊กเสร็จ/ยังไม่เสร็จ"
+                              >
+                                {child.done ? (
+                                  <CheckSquare className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Square className="h-3.5 w-3.5 text-stone-400" />
+                                )}
+                              </button>
+                              <span
+                                className={`min-w-0 flex-1 truncate font-semibold text-stone-800 dark:text-stone-200 ${
+                                  child.done ? 'line-through opacity-60' : ''
+                                }`}
+                              >
+                                {child.title}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
 
