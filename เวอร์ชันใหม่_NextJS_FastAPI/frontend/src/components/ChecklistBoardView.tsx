@@ -5,6 +5,8 @@ import {
   Bell,
   Camera,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Folder,
   FolderPlus,
   GitBranch,
@@ -118,11 +120,13 @@ export default function ChecklistBoardView({
   const layoutStorageKey = `thunglom_miro_layout_v1_${actorKey}`;
   const linksStorageKey = `thunglom_miro_links_v1_${actorKey}`;
   const photosStorageKey = `thunglom_miro_photos_v1_${actorKey}`;
+  const collapsedStorageKey = `thunglom_miro_collapsed_v1_${actorKey}`;
 
   const [positions, setPositions] = useState<Record<string, CardPosition>>({});
   const [connections, setConnections] = useState<BoardConnection[]>([]);
   const [photoCards, setPhotoCards] = useState<BoardPhotoCard[]>([]);
   const [localNoteColors, setLocalNoteColors] = useState<Record<string, string>>({});
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [hydrated, setHydrated] = useState(false);
 
   const [zoom, setZoom] = useState<number>(1);
@@ -158,12 +162,14 @@ export default function ChecklistBoardView({
       if (rawPhotos) setPhotoCards(JSON.parse(rawPhotos));
       const rawNoteColors = window.localStorage.getItem(NOTE_COLOR_STORAGE_KEY);
       if (rawNoteColors) setLocalNoteColors(JSON.parse(rawNoteColors));
+      const rawCollapsed = window.localStorage.getItem(collapsedStorageKey);
+      if (rawCollapsed) setCollapsedFolders(JSON.parse(rawCollapsed));
     } catch {
       // ignore storage errors
     } finally {
       setHydrated(true);
     }
-  }, [layoutStorageKey, linksStorageKey, photosStorageKey]);
+  }, [layoutStorageKey, linksStorageKey, photosStorageKey, collapsedStorageKey]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -182,6 +188,15 @@ export default function ChecklistBoardView({
       // ignore
     }
   }, [connections, hydrated, linksStorageKey]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(collapsedStorageKey, JSON.stringify(collapsedFolders));
+    } catch {
+      // ignore
+    }
+  }, [collapsedFolders, hydrated, collapsedStorageKey]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -256,6 +271,7 @@ export default function ChecklistBoardView({
         subtitle: `${plotName} • ${l.stage} (${l.date})`,
         done: l.done,
         color: l.done ? '#15803d' : '#0284c7',
+        folderId: l.plotId,
         imageUrl: l.photoUrl || undefined,
         ownerMemberId: plot?.memberId,
         rawLog: l,
@@ -275,9 +291,34 @@ export default function ChecklistBoardView({
     return list;
   }, [quickNotes, noteFolders, plots, activityLogs, photoCards, noteColors, localNoteColors]);
 
+  const childCountByFolderId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    nodes.forEach((node) => {
+      if ((node.kind === 'NOTE' || node.kind === 'LOG') && node.folderId) {
+        counts[node.folderId] = (counts[node.folderId] ?? 0) + 1;
+      }
+    });
+    return counts;
+  }, [nodes]);
+
+  const allFolderIds = useMemo(
+    () =>
+      nodes
+        .filter((n) => n.kind === 'CUSTOM_FOLDER' || n.kind === 'PLOT_FOLDER')
+        .map((n) => n.rawFolder?.id || n.rawPlot?.id || '')
+        .filter(Boolean),
+    [nodes]
+  );
+
+  const allFoldersFolded =
+    allFolderIds.length > 0 && allFolderIds.every((id) => Boolean(collapsedFolders[id]));
+
   const visibleNodes = useMemo(() => {
     const q = boardSearch.trim().toLowerCase();
     return nodes.filter((node) => {
+      if ((node.kind === 'NOTE' || node.kind === 'LOG') && node.folderId && collapsedFolders[node.folderId]) {
+        return false;
+      }
       if (boardScope === 'MINE' && activeActor.memberId) {
         if (node.kind !== 'PHOTO' && node.ownerMemberId !== activeActor.memberId) {
           return false;
@@ -290,7 +331,7 @@ export default function ChecklistBoardView({
       }
       return true;
     });
-  }, [nodes, boardScope, boardSearch, activeActor.memberId]);
+  }, [nodes, boardScope, boardSearch, activeActor.memberId, collapsedFolders]);
 
   const visibleNodeIds = useMemo(
     () => new Set(visibleNodes.map((n) => n.id)),
@@ -591,6 +632,36 @@ export default function ChecklistBoardView({
             <LayoutGrid className="h-3.5 w-3.5 mr-1" />
             <span>จัดเรียง</span>
           </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={allFolderIds.length === 0}
+            onClick={() => {
+              if (allFoldersFolded) {
+                setCollapsedFolders({});
+              } else {
+                const next: Record<string, boolean> = {};
+                allFolderIds.forEach((id) => {
+                  next[id] = true;
+                });
+                setCollapsedFolders(next);
+              }
+            }}
+            className="min-h-9 rounded-lg text-xs"
+          >
+            {allFoldersFolded ? (
+              <>
+                <ChevronDown className="h-3.5 w-3.5 mr-1" />
+                <span>กางแฟ้มทั้งหมด</span>
+              </>
+            ) : (
+              <>
+                <ChevronUp className="h-3.5 w-3.5 mr-1" />
+                <span>พับแฟ้มทั้งหมด</span>
+              </>
+            )}
+          </Button>
           <button
             type="button"
             aria-label="ซูมออก"
@@ -734,6 +805,9 @@ export default function ChecklistBoardView({
               const isLinkingThis = linkingFromId === node.id || wireDrag?.fromId === node.id;
               const isDraggingThis = draggingId === node.id;
               const isFolder = node.kind === 'CUSTOM_FOLDER' || node.kind === 'PLOT_FOLDER';
+              const rawFolderId = node.rawFolder?.id || node.rawPlot?.id || '';
+              const childCount = rawFolderId ? (childCountByFolderId[rawFolderId] ?? 0) : 0;
+              const isFolded = Boolean(rawFolderId && collapsedFolders[rawFolderId]);
               const canRemind =
                 node.kind === 'NOTE' ||
                 node.kind === 'LOG' ||
@@ -821,6 +895,32 @@ export default function ChecklistBoardView({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1">
+                      {isFolder && rawFolderId && (
+                        <button
+                          type="button"
+                          title={isFolded ? 'กางรายการในแฟ้ม' : 'พับเก็บรายการในแฟ้ม'}
+                          aria-label={isFolded ? 'กาง' : 'พับ'}
+                          onClick={() =>
+                            setCollapsedFolders((prev) => ({
+                              ...prev,
+                              [rawFolderId]: !prev[rawFolderId],
+                            }))
+                          }
+                          className="inline-flex h-7 items-center gap-0.5 rounded-md border border-stone-200 bg-stone-50 px-1.5 text-[11px] font-semibold text-stone-700 hover:bg-emerald-50 hover:text-emerald-900"
+                        >
+                          {isFolded ? (
+                            <>
+                              <ChevronDown className="h-3.5 w-3.5" />
+                              <span>กาง</span>
+                            </>
+                          ) : (
+                            <>
+                              <ChevronUp className="h-3.5 w-3.5" />
+                              <span>พับ</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                       {canRemind && (
                         <button
                           type="button"
@@ -874,6 +974,20 @@ export default function ChecklistBoardView({
                   <p className="line-clamp-2 text-[11px] text-stone-600 dark:text-stone-400">
                     {node.subtitle}
                   </p>
+
+                  {isFolder && childCount > 0 && (
+                    <div
+                      className={`mt-1.5 inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                        isFolded
+                          ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      }`}
+                    >
+                      {isFolded
+                        ? `พับเก็บไว้ ${childCount} รายการ (กดกางเพื่อดูบนกระดาน)`
+                        : `แสดง ${childCount} รายการในแฟ้มบนกระดาน`}
+                    </div>
+                  )}
 
                   {node.kind === 'NOTE' && node.rawNote && (
                     <div className="mt-1.5 flex items-center gap-1.5">

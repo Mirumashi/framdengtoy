@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
@@ -71,6 +71,33 @@ interface KnowledgePost {
   content: string;
   author: string;
   date: string;
+}
+
+interface ScheduledAlert {
+  id: string;
+  mode: 'ONCE' | 'WINDOW';
+  time: string;
+  windowStart: string;
+  windowEnd: string;
+  intervalMins: number;
+  subject: string;
+  body: string;
+  withEmail: boolean;
+  toEmail?: string;
+  lastFiredSlot?: string;
+}
+
+const SCHEDULED_ALERTS_STORAGE_KEY = 'thunglom_scheduled_alerts_v1';
+
+function parseHHMMToMins(hhmm: string): number | null {
+  const parts = hhmm.split(':');
+  if (parts.length !== 2) return null;
+  const h = Number(parts[0]);
+  const m = Number(parts[1]);
+  if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return null;
+  }
+  return h * 60 + m;
 }
 
 const NOTE_COLOR_PRESETS = [
@@ -299,6 +326,13 @@ export default function FarmingChecklistsPage() {
   const [alertSubject, setAlertSubject] = useState<string>('แจ้งเตือนงานทำนา กลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9');
   const [alertBody, setAlertBody] = useState<string>('');
   const [isSendingAlert, setIsSendingAlert] = useState<boolean>(false);
+  const [alertScheduleMode, setAlertScheduleMode] = useState<'NOW' | 'ONCE' | 'WINDOW'>('NOW');
+  const [alertTime, setAlertTime] = useState<string>('12:00');
+  const [alertWindowStart, setAlertWindowStart] = useState<string>('14:00');
+  const [alertWindowEnd, setAlertWindowEnd] = useState<string>('16:00');
+  const [alertIntervalMins, setAlertIntervalMins] = useState<number>(30);
+  const [scheduledAlerts, setScheduledAlerts] = useState<ScheduledAlert[]>([]);
+  const scheduledAlertsHydratedRef = useRef<boolean>(false);
 
   useEffect(() => {
     let active = true;
@@ -522,6 +556,31 @@ export default function FarmingChecklistsPage() {
     setNoteColors((prev) => ({ ...prev, [noteId]: color }));
   };
 
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(SCHEDULED_ALERTS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setScheduledAlerts(parsed as ScheduledAlert[]);
+        }
+      }
+    } catch {
+      // ignore localStorage read errors
+    } finally {
+      scheduledAlertsHydratedRef.current = true;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!scheduledAlertsHydratedRef.current) return;
+    try {
+      window.localStorage.setItem(SCHEDULED_ALERTS_STORAGE_KEY, JSON.stringify(scheduledAlerts));
+    } catch {
+      // ignore localStorage write errors
+    }
+  }, [scheduledAlerts]);
+
   const triggerDeviceNotification = async (title: string, body: string): Promise<boolean> => {
     if (typeof window === 'undefined' || !('Notification' in window)) return false;
     let perm = Notification.permission;
@@ -535,10 +594,108 @@ export default function FarmingChecklistsPage() {
     return false;
   };
 
+  useEffect(() => {
+    if (scheduledAlerts.length === 0) return;
+
+    const checkScheduledAlerts = () => {
+      const now = new Date();
+      const today = now.toISOString().slice(0, 10);
+      const hhmm =
+        String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+      const totalMins = now.getHours() * 60 + now.getMinutes();
+      const slot = `${today}-${hhmm}`;
+
+      const dueItems = scheduledAlerts.filter((item) => {
+        if (item.lastFiredSlot === slot) return false;
+        if (item.mode === 'ONCE') {
+          return hhmm === item.time;
+        }
+        const startMins = parseHHMMToMins(item.windowStart);
+        const endMins = parseHHMMToMins(item.windowEnd);
+        if (startMins === null || endMins === null || endMins < startMins || item.intervalMins <= 0) {
+          return false;
+        }
+        return (
+          totalMins >= startMins &&
+          totalMins <= endMins &&
+          (totalMins - startMins) % item.intervalMins === 0
+        );
+      });
+
+      if (dueItems.length === 0) return;
+
+      const dueIds = new Set(dueItems.map((d) => d.id));
+      setScheduledAlerts((prev) =>
+        prev.map((item) => (dueIds.has(item.id) ? { ...item, lastFiredSlot: slot } : item))
+      );
+
+      for (const item of dueItems) {
+        const bodyText = item.body || 'แจ้งเตือนรายการบันทึกการทำนา';
+        void triggerDeviceNotification(item.subject, bodyText);
+        setStatusBanner(`ถึงเวลาแจ้งเตือน (${hhmm} น.): ${item.subject}`);
+        if (item.withEmail) {
+          void apiClient.sendEmailNotification(
+            {
+              toEmail: item.toEmail || undefined,
+              subject: item.subject,
+              body: item.body || item.subject,
+            },
+            activeActor
+          );
+        }
+      }
+    };
+
+    checkScheduledAlerts();
+    const timer = window.setInterval(checkScheduledAlerts, 20_000);
+    return () => window.clearInterval(timer);
+  }, [scheduledAlerts, activeActor, setStatusBanner]);
+
+  const handleDeleteScheduledAlert = (alertId: string) => {
+    setScheduledAlerts((prev) => prev.filter((item) => item.id !== alertId));
+    setStatusBanner('ลบรายการแจ้งเตือนที่ตั้งเวลาไว้แล้ว');
+  };
+
   const handleSendAlertSubmit = async (e: React.FormEvent, withEmail: boolean) => {
     e.preventDefault();
     setIsSendingAlert(true);
     try {
+      if (alertScheduleMode !== 'NOW') {
+        if (alertScheduleMode === 'WINDOW') {
+          const startMins = parseHHMMToMins(alertWindowStart);
+          const endMins = parseHHMMToMins(alertWindowEnd);
+          if (startMins === null || endMins === null || endMins < startMins) {
+            setStatusBanner('กรุณาระบุช่วงเวลาเริ่มต้นและสิ้นสุดให้ถูกต้อง');
+            return;
+          }
+        }
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+          await Notification.requestPermission();
+        }
+        const newScheduled: ScheduledAlert = {
+          id:
+            typeof crypto !== 'undefined' && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `sched-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          mode: alertScheduleMode,
+          time: alertTime,
+          windowStart: alertWindowStart,
+          windowEnd: alertWindowEnd,
+          intervalMins: alertIntervalMins,
+          subject: alertSubject.trim() || 'แจ้งเตือนงานทำนา กลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9',
+          body: alertBody.trim(),
+          withEmail,
+          toEmail: alertEmailTo.trim() || undefined,
+        };
+        setScheduledAlerts((prev) => [newScheduled, ...prev]);
+        setStatusBanner(
+          alertScheduleMode === 'ONCE'
+            ? `ตั้งเวลาแจ้งเตือน "${newScheduled.subject}" เวลา ${newScheduled.time} น. เรียบร้อยแล้ว`
+            : `ตั้งเวลาแจ้งเตือน "${newScheduled.subject}" ช่วง ${newScheduled.windowStart}–${newScheduled.windowEnd} น. (ทุก ${newScheduled.intervalMins} นาที) เรียบร้อยแล้ว`
+        );
+        return;
+      }
+
       const notifSent = await triggerDeviceNotification(alertSubject, alertBody || 'แจ้งเตือนรายการบันทึกการทำนา');
       if (withEmail) {
         const res = await apiClient.sendEmailNotification(
@@ -1214,7 +1371,10 @@ export default function FarmingChecklistsPage() {
                       <>
                         <DropdownMenuItem onClick={() => setAlertModalOpen(true)}>
                           <Bell className="h-4 w-4 text-stone-600" />
-                          <span>ส่งแจ้งเตือน (คอม/มือถือ/เมล)</span>
+                          <span>
+                            ส่งแจ้งเตือน (คอม/มือถือ/เมล)
+                            {scheduledAlerts.length > 0 ? ` (${scheduledAlerts.length})` : ''}
+                          </span>
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
                       </>
@@ -4286,7 +4446,7 @@ export default function FarmingChecklistsPage() {
       {/* Modal: ส่งแจ้งเตือนบนคอม/มือถือ และอีเมล */}
       {alertModalOpen && (
         <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3">
             <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
               <h3 className="font-heading text-base font-bold text-stone-950 flex items-center gap-2">
                 <Bell className="h-4 w-4 text-emerald-800" />
@@ -4301,6 +4461,132 @@ export default function FarmingChecklistsPage() {
               </button>
             </div>
             <form onSubmit={(e) => void handleSendAlertSubmit(e, false)} className="space-y-3 text-xs">
+              <div>
+                <FieldLabel>รูปแบบการส่ง</FieldLabel>
+                <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-stone-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setAlertScheduleMode('NOW')}
+                    className={`rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+                      alertScheduleMode === 'NOW'
+                        ? 'bg-white text-emerald-900 shadow-sm'
+                        : 'text-stone-600 hover:text-stone-900'
+                    }`}
+                  >
+                    ส่งทันที
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlertScheduleMode('ONCE')}
+                    className={`rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+                      alertScheduleMode === 'ONCE'
+                        ? 'bg-white text-emerald-900 shadow-sm'
+                        : 'text-stone-600 hover:text-stone-900'
+                    }`}
+                  >
+                    ตั้งเวลาเดี่ยว
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlertScheduleMode('WINDOW')}
+                    className={`rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+                      alertScheduleMode === 'WINDOW'
+                        ? 'bg-white text-emerald-900 shadow-sm'
+                        : 'text-stone-600 hover:text-stone-900'
+                    }`}
+                  >
+                    ช่วงเวลา (เช่น 14:00–16:00)
+                  </button>
+                </div>
+              </div>
+
+              {alertScheduleMode === 'ONCE' && (
+                <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 space-y-2">
+                  <div>
+                    <FieldLabel>เวลาที่ต้องการแจ้งเตือน</FieldLabel>
+                    <input
+                      type="time"
+                      value={alertTime}
+                      onChange={(e) => setAlertTime(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: '12:00 (เที่ยง)', value: '12:00' },
+                      { label: '08:00', value: '08:00' },
+                      { label: '17:00', value: '17:00' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.value}
+                        type="button"
+                        onClick={() => setAlertTime(preset.value)}
+                        className={`rounded-full border px-2.5 py-1 text-[11px] transition ${
+                          alertTime === preset.value
+                            ? 'border-emerald-700 bg-emerald-50 text-emerald-900 font-medium'
+                            : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {alertScheduleMode === 'WINDOW' && (
+                <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <FieldLabel>เวลาเริ่มต้น</FieldLabel>
+                      <input
+                        type="time"
+                        value={alertWindowStart}
+                        onChange={(e) => setAlertWindowStart(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <FieldLabel>เวลาสิ้นสุด</FieldLabel>
+                      <input
+                        type="time"
+                        value={alertWindowEnd}
+                        onChange={(e) => setAlertWindowEnd(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <FieldLabel>ความถี่ในการแจ้งเตือน</FieldLabel>
+                    <select
+                      value={alertIntervalMins}
+                      onChange={(e) => setAlertIntervalMins(Number(e.target.value))}
+                      className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
+                    >
+                      <option value={15}>ทุก 15 นาที</option>
+                      <option value={30}>ทุก 30 นาที</option>
+                      <option value={60}>ทุก 1 ชม.</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAlertWindowStart('14:00');
+                        setAlertWindowEnd('16:00');
+                      }}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] transition ${
+                        alertWindowStart === '14:00' && alertWindowEnd === '16:00'
+                          ? 'border-emerald-700 bg-emerald-50 text-emerald-900 font-medium'
+                          : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
+                      }`}
+                    >
+                      14:00–16:00 (บ่าย 2–4 โมง)
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <FieldLabel>หัวข้อแจ้งเตือน *</FieldLabel>
                 <Input
@@ -4333,7 +4619,7 @@ export default function FarmingChecklistsPage() {
                 </Button>
                 <Button type="submit" variant="outline" disabled={isSendingAlert}>
                   <Bell className="h-3.5 w-3.5 mr-1" />
-                  <span>แจ้งเตือนบนจอ</span>
+                  <span>{alertScheduleMode === 'NOW' ? 'แจ้งเตือนบนจอ' : 'บันทึกตั้งเวลา (จอ)'}</span>
                 </Button>
                 <Button
                   type="button"
@@ -4341,10 +4627,59 @@ export default function FarmingChecklistsPage() {
                   onClick={(e) => void handleSendAlertSubmit(e as unknown as React.FormEvent, true)}
                 >
                   <Mail className="h-3.5 w-3.5 mr-1" />
-                  <span>{isSendingAlert ? 'กำลังส่ง...' : 'ส่งอีเมล + จอ'}</span>
+                  <span>
+                    {isSendingAlert
+                      ? 'กำลังส่ง...'
+                      : alertScheduleMode === 'NOW'
+                      ? 'ส่งอีเมล + จอ'
+                      : 'บันทึกตั้งเวลา (เมล + จอ)'}
+                  </span>
                 </Button>
               </div>
             </form>
+
+            <div className="border-t border-stone-100 pt-3 space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-stone-800">
+                <span>รายการที่ตั้งเวลาไว้ ({scheduledAlerts.length})</span>
+              </div>
+              {scheduledAlerts.length === 0 ? (
+                <p className="text-[11px] text-stone-500">ยังไม่มีรายการแจ้งเตือนที่ตั้งเวลาไว้</p>
+              ) : (
+                <ul className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                  {scheduledAlerts.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900">
+                            {item.mode === 'ONCE'
+                              ? `เวลา ${item.time} น.`
+                              : `${item.windowStart}–${item.windowEnd} น. (ทุก ${item.intervalMins} นาที)`}
+                          </span>
+                          {item.withEmail && (
+                            <span className="inline-flex items-center rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
+                              +อีเมล
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 truncate font-medium text-stone-900">{item.subject}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteScheduledAlert(item.id)}
+                        title="ลบรายการตั้งเวลานี้"
+                        aria-label={`ลบรายการตั้งเวลา ${item.subject}`}
+                        className="shrink-0 rounded-lg p-1.5 text-stone-500 hover:bg-red-50 hover:text-red-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
         </div>
       )}
