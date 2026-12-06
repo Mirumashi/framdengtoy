@@ -9,6 +9,7 @@ import {
   ArrowRight,
   CheckCircle2,
   ClipboardList,
+  Download,
   Layers,
   MapPin,
   Pencil,
@@ -104,6 +105,7 @@ export default function AdminAuditDashboardPage() {
     apiClient,
     activeActor,
     plots,
+    activityLogs,
     servicePins,
     issueReports,
     riceVarieties,
@@ -111,6 +113,7 @@ export default function AdminAuditDashboardPage() {
     isBackendOnline,
     setStatusBanner,
     handleSelectPlot,
+    handleCreateNewPlot,
     handleApprovePlot,
     handleSetPlotArchived,
     handleDeletePlot,
@@ -128,6 +131,11 @@ export default function AdminAuditDashboardPage() {
   const [reportCategory, setReportCategory] = useState<ReportCategoryFilter>('ALL');
   const [plotSearch, setPlotSearch] = useState<string>('');
   const [plotStatusFilter, setPlotStatusFilter] = useState<'ALL' | PinApprovalStatus | 'ARCHIVED'>('ALL');
+  const [plotVarietyFilter, setPlotVarietyFilter] = useState<string>('ALL');
+  const [plotSortBy, setPlotSortBy] = useState<'DEFAULT' | 'AREA_DESC' | 'AREA_ASC' | 'NAME'>('DEFAULT');
+  const [showCreatePlotModal, setShowCreatePlotModal] = useState<boolean>(false);
+  const [newAdminPlotName, setNewAdminPlotName] = useState<string>('');
+  const [newAdminPlotVariety, setNewAdminPlotVariety] = useState<string>('กข43');
   const [pinFilter, setPinFilter] = useState<'ALL' | PinApprovalStatus>('ALL');
   const [userSearch, setUserSearch] = useState<string>('');
   const [archivedPlots, setArchivedPlots] = useState<FarmPlot[]>([]);
@@ -681,22 +689,100 @@ export default function AdminAuditDashboardPage() {
     return categorizedReports.filter((r) => r.sourceKind === reportCategory);
   }, [categorizedReports, reportCategory]);
 
-  const combinedPlotsForAudit = useMemo(() => {
-    if (plotStatusFilter === 'ARCHIVED') {
-      return archivedPlots;
-    }
-    const base = plots.filter((p) => {
-      if (plotStatusFilter === 'ALL') return true;
-      const status = p.approvalStatus ?? 'APPROVED';
-      return status === plotStatusFilter;
+  const progressByPlotId = useMemo(() => {
+    const map: Record<string, { total: number; done: number; pct: number }> = {};
+    activityLogs.forEach((l) => {
+      if (!map[l.plotId]) map[l.plotId] = { total: 0, done: 0, pct: 0 };
+      map[l.plotId].total += 1;
+      if (l.done) map[l.plotId].done += 1;
     });
-    const q = plotSearch.trim().toLowerCase();
-    if (!q) return base;
-    return base.filter((p) => {
+    Object.values(map).forEach((v) => {
+      v.pct = v.total > 0 ? Math.round((v.done / v.total) * 100) : 0;
+    });
+    return map;
+  }, [activityLogs]);
+
+  const combinedPlotsForAudit = useMemo(() => {
+    const source = plotStatusFilter === 'ARCHIVED' ? archivedPlots : plots;
+    const base = source.filter((p) => {
+      if (plotStatusFilter !== 'ALL' && plotStatusFilter !== 'ARCHIVED') {
+        const status = p.approvalStatus ?? 'APPROVED';
+        if (status !== plotStatusFilter) return false;
+      }
+      if (plotVarietyFilter !== 'ALL') {
+        const variety = varietyNameMap[p.riceVariety.toUpperCase()] ?? p.riceVariety;
+        if (variety !== plotVarietyFilter && p.riceVariety !== plotVarietyFilter) return false;
+      }
+      const q = plotSearch.trim().toLowerCase();
+      if (!q) return true;
       const variety = varietyNameMap[p.riceVariety.toUpperCase()] ?? p.riceVariety;
       return `${p.name} ${p.ownerName} ${p.memberId} ${variety}`.toLowerCase().includes(q);
     });
-  }, [archivedPlots, plotSearch, plotStatusFilter, plots, varietyNameMap]);
+    if (plotSortBy === 'AREA_DESC') return [...base].sort((a, b) => b.decimalRai - a.decimalRai);
+    if (plotSortBy === 'AREA_ASC') return [...base].sort((a, b) => a.decimalRai - b.decimalRai);
+    if (plotSortBy === 'NAME') return [...base].sort((a, b) => a.name.localeCompare(b.name, 'th'));
+    return base;
+  }, [archivedPlots, plotSearch, plotStatusFilter, plotVarietyFilter, plotSortBy, plots, varietyNameMap]);
+
+  const availablePlotVarieties = useMemo(() => {
+    const set = new Set<string>();
+    [...plots, ...archivedPlots].forEach((p) => {
+      const label = varietyNameMap[p.riceVariety.toUpperCase()] ?? p.riceVariety;
+      if (label) set.add(label);
+    });
+    return Array.from(set);
+  }, [plots, archivedPlots, varietyNameMap]);
+
+  const totalFilteredRai = useMemo(
+    () => combinedPlotsForAudit.reduce((sum, p) => sum + (p.decimalRai || 0), 0),
+    [combinedPlotsForAudit]
+  );
+
+  const handleExportPlotsCsv = () => {
+    if (combinedPlotsForAudit.length === 0) return;
+    const headers = ['ชื่อแปลงนา', 'เจ้าของแปลง', 'รหัสสมาชิก', 'พันธุ์ข้าว', 'ไร่', 'งาน', 'ตร.ว.', 'ไร่ทศนิยม', 'จำนวนหมุด', 'สถานะ', 'วันที่สร้าง/เริ่มปลูก', 'ความคืบหน้าบันทึก'];
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = combinedPlotsForAudit.map((p) => {
+      const prog = progressByPlotId[p.id];
+      const variety = varietyNameMap[p.riceVariety.toUpperCase()] ?? p.riceVariety;
+      const dateStr = p.createdAt ? p.createdAt.slice(0, 10) : p.startDate || p.approvedAt?.slice(0, 10) || '-';
+      return [
+        p.name,
+        p.ownerName,
+        p.memberId,
+        variety,
+        p.rai,
+        p.ngan,
+        p.wah,
+        p.decimalRai,
+        p.points.length,
+        p.archived ? 'อยู่ในคลังแฟ้ม' : (p.approvalStatus ?? 'APPROVED'),
+        dateStr,
+        prog ? `${prog.done}/${prog.total} (${prog.pct}%)` : '0/0 (0%)',
+      ].map(esc).join(',');
+    });
+    const csv = '\uFEFF' + [headers.map(esc).join(','), ...rows].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `thunglom-plots-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setStatusBanner(`ส่งออกข้อมูลแปลงนา ${combinedPlotsForAudit.length} แปลงเป็นไฟล์ CSV แล้ว`);
+  };
+
+  const handleBulkArchivePlots = async (archived: boolean) => {
+    if (!isExecutiveOrAdmin || selectedPlotIds.length === 0) return;
+    const targets = combinedPlotsForAudit.filter((p) => selectedPlotIds.includes(p.id));
+    for (const p of targets) {
+      await handleSetPlotArchived(p.id, archived, p);
+    }
+    setSelectedPlotIds([]);
+    await loadAdminBackendData();
+  };
 
   const filteredPins = useMemo(() => {
     if (pinFilter === 'ALL') return servicePins;
@@ -1044,6 +1130,57 @@ export default function AdminAuditDashboardPage() {
           </section>
         )}
 
+        {showCreatePlotModal && (
+          <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4" onClick={() => setShowCreatePlotModal(false)}>
+            <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between border-b border-stone-100 pb-2">
+                <h3 className="font-heading text-base font-bold text-stone-950">สร้างแปลงนาใหม่</h3>
+                <button type="button" onClick={() => setShowCreatePlotModal(false)} className="rounded p-1 text-stone-500">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newAdminPlotName.trim()) return;
+                  await handleCreateNewPlot(newAdminPlotName.trim(), newAdminPlotVariety);
+                  setNewAdminPlotName('');
+                  setShowCreatePlotModal(false);
+                }}
+                className="space-y-3"
+              >
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">ชื่อแปลงนา *</label>
+                  <Input
+                    required
+                    value={newAdminPlotName}
+                    onChange={(e) => setNewAdminPlotName(e.target.value)}
+                    placeholder="เช่น แปลงนาทุ่งล้อมเหนือ"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">พันธุ์ข้าว</label>
+                  <select
+                    value={newAdminPlotVariety}
+                    onChange={(e) => setNewAdminPlotVariety(e.target.value)}
+                    className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                  >
+                    <option value="กข43">กข43</option>
+                    <option value="ขาวดอกมะลิ 105">ขาวดอกมะลิ 105</option>
+                    <option value="กข6">กข6</option>
+                    <option value="พิษณุโลก 2">พิษณุโลก 2</option>
+                    <option value="อื่นๆ">อื่นๆ</option>
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setShowCreatePlotModal(false)}>ยกเลิก</Button>
+                  <Button type="submit">สร้างแปลงนา</Button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
         {/* คิวอนุมัติการแก้ไขชื่อและรูปโปรไฟล์ (แสดงเตือนด้านบนทุกแท็บเมื่อมีรายการค้าง) */}
         {pendingProfiles.length > 0 && (
           <section className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 sm:p-5 space-y-3 text-xs">
@@ -1102,6 +1239,57 @@ export default function AdminAuditDashboardPage() {
               ))}
             </div>
           </section>
+        )}
+
+        {showCreatePlotModal && (
+          <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4" onClick={() => setShowCreatePlotModal(false)}>
+            <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between border-b border-stone-100 pb-2">
+                <h3 className="font-heading text-base font-bold text-stone-950">สร้างแปลงนาใหม่</h3>
+                <button type="button" onClick={() => setShowCreatePlotModal(false)} className="rounded p-1 text-stone-500">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newAdminPlotName.trim()) return;
+                  await handleCreateNewPlot(newAdminPlotName.trim(), newAdminPlotVariety);
+                  setNewAdminPlotName('');
+                  setShowCreatePlotModal(false);
+                }}
+                className="space-y-3"
+              >
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">ชื่อแปลงนา *</label>
+                  <Input
+                    required
+                    value={newAdminPlotName}
+                    onChange={(e) => setNewAdminPlotName(e.target.value)}
+                    placeholder="เช่น แปลงนาทุ่งล้อมเหนือ"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">พันธุ์ข้าว</label>
+                  <select
+                    value={newAdminPlotVariety}
+                    onChange={(e) => setNewAdminPlotVariety(e.target.value)}
+                    className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                  >
+                    <option value="กข43">กข43</option>
+                    <option value="ขาวดอกมะลิ 105">ขาวดอกมะลิ 105</option>
+                    <option value="กข6">กข6</option>
+                    <option value="พิษณุโลก 2">พิษณุโลก 2</option>
+                    <option value="อื่นๆ">อื่นๆ</option>
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setShowCreatePlotModal(false)}>ยกเลิก</Button>
+                  <Button type="submit">สร้างแปลงนา</Button>
+                </div>
+              </form>
+            </div>
+          </div>
         )}
 
         {/* แท็บ 1: ตรวจสอบแปลงนา (เพิ่มแปลง / แก้ไขขนาด / ระดับสิทธิ์ / คลังแฟ้ม) */}
@@ -1180,26 +1368,68 @@ export default function AdminAuditDashboardPage() {
                   ค้นหาแปลง ตรวจสอบสถานะการอนุมัติ และจัดการเก็บหรือกู้คืนแฟ้มแปลงนาในคลัง
                 </p>
               </div>
-              <Link
-                href="/"
-                className="rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-900"
-              >
-                ไปหน้าแผนที่เพื่อแก้ไขแปลงนา
-              </Link>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreatePlotModal(true)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-900"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>สร้างแปลงใหม่</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportPlotsCsv}
+                  className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                >
+                  <Download className="h-3.5 w-3.5 text-emerald-800" />
+                  <span>ส่งออก CSV</span>
+                </button>
+                <Link
+                  href="/"
+                  className="rounded-lg border border-emerald-700 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                >
+                  ไปหน้าแผนที่เพื่อแก้ไขแปลงนา
+                </Link>
+              </div>
             </div>
 
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <label className="relative block flex-1 max-w-md">
-                <span className="sr-only">ค้นหาแปลงนา</span>
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-500" />
-                <Input
-                  type="search"
-                  value={plotSearch}
-                  onChange={(e) => setPlotSearch(e.target.value)}
-                  placeholder="ค้นหาชื่อแปลง เจ้าของ รหัสสมาชิก หรือพันธุ์ข้าว..."
-                  className="w-full bg-stone-50 pl-9 pr-3 text-xs"
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-2 flex-1">
+                <label className="relative block flex-1 min-w-[200px] max-w-md">
+                  <span className="sr-only">ค้นหาแปลงนา</span>
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-500" />
+                  <Input
+                    type="search"
+                    value={plotSearch}
+                    onChange={(e) => setPlotSearch(e.target.value)}
+                    placeholder="ค้นหาชื่อแปลง เจ้าของ รหัสสมาชิก หรือพันธุ์ข้าว..."
+                    className="w-full bg-stone-50 pl-9 pr-3 text-xs"
+                  />
+                </label>
+                <select
+                  aria-label="กรองตามพันธุ์ข้าว"
+                  value={plotVarietyFilter}
+                  onChange={(e) => setPlotVarietyFilter(e.target.value)}
+                  className="min-h-10 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-semibold text-stone-800"
+                >
+                  <option value="ALL">ทุกพันธุ์ข้าว</option>
+                  {availablePlotVarieties.map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
+                <select
+                  aria-label="เรียงลำดับแปลงนา"
+                  value={plotSortBy}
+                  onChange={(e) => setPlotSortBy(e.target.value as 'DEFAULT' | 'AREA_DESC' | 'AREA_ASC' | 'NAME')}
+                  className="min-h-10 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-semibold text-stone-800"
+                >
+                  <option value="DEFAULT">เรียงตามลำดับปกติ</option>
+                  <option value="AREA_DESC">พื้นที่: มาก → น้อย</option>
+                  <option value="AREA_ASC">พื้นที่: น้อย → มาก</option>
+                  <option value="NAME">ชื่อแปลง (ก–ฮ)</option>
+                </select>
+              </div>
               <div className="flex flex-wrap gap-1.5 text-xs font-bold">
                 {(
                   [
@@ -1226,22 +1456,117 @@ export default function AdminAuditDashboardPage() {
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-700">
+              <span>
+                แสดง <strong className="text-emerald-900">{combinedPlotsForAudit.length}</strong> แปลง • พื้นที่รวม{' '}
+                <strong className="text-emerald-900">{totalFilteredRai.toFixed(2)}</strong> ไร่
+              </span>
+              {(plotVarietyFilter !== 'ALL' || plotSortBy !== 'DEFAULT' || plotSearch.trim() !== '') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlotSearch('');
+                    setPlotVarietyFilter('ALL');
+                    setPlotSortBy('DEFAULT');
+                  }}
+                  className="text-emerald-800 underline underline-offset-2 font-bold"
+                >
+                  ล้างตัวกรอง
+                </button>
+              )}
+            </div>
+
             {isExecutiveOrAdmin && selectedPlotIds.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs">
                 <span className="font-bold text-rose-900">
                   เลือกแปลงนาไว้ {selectedPlotIds.length} รายการ
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void handleBulkDeletePlots()}
-                  className="inline-flex items-center gap-1 rounded-md bg-rose-700 px-3 py-1.5 font-bold text-white hover:bg-rose-800"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>ลบแปลงนาที่เลือก ({selectedPlotIds.length})</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleBulkArchivePlots(plotStatusFilter !== 'ARCHIVED')}
+                    className="inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-3 py-1.5 font-bold text-stone-800 hover:bg-stone-100"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    <span>{plotStatusFilter === 'ARCHIVED' ? 'กู้คืนที่เลือก' : 'เก็บเข้าคลังที่เลือก'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleBulkDeletePlots()}
+                    className="inline-flex items-center gap-1 rounded-md bg-rose-700 px-3 py-1.5 font-bold text-white hover:bg-rose-800"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>ลบแปลงนาที่เลือก ({selectedPlotIds.length})</span>
+                  </button>
+                </div>
               </div>
             )}
-            <div className="overflow-x-auto rounded-xl border border-stone-200">
+            {/* Mobile Card View (< md) */}
+            <div className="space-y-2.5 md:hidden">
+              {combinedPlotsForAudit.length === 0 ? (
+                <div className="rounded-xl border border-stone-200 bg-white p-6 text-center text-xs text-stone-500">
+                  ไม่พบรายการแปลงนาในหมวดที่เลือก
+                </div>
+              ) : (
+                combinedPlotsForAudit.map((plot) => {
+                  const varietyLabel = varietyNameMap[plot.riceVariety.toUpperCase()] ?? plot.riceVariety;
+                  const prog = progressByPlotId[plot.id];
+                  const dateLabel = plot.createdAt
+                    ? plot.createdAt.slice(0, 10)
+                    : plot.startDate || plot.approvedAt?.slice(0, 10) || '-';
+                  return (
+                    <div key={`m-${plot.id}`} className="rounded-xl border border-stone-200 bg-white p-3.5 text-xs space-y-2 shadow-2xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 font-bold text-stone-950 min-w-0">
+                          <span className="h-3 w-3 rounded-full shrink-0" style={{ backgroundColor: plot.color }} />
+                          <span className="truncate">{plot.name}</span>
+                        </div>
+                        <span className="shrink-0 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-900">
+                          {prog ? `${prog.pct}% (${prog.done}/${prog.total})` : '0%'}
+                        </span>
+                      </div>
+                      <div className="text-stone-700">
+                        เจ้าของ: <strong>{plot.ownerName}</strong> ({plot.memberId}) • พันธุ์: <strong>{varietyLabel}</strong>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-stone-600">
+                        <span>{plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว. ({plot.points.length} จุด)</span>
+                        <span>สร้าง/เริ่ม: {dateLabel}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {!plot.archived && (
+                          <>
+                            <Link
+                              href={`/?plotId=${plot.id}`}
+                              onClick={() => handleSelectPlot(plot)}
+                              className="inline-flex min-h-9 items-center rounded-lg border border-emerald-300 bg-emerald-50 px-3 font-bold text-emerald-900"
+                            >
+                              ดูบนแผนที่
+                            </Link>
+                            <Link
+                              href={`/checklists?plotId=${plot.id}`}
+                              onClick={() => handleSelectPlot(plot)}
+                              className="inline-flex min-h-9 items-center rounded-lg border border-stone-300 bg-white px-3 font-bold text-stone-800"
+                            >
+                              ดูบันทึก
+                            </Link>
+                          </>
+                        )}
+                        {canManagePlot(activeActor, plot) && (
+                          <button
+                            type="button"
+                            onClick={() => void handleAdminArchiveToggle(plot, !plot.archived)}
+                            className="inline-flex min-h-9 items-center rounded-lg border border-stone-300 bg-white px-3 font-bold text-stone-700"
+                          >
+                            {plot.archived ? 'กู้คืนแฟ้ม' : 'เก็บเข้าคลัง'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <div className="hidden md:block overflow-x-auto rounded-xl border border-stone-200">
               <table className="w-full border-collapse text-left text-xs">
                 <thead className="bg-stone-100 text-stone-700 font-bold">
                   <tr>
@@ -1269,6 +1594,7 @@ export default function AdminAuditDashboardPage() {
                     <th className="px-3.5 py-3">ขนาดพื้นที่ (ไร่-งาน-วา)</th>
                     <th className="px-3.5 py-3">จำนวนหมุด / ล็อกกรอบ</th>
                     <th className="px-3.5 py-3">สิทธิ์การแชร์ & สถานะ</th>
+                    <th className="px-3.5 py-3">วันที่สร้าง & บันทึกงาน</th>
                     <th className="px-3.5 py-3 text-right">การจัดการ</th>
                   </tr>
                 </thead>
@@ -1370,6 +1696,24 @@ export default function AdminAuditDashboardPage() {
                               )}
                             </div>
                           </td>
+                          <td className="px-3.5 py-3">
+                            {(() => {
+                              const prog = progressByPlotId[plot.id];
+                              const dateLabel = plot.createdAt
+                                ? plot.createdAt.slice(0, 10)
+                                : plot.startDate || plot.approvedAt?.slice(0, 10) || '-';
+                              return (
+                                <div className="space-y-1">
+                                  <div className="font-semibold text-stone-800">
+                                    สร้าง/เริ่ม: {dateLabel}
+                                  </div>
+                                  <div className="text-[11px] font-bold text-emerald-900">
+                                    บันทึก: {prog ? `${prog.done}/${prog.total} (${prog.pct}%)` : '0/0 (0%)'}
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                          </td>
                           <td className="px-3.5 py-3 text-right">
                             <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                               {!plot.archived && plot.approvalStatus !== 'APPROVED' && canApprovePins && (
@@ -1439,6 +1783,57 @@ export default function AdminAuditDashboardPage() {
               </table>
             </div>
           </section>
+        )}
+
+        {showCreatePlotModal && (
+          <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4" onClick={() => setShowCreatePlotModal(false)}>
+            <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between border-b border-stone-100 pb-2">
+                <h3 className="font-heading text-base font-bold text-stone-950">สร้างแปลงนาใหม่</h3>
+                <button type="button" onClick={() => setShowCreatePlotModal(false)} className="rounded p-1 text-stone-500">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newAdminPlotName.trim()) return;
+                  await handleCreateNewPlot(newAdminPlotName.trim(), newAdminPlotVariety);
+                  setNewAdminPlotName('');
+                  setShowCreatePlotModal(false);
+                }}
+                className="space-y-3"
+              >
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">ชื่อแปลงนา *</label>
+                  <Input
+                    required
+                    value={newAdminPlotName}
+                    onChange={(e) => setNewAdminPlotName(e.target.value)}
+                    placeholder="เช่น แปลงนาทุ่งล้อมเหนือ"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">พันธุ์ข้าว</label>
+                  <select
+                    value={newAdminPlotVariety}
+                    onChange={(e) => setNewAdminPlotVariety(e.target.value)}
+                    className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                  >
+                    <option value="กข43">กข43</option>
+                    <option value="ขาวดอกมะลิ 105">ขาวดอกมะลิ 105</option>
+                    <option value="กข6">กข6</option>
+                    <option value="พิษณุโลก 2">พิษณุโลก 2</option>
+                    <option value="อื่นๆ">อื่นๆ</option>
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setShowCreatePlotModal(false)}>ยกเลิก</Button>
+                  <Button type="submit">สร้างแปลงนา</Button>
+                </div>
+              </form>
+            </div>
+          </div>
         )}
 
         {/* แท็บ 2: ตรวจสอบรีพอตในบันทึก ในกระทู้ และหมุดบริการ (พร้อมดำเนินการ 5 ขั้นตอนได้ทันที) */}
@@ -1633,6 +2028,57 @@ export default function AdminAuditDashboardPage() {
           </section>
         )}
 
+        {showCreatePlotModal && (
+          <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4" onClick={() => setShowCreatePlotModal(false)}>
+            <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between border-b border-stone-100 pb-2">
+                <h3 className="font-heading text-base font-bold text-stone-950">สร้างแปลงนาใหม่</h3>
+                <button type="button" onClick={() => setShowCreatePlotModal(false)} className="rounded p-1 text-stone-500">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newAdminPlotName.trim()) return;
+                  await handleCreateNewPlot(newAdminPlotName.trim(), newAdminPlotVariety);
+                  setNewAdminPlotName('');
+                  setShowCreatePlotModal(false);
+                }}
+                className="space-y-3"
+              >
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">ชื่อแปลงนา *</label>
+                  <Input
+                    required
+                    value={newAdminPlotName}
+                    onChange={(e) => setNewAdminPlotName(e.target.value)}
+                    placeholder="เช่น แปลงนาทุ่งล้อมเหนือ"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">พันธุ์ข้าว</label>
+                  <select
+                    value={newAdminPlotVariety}
+                    onChange={(e) => setNewAdminPlotVariety(e.target.value)}
+                    className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                  >
+                    <option value="กข43">กข43</option>
+                    <option value="ขาวดอกมะลิ 105">ขาวดอกมะลิ 105</option>
+                    <option value="กข6">กข6</option>
+                    <option value="พิษณุโลก 2">พิษณุโลก 2</option>
+                    <option value="อื่นๆ">อื่นๆ</option>
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setShowCreatePlotModal(false)}>ยกเลิก</Button>
+                  <Button type="submit">สร้างแปลงนา</Button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
         {/* แท็บ 3: ตรวจสอบหมุดบริการหมู่บ้าน */}
         {activeTab === 'PINS_AUDIT' && (
           <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-6 shadow-2xs space-y-4">
@@ -1785,6 +2231,57 @@ export default function AdminAuditDashboardPage() {
           </section>
         )}
 
+        {showCreatePlotModal && (
+          <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4" onClick={() => setShowCreatePlotModal(false)}>
+            <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between border-b border-stone-100 pb-2">
+                <h3 className="font-heading text-base font-bold text-stone-950">สร้างแปลงนาใหม่</h3>
+                <button type="button" onClick={() => setShowCreatePlotModal(false)} className="rounded p-1 text-stone-500">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newAdminPlotName.trim()) return;
+                  await handleCreateNewPlot(newAdminPlotName.trim(), newAdminPlotVariety);
+                  setNewAdminPlotName('');
+                  setShowCreatePlotModal(false);
+                }}
+                className="space-y-3"
+              >
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">ชื่อแปลงนา *</label>
+                  <Input
+                    required
+                    value={newAdminPlotName}
+                    onChange={(e) => setNewAdminPlotName(e.target.value)}
+                    placeholder="เช่น แปลงนาทุ่งล้อมเหนือ"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">พันธุ์ข้าว</label>
+                  <select
+                    value={newAdminPlotVariety}
+                    onChange={(e) => setNewAdminPlotVariety(e.target.value)}
+                    className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                  >
+                    <option value="กข43">กข43</option>
+                    <option value="ขาวดอกมะลิ 105">ขาวดอกมะลิ 105</option>
+                    <option value="กข6">กข6</option>
+                    <option value="พิษณุโลก 2">พิษณุโลก 2</option>
+                    <option value="อื่นๆ">อื่นๆ</option>
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setShowCreatePlotModal(false)}>ยกเลิก</Button>
+                  <Button type="submit">สร้างแปลงนา</Button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
         {/* แท็บ 4: คิวพันธุ์ข้าวสำหรับผู้บริหารและแอดมิน */}
         {activeTab === 'VARIETY_SYSTEM' && (
           <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-6 shadow-2xs space-y-4">
@@ -1899,6 +2396,57 @@ export default function AdminAuditDashboardPage() {
               })}
             </div>
           </section>
+        )}
+
+        {showCreatePlotModal && (
+          <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4" onClick={() => setShowCreatePlotModal(false)}>
+            <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between border-b border-stone-100 pb-2">
+                <h3 className="font-heading text-base font-bold text-stone-950">สร้างแปลงนาใหม่</h3>
+                <button type="button" onClick={() => setShowCreatePlotModal(false)} className="rounded p-1 text-stone-500">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newAdminPlotName.trim()) return;
+                  await handleCreateNewPlot(newAdminPlotName.trim(), newAdminPlotVariety);
+                  setNewAdminPlotName('');
+                  setShowCreatePlotModal(false);
+                }}
+                className="space-y-3"
+              >
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">ชื่อแปลงนา *</label>
+                  <Input
+                    required
+                    value={newAdminPlotName}
+                    onChange={(e) => setNewAdminPlotName(e.target.value)}
+                    placeholder="เช่น แปลงนาทุ่งล้อมเหนือ"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">พันธุ์ข้าว</label>
+                  <select
+                    value={newAdminPlotVariety}
+                    onChange={(e) => setNewAdminPlotVariety(e.target.value)}
+                    className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                  >
+                    <option value="กข43">กข43</option>
+                    <option value="ขาวดอกมะลิ 105">ขาวดอกมะลิ 105</option>
+                    <option value="กข6">กข6</option>
+                    <option value="พิษณุโลก 2">พิษณุโลก 2</option>
+                    <option value="อื่นๆ">อื่นๆ</option>
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setShowCreatePlotModal(false)}>ยกเลิก</Button>
+                  <Button type="submit">สร้างแปลงนา</Button>
+                </div>
+              </form>
+            </div>
+          </div>
         )}
 
         {/* แท็บ 5: จัดการบัญชีสมาชิก บทบาท และคำขอโปรไฟล์ */}
@@ -2056,6 +2604,57 @@ export default function AdminAuditDashboardPage() {
               </table>
             </div>
           </section>
+        )}
+
+        {showCreatePlotModal && (
+          <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4" onClick={() => setShowCreatePlotModal(false)}>
+            <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between border-b border-stone-100 pb-2">
+                <h3 className="font-heading text-base font-bold text-stone-950">สร้างแปลงนาใหม่</h3>
+                <button type="button" onClick={() => setShowCreatePlotModal(false)} className="rounded p-1 text-stone-500">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newAdminPlotName.trim()) return;
+                  await handleCreateNewPlot(newAdminPlotName.trim(), newAdminPlotVariety);
+                  setNewAdminPlotName('');
+                  setShowCreatePlotModal(false);
+                }}
+                className="space-y-3"
+              >
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">ชื่อแปลงนา *</label>
+                  <Input
+                    required
+                    value={newAdminPlotName}
+                    onChange={(e) => setNewAdminPlotName(e.target.value)}
+                    placeholder="เช่น แปลงนาทุ่งล้อมเหนือ"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">พันธุ์ข้าว</label>
+                  <select
+                    value={newAdminPlotVariety}
+                    onChange={(e) => setNewAdminPlotVariety(e.target.value)}
+                    className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                  >
+                    <option value="กข43">กข43</option>
+                    <option value="ขาวดอกมะลิ 105">ขาวดอกมะลิ 105</option>
+                    <option value="กข6">กข6</option>
+                    <option value="พิษณุโลก 2">พิษณุโลก 2</option>
+                    <option value="อื่นๆ">อื่นๆ</option>
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setShowCreatePlotModal(false)}>ยกเลิก</Button>
+                  <Button type="submit">สร้างแปลงนา</Button>
+                </div>
+              </form>
+            </div>
+          </div>
         )}
 
         {/* แท็บ 5: จัดการสมาชิก & อนุมัติโปรไฟล์ */}
@@ -2249,6 +2848,57 @@ export default function AdminAuditDashboardPage() {
               </table>
             </div>
           </section>
+        )}
+
+        {showCreatePlotModal && (
+          <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4" onClick={() => setShowCreatePlotModal(false)}>
+            <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between border-b border-stone-100 pb-2">
+                <h3 className="font-heading text-base font-bold text-stone-950">สร้างแปลงนาใหม่</h3>
+                <button type="button" onClick={() => setShowCreatePlotModal(false)} className="rounded p-1 text-stone-500">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newAdminPlotName.trim()) return;
+                  await handleCreateNewPlot(newAdminPlotName.trim(), newAdminPlotVariety);
+                  setNewAdminPlotName('');
+                  setShowCreatePlotModal(false);
+                }}
+                className="space-y-3"
+              >
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">ชื่อแปลงนา *</label>
+                  <Input
+                    required
+                    value={newAdminPlotName}
+                    onChange={(e) => setNewAdminPlotName(e.target.value)}
+                    placeholder="เช่น แปลงนาทุ่งล้อมเหนือ"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-bold text-stone-700">พันธุ์ข้าว</label>
+                  <select
+                    value={newAdminPlotVariety}
+                    onChange={(e) => setNewAdminPlotVariety(e.target.value)}
+                    className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                  >
+                    <option value="กข43">กข43</option>
+                    <option value="ขาวดอกมะลิ 105">ขาวดอกมะลิ 105</option>
+                    <option value="กข6">กข6</option>
+                    <option value="พิษณุโลก 2">พิษณุโลก 2</option>
+                    <option value="อื่นๆ">อื่นๆ</option>
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setShowCreatePlotModal(false)}>ยกเลิก</Button>
+                  <Button type="submit">สร้างแปลงนา</Button>
+                </div>
+              </form>
+            </div>
+          </div>
         )}
       </div>
 
