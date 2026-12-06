@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   Link2,
   Maximize2,
+  Minimize2,
   Plus,
   Search,
   Square,
@@ -133,6 +134,7 @@ export default function ChecklistBoardView({
   const [hydrated, setHydrated] = useState(false);
 
   const [zoom, setZoom] = useState<number>(1);
+  const [isBoardFullscreen, setIsBoardFullscreen] = useState<boolean>(false);
   const [boardSearch, setBoardSearch] = useState<string>('');
   const [boardScope, setBoardScope] = useState<'MINE' | 'ALL'>(() =>
     activeActor.memberId ? 'MINE' : 'ALL'
@@ -656,8 +658,23 @@ export default function ChecklistBoardView({
     vp.scrollTop = 0;
   };
 
+  useEffect(() => {
+    if (!isBoardFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsBoardFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isBoardFullscreen]);
+
   return (
-    <div className="space-y-3">
+    <div
+      className={
+        isBoardFullscreen
+          ? 'fixed inset-0 z-[1250] flex flex-col gap-3 bg-[#faf9f5] p-3 sm:p-4 dark:bg-[#0f1411]'
+          : 'space-y-3'
+      }
+    >
       {/* แถบเครื่องมือบนกระดาน (สไตล์ Miro — เข้าชุดกับแถบกรองหน้าแฟ้ม) */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white p-3 shadow-2xs">
         <div className="flex flex-wrap items-center gap-2">
@@ -780,13 +797,22 @@ export default function ChecklistBoardView({
           <Button
             type="button"
             size="sm"
-            variant="outline"
-            onClick={handleFitView}
-            title="ย่อ/ขยายให้พอดีหน้าจอ"
+            variant={isBoardFullscreen ? 'default' : 'outline'}
+            onClick={() => setIsBoardFullscreen((prev) => !prev)}
+            title={isBoardFullscreen ? 'ย่อกลับขนาดปกติ (Esc)' : 'ขยายกระดานเต็มหน้าจอ'}
             className="min-h-9 rounded-lg text-xs"
           >
-            <Maximize2 className="h-3.5 w-3.5 mr-1" />
-            <span>พอดีจอ</span>
+            {isBoardFullscreen ? (
+              <>
+                <Minimize2 className="h-3.5 w-3.5 mr-1" />
+                <span>ย่อจอ</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="h-3.5 w-3.5 mr-1" />
+                <span>ขยายเต็มจอ</span>
+              </>
+            )}
           </Button>
         </div>
       </div>
@@ -798,7 +824,9 @@ export default function ChecklistBoardView({
       {/* พื้นที่กระดาน Dotted Canvas */}
       <div
         ref={boardViewportRef}
-        className="relative h-[640px] w-full overflow-auto rounded-2xl border border-stone-300 bg-[#fafaf8] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] shadow-inner dark:border-stone-700 dark:bg-[#0f1512] dark:bg-[radial-gradient(#334155_1px,transparent_1px)]"
+        className={`relative w-full overflow-auto rounded-2xl border border-stone-300 bg-[#fafaf8] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] shadow-inner dark:border-stone-700 dark:bg-[#0f1512] dark:bg-[radial-gradient(#334155_1px,transparent_1px)] ${
+          isBoardFullscreen ? 'flex-1 min-h-0' : 'h-[640px]'
+        }`}
       >
         <div
           style={{

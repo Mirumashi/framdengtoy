@@ -2081,7 +2081,7 @@ export default function FarmingChecklistsPage() {
                   style={{ borderLeftColor: folder.color || '#1b5e20', borderLeftWidth: '5px' }}
                   className={`overflow-hidden rounded-xl border bg-white transition-all duration-150 ${
                     draggedFolderId === folder.id
-                      ? 'scale-[0.98] opacity-55 border-amber-400 ring-2 ring-amber-400/70 shadow-2xl'
+                      ? 'relative z-20 -translate-y-1.5 scale-[1.015] opacity-95 border-emerald-500 ring-2 ring-emerald-400 shadow-[0_18px_38px_-10px_rgba(16,185,129,0.35)]'
                       : dragOverFolderId === folder.id
                       ? 'border-emerald-600 ring-2 ring-emerald-500/60 shadow-lg bg-emerald-50/30'
                       : 'border-stone-200 shadow-sm hover:shadow-md'
@@ -2111,14 +2111,29 @@ export default function FarmingChecklistsPage() {
                           setDraggedFolderId(null);
                           setDragOverFolderId(null);
                         }}
-                        className="inline-flex h-8 w-6 shrink-0 cursor-grab items-center justify-center rounded text-stone-400 hover:bg-stone-200/70 hover:text-stone-700 active:cursor-grabbing"
+                        className="inline-flex h-9 w-8 shrink-0 cursor-grab items-center justify-center rounded-lg border border-stone-200 bg-stone-100/80 text-stone-500 hover:bg-emerald-50 hover:text-emerald-800 active:cursor-grabbing"
                       >
                         <GripVertical className="h-4 w-4" />
                       </span>
                       <button
                         type="button"
+                        draggable
+                        onDragStart={(e) => {
+                          e.stopPropagation();
+                          setDraggedFolderId(folder.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', `reorder-folder:${folder.id}`);
+                          const cardEl = e.currentTarget.closest('section');
+                          if (cardEl && e.dataTransfer.setDragImage) {
+                            e.dataTransfer.setDragImage(cardEl, 24, 24);
+                          }
+                        }}
+                        onDragEnd={() => {
+                          setDraggedFolderId(null);
+                          setDragOverFolderId(null);
+                        }}
                         onClick={() => setOpenFolderPlots((prev) => ({ ...prev, [folder.id]: !isOpen }))}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                        className="flex min-w-0 flex-1 cursor-grab items-center gap-2.5 text-left active:cursor-grabbing"
                       >
                         <FolderOpen className="h-5 w-5 shrink-0 text-emerald-800" />
                         <div className="min-w-0">
@@ -2779,7 +2794,7 @@ export default function FarmingChecklistsPage() {
                     style={{ borderLeftColor: plot.color, borderLeftWidth: '5px' }}
                     className={`overflow-hidden rounded-b-xl rounded-tr-xl border bg-white transition-all duration-150 ${
                       draggedPlotId === plot.id
-                        ? 'scale-[0.98] opacity-55 border-amber-400 ring-2 ring-amber-400/70 shadow-2xl'
+                        ? 'relative z-20 -translate-y-1.5 scale-[1.015] opacity-95 border-emerald-500 ring-2 ring-emerald-400 shadow-[0_18px_38px_-10px_rgba(16,185,129,0.35)]'
                         : dragOverFolderId === plot.id
                         ? 'border-emerald-600 ring-2 ring-emerald-500/60 shadow-lg bg-emerald-50/30'
                         : 'border-stone-200 shadow-sm hover:shadow-md'
@@ -2810,12 +2825,27 @@ export default function FarmingChecklistsPage() {
                           setDraggedPlotId(null);
                           setDragOverFolderId(null);
                         }}
-                        className="mt-1.5 inline-flex h-8 w-6 shrink-0 cursor-grab items-center justify-center rounded text-stone-400 hover:bg-stone-200/70 hover:text-stone-700 active:cursor-grabbing"
+                        className="mt-1 inline-flex h-9 w-8 shrink-0 cursor-grab items-center justify-center rounded-lg border border-stone-200 bg-stone-100/80 text-stone-500 hover:bg-emerald-50 hover:text-emerald-800 active:cursor-grabbing"
                       >
                         <GripVertical className="h-4 w-4" />
                       </span>
                       <button
                         type="button"
+                        draggable
+                        onDragStart={(e) => {
+                          e.stopPropagation();
+                          setDraggedPlotId(plot.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', `reorder-plot:${plot.id}`);
+                          const cardEl = e.currentTarget.closest('section');
+                          if (cardEl && e.dataTransfer.setDragImage) {
+                            e.dataTransfer.setDragImage(cardEl, 24, 24);
+                          }
+                        }}
+                        onDragEnd={() => {
+                          setDraggedPlotId(null);
+                          setDragOverFolderId(null);
+                        }}
                         aria-expanded={isFolderOpen}
                         onClick={() =>
                           setOpenFolderPlots((prev) => ({
@@ -2823,7 +2853,7 @@ export default function FarmingChecklistsPage() {
                             [plot.id]: !isFolderOpen,
                           }))
                         }
-                        className="flex flex-1 items-start gap-3 text-left min-w-0"
+                        className="flex flex-1 cursor-grab items-start gap-3 text-left min-w-0 active:cursor-grabbing"
                       >
                       <div className="mt-0.5 rounded-lg border border-emerald-200 bg-emerald-100 p-2 text-emerald-900 shrink-0">
                         {isFolderOpen ? (
