@@ -2643,8 +2643,8 @@ export default function FarmingChecklistsPage() {
                   {dragOverFolderId === folder.id && draggedFolderId && draggedFolderId !== folder.id && (
                     <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-1 bg-emerald-500" />
                   )}
-                  <div className="flex flex-col gap-2 border-b border-stone-100 bg-stone-50/70 p-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col gap-3 border-b border-stone-100 bg-stone-50/70 p-4 sm:p-5">
+                    <div className="flex items-start gap-2.5 sm:gap-3">
                       <span
                         draggable
                         title="ลากเพื่อจัดลำดับแฟ้ม"
@@ -2662,7 +2662,7 @@ export default function FarmingChecklistsPage() {
                           setDraggedFolderId(null);
                           setDragOverFolderId(null);
                         }}
-                        className="inline-flex h-9 w-8 shrink-0 cursor-grab items-center justify-center rounded-lg border border-stone-200 bg-stone-100/80 text-stone-500 hover:bg-emerald-50 hover:text-emerald-800 active:cursor-grabbing"
+                        className="mt-0.5 inline-flex h-11 w-9 shrink-0 cursor-grab items-center justify-center rounded-lg border border-stone-200 bg-stone-100/80 text-stone-500 hover:bg-emerald-50 hover:text-emerald-800 active:cursor-grabbing"
                       >
                         <GripVertical className="h-4 w-4" />
                       </span>
@@ -2684,22 +2684,37 @@ export default function FarmingChecklistsPage() {
                           setDragOverFolderId(null);
                         }}
                         onClick={() => setOpenFolderPlots((prev) => ({ ...prev, [folder.id]: !isOpen }))}
-                        className="flex min-w-0 flex-1 cursor-grab items-center gap-2.5 text-left active:cursor-grabbing"
+                        className="flex min-w-0 flex-1 cursor-grab items-start gap-2.5 text-left active:cursor-grabbing"
                       >
-                        <FolderOpen className="h-5 w-5 shrink-0 text-emerald-800" />
-                        <div className="min-w-0">
-                          <h3 className="truncate font-heading text-base font-bold text-stone-950">
-                            {folder.name} ({folderNotes.length})
-                          </h3>
-                          <p className="truncate text-xs text-stone-600">
+                        <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-900">
+                          {isOpen ? <FolderOpen className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex min-w-0 items-start gap-2">
+                            <span
+                              className="mt-1.5 inline-block h-3 w-3 rounded-full border border-white shadow-sm shrink-0"
+                              style={{ backgroundColor: folder.color || '#1b5e20' }}
+                            />
+                            <h3 className="min-w-0 flex-1 font-heading text-base sm:text-lg font-bold text-stone-950">
+                              {folder.name} ({folderNotes.length})
+                            </h3>
+                          </div>
+                          <p className="truncate text-xs font-semibold text-stone-600">
                             {folder.ownerName} • {HISTORY_VISIBILITY_META[folder.visibilityMode].shortLabel}
                             {folder.createdAt ? ` · สร้างเมื่อ ${formatThaiDateTime(folder.createdAt)}` : ''}
                             {folder.description ? ` · ${folder.description}` : ''}
                           </p>
                         </div>
+                        <ChevronRight
+                          className={`mt-1 h-5 w-5 shrink-0 text-stone-500 transition-transform ${
+                            isOpen ? 'rotate-90' : ''
+                          }`}
+                        />
                       </button>
+                    </div>
 
-                      {isOwnerOrAdmin && (
+                    {isOwnerOrAdmin && (
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-stone-200/70 pt-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           {folderLinkedPlots.length === 1 ? (
                             <Link
@@ -2750,6 +2765,35 @@ export default function FarmingChecklistsPage() {
                             <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
                             <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
                           </select>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            title="แก้ไขสี/ชื่อแฟ้ม"
+                            aria-label={`แก้ไขแฟ้ม ${folder.name}`}
+                            onClick={() =>
+                              setEditingFolder({
+                                id: folder.id,
+                                name: folder.name,
+                                description: folder.description || '',
+                                visibilityMode: folder.visibilityMode,
+                                color: folder.color || '#1b5e20',
+                              })
+                            }
+                            className="hidden sm:inline-flex min-h-9 items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-stone-800 hover:bg-stone-100"
+                          >
+                            <Pencil className="h-3.5 w-3.5 text-emerald-700" />
+                            <span>แก้ไขสี/ชื่อแฟ้ม</span>
+                          </button>
+                          <button
+                            type="button"
+                            title="ลบแฟ้มนี้"
+                            onClick={() => void handleDeleteCustomFolder(folder.id, folder.name)}
+                            className="hidden sm:inline-flex min-h-9 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>ลบแฟ้ม</span>
+                          </button>
                           <Button
                             type="button"
                             size="sm"
@@ -2783,35 +2827,9 @@ export default function FarmingChecklistsPage() {
                               <span>เพิ่มบันทึกแปลง</span>
                             </Button>
                           )}
-                          <button
-                            type="button"
-                            title="แก้ไขแฟ้มนี้"
-                            aria-label={`แก้ไขแฟ้ม ${folder.name}`}
-                            onClick={() =>
-                              setEditingFolder({
-                                id: folder.id,
-                                name: folder.name,
-                                description: folder.description || '',
-                                visibilityMode: folder.visibilityMode,
-                                color: folder.color || '#1b5e20',
-                              })
-                            }
-                            className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-bold text-stone-800 hover:bg-stone-100"
-                          >
-                            <Pencil className="h-3.5 w-3.5 text-emerald-700" />
-                            <span>แก้ไข</span>
-                          </button>
-                          <button
-                            type="button"
-                            title="ลบแฟ้มนี้"
-                            onClick={() => void handleDeleteCustomFolder(folder.id, folder.name)}
-                            className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
                         </div>
-                      )}
-                    </div>
+                      </div>
+                    )}
 
                     {folderLinkedPlots.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-[11px]">
@@ -5326,84 +5344,6 @@ export default function FarmingChecklistsPage() {
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="flex rounded-lg border border-stone-200 bg-stone-100 p-1 text-xs font-bold">
-                <button
-                  type="button"
-                  onClick={() => setCreateModalKind('NOTE_FOLDER')}
-                  className={`flex-1 rounded-md py-1.5 transition ${
-                    createModalKind === 'NOTE_FOLDER'
-                      ? 'bg-emerald-800 text-white shadow-2xs'
-                      : 'text-stone-700 hover:bg-white'
-                  }`}
-                >
-                  แฟ้มบันทึกทั่วไป
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCreateModalKind('PLOT_FOLDER')}
-                  className={`flex-1 rounded-md py-1.5 transition ${
-                    createModalKind === 'PLOT_FOLDER'
-                      ? 'bg-emerald-800 text-white shadow-2xs'
-                      : 'text-stone-700 hover:bg-white'
-                  }`}
-                >
-                  แฟ้มแปลงนาใหม่
-                </button>
-              </div>
-              {createModalKind === 'PLOT_FOLDER' ? (
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (!newFolderName.trim()) return;
-                    setIsCreatingFolder(true);
-                    try {
-                      await handleCreateNewPlot(newFolderName.trim(), newPlotVarietyInput);
-                      setNewFolderName('');
-                      setIsCreateFolderOpen(false);
-                    } finally {
-                      setIsCreatingFolder(false);
-                    }
-                  }}
-                  className="space-y-3 text-xs"
-                >
-                  <div>
-                    <FieldLabel>ชื่อแฟ้มแปลงนา *</FieldLabel>
-                    <Input
-                      required
-                      value={newFolderName}
-                      onChange={(e) => setNewFolderName(e.target.value)}
-                      placeholder="เช่น แปลงนาทุ่งล้อมเหนือ (แปลงใหม่)"
-                    />
-                  </div>
-                  <div>
-                    <FieldLabel>พันธุ์ข้าวที่ปลูก</FieldLabel>
-                    <select
-                      value={newPlotVarietyInput}
-                      onChange={(e) => setNewPlotVarietyInput(e.target.value)}
-                      className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
-                    >
-                      <option value="กข43">กข43</option>
-                      <option value="ขาวดอกมะลิ 105">ขาวดอกมะลิ 105</option>
-                      <option value="กข6">กข6</option>
-                      <option value="กข15">กข15</option>
-                      <option value="พิษณุโลก 2">พิษณุโลก 2</option>
-                      <option value="อื่นๆ">อื่นๆ</option>
-                    </select>
-                  </div>
-                  <div className="flex justify-end gap-2 pt-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setIsCreateFolderOpen(false)}
-                    >
-                      ยกเลิก
-                    </Button>
-                    <Button type="submit" disabled={isCreatingFolder}>
-                      {isCreatingFolder ? 'กำลังสร้าง...' : 'สร้างแฟ้มแปลงนา'}
-                    </Button>
-                  </div>
-                </form>
-              ) : (
               <form onSubmit={(e) => void handleCreateCustomFolder(e)} className="space-y-3 text-xs">
                 {newFolderError && (
                   <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
@@ -5491,7 +5431,6 @@ export default function FarmingChecklistsPage() {
                   </Button>
                 </div>
               </form>
-              )}
             </div>
           </div>
         );
