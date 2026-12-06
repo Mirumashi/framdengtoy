@@ -1443,10 +1443,12 @@ export default function ChecklistBoardView({
                     width: CARD_WIDTH,
                     borderColor: node.color,
                     borderWidth: '2px',
-                    backgroundColor: `${node.color}14`,
+                    backgroundColor: node.color ? `${node.color}1e` : undefined,
                     boxShadow: `inset 0 4px 0 ${node.color}`,
                   }}
-                  className={`group absolute z-10 rounded-xl border bg-white p-2.5 text-xs shadow-sm transition-shadow select-none dark:bg-[#141c17] ${
+                  className={`group absolute z-10 rounded-xl border p-2.5 text-xs shadow-sm transition-shadow select-none ${
+                    node.color ? 'backdrop-blur-[2px]' : 'bg-white dark:bg-[#141c17]'
+                  } ${
                     isPenMode ? 'pointer-events-none' : ''
                   } ${
                     isLinkingThis
