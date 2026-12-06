@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
   Camera,
   CheckSquare,
   Folder,
@@ -79,10 +80,23 @@ export interface ChecklistBoardViewProps {
   onOpenCreateFolder: () => void;
   onOpenCreateNote: () => void;
   onNotify: (msg: string) => void;
+  noteColors?: Record<string, string>;
+  onChangeNoteColor?: (noteId: string, color: string) => void;
+  onRemindNode?: (title: string, body: string) => void;
 }
 
 const CARD_WIDTH = 248;
 const CARD_HEIGHT_EST = 112;
+const NOTE_COLOR_STORAGE_KEY = 'thunglom_note_colors_v1';
+const NOTE_COLOR_PRESETS = ['#15803d', '#d97706', '#0284c7', '#7c3aed', '#db2777', '#dc2626'] as const;
+
+interface WireDragState {
+  fromId: string;
+  startX: number;
+  startY: number;
+  currX: number;
+  currY: number;
+}
 
 export default function ChecklistBoardView({
   activeActor,
@@ -96,6 +110,9 @@ export default function ChecklistBoardView({
   onOpenCreateFolder,
   onOpenCreateNote,
   onNotify,
+  noteColors,
+  onChangeNoteColor,
+  onRemindNode,
 }: ChecklistBoardViewProps) {
   const actorKey = activeActor.memberId || activeActor.userId || 'guest';
   const layoutStorageKey = `thunglom_miro_layout_v1_${actorKey}`;
@@ -105,6 +122,7 @@ export default function ChecklistBoardView({
   const [positions, setPositions] = useState<Record<string, CardPosition>>({});
   const [connections, setConnections] = useState<BoardConnection[]>([]);
   const [photoCards, setPhotoCards] = useState<BoardPhotoCard[]>([]);
+  const [localNoteColors, setLocalNoteColors] = useState<Record<string, string>>({});
   const [hydrated, setHydrated] = useState(false);
 
   const [zoom, setZoom] = useState<number>(1);
@@ -113,8 +131,11 @@ export default function ChecklistBoardView({
     activeActor.memberId ? 'MINE' : 'ALL'
   );
   const boardViewportRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
   const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [wireDrag, setWireDrag] = useState<WireDragState | null>(null);
+  const wireDragRef = useRef<WireDragState | null>(null);
   const dragStateRef = useRef<{
     id: string;
     startClientX: number;
@@ -135,6 +156,8 @@ export default function ChecklistBoardView({
       if (rawLinks) setConnections(JSON.parse(rawLinks));
       const rawPhotos = window.localStorage.getItem(photosStorageKey);
       if (rawPhotos) setPhotoCards(JSON.parse(rawPhotos));
+      const rawNoteColors = window.localStorage.getItem(NOTE_COLOR_STORAGE_KEY);
+      if (rawNoteColors) setLocalNoteColors(JSON.parse(rawNoteColors));
     } catch {
       // ignore storage errors
     } finally {
@@ -169,6 +192,23 @@ export default function ChecklistBoardView({
     }
   }, [photoCards, hydrated, photosStorageKey]);
 
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(NOTE_COLOR_STORAGE_KEY, JSON.stringify(localNoteColors));
+    } catch {
+      // ignore
+    }
+  }, [localNoteColors, hydrated]);
+
+  const handleNoteColorChange = (noteId: string, color: string) => {
+    if (onChangeNoteColor) {
+      onChangeNoteColor(noteId, color);
+    } else {
+      setLocalNoteColors((prev) => ({ ...prev, [noteId]: color }));
+    }
+  };
+
   const nodes = useMemo<BoardNode[]>(() => {
     const list: BoardNode[] = [];
     quickNotes.forEach((n) => {
@@ -178,7 +218,7 @@ export default function ChecklistBoardView({
         title: n.title,
         subtitle: n.note || `${n.ownerName} • ${HISTORY_VISIBILITY_META[n.visibilityMode].shortLabel}`,
         done: n.isDone,
-        color: '#f59e0b',
+        color: noteColors?.[n.id] || localNoteColors[n.id] || '#f59e0b',
         folderId: n.folderId,
         ownerMemberId: n.ownerMemberId,
         rawNote: n,
@@ -233,7 +273,7 @@ export default function ChecklistBoardView({
       });
     });
     return list;
-  }, [quickNotes, noteFolders, plots, activityLogs, photoCards]);
+  }, [quickNotes, noteFolders, plots, activityLogs, photoCards, noteColors, localNoteColors]);
 
   const visibleNodes = useMemo(() => {
     const q = boardSearch.trim().toLowerCase();
@@ -307,6 +347,17 @@ export default function ChecklistBoardView({
 
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
+      const wd = wireDragRef.current;
+      if (wd && canvasRef.current) {
+        const rect = canvasRef.current.getBoundingClientRect();
+        const currX = (e.clientX - rect.left) / zoom;
+        const currY = (e.clientY - rect.top) / zoom;
+        const next: WireDragState = { ...wd, currX, currY };
+        wireDragRef.current = next;
+        setWireDrag(next);
+        return;
+      }
+
       const ds = dragStateRef.current;
       if (!ds) return;
       const dx = (e.clientX - ds.startClientX) / zoom;
@@ -314,12 +365,37 @@ export default function ChecklistBoardView({
       setPositions((prev) => ({
         ...prev,
         [ds.id]: {
-          x: Math.max(8, Math.round(ds.origX + dx)),
-          y: Math.max(8, Math.round(ds.origY + dy)),
+          x: Math.max(8, Math.round((ds.origX + dx) / 16) * 16),
+          y: Math.max(8, Math.round((ds.origY + dy) / 16) * 16),
         },
       }));
     };
     const onPointerUp = (e: PointerEvent) => {
+      const wd = wireDragRef.current;
+      if (wd) {
+        wireDragRef.current = null;
+        setWireDrag(null);
+        const targetNodeEl = document
+          .elementFromPoint(e.clientX, e.clientY)
+          ?.closest('[data-board-node-id]') as HTMLElement | null;
+        const targetId = targetNodeEl?.dataset.boardNodeId;
+        if (targetId && targetId !== wd.fromId) {
+          const exists = connections.some(
+            (c) =>
+              (c.fromId === wd.fromId && c.toId === targetId) ||
+              (c.fromId === targetId && c.toId === wd.fromId)
+          );
+          if (!exists) {
+            setConnections((prev) => [
+              ...prev,
+              { id: `LNK-${Date.now()}`, fromId: wd.fromId, toId: targetId },
+            ]);
+            onNotify('เชื่อมการ์ดเข้าด้วยกันแล้ว');
+          }
+        }
+        return;
+      }
+
       const ds = dragStateRef.current;
       if (!ds) return;
       dragStateRef.current = null;
@@ -330,8 +406,10 @@ export default function ChecklistBoardView({
         const noteId = ds.id.replace('note:', '');
         const dx = (e.clientX - ds.startClientX) / zoom;
         const dy = (e.clientY - ds.startClientY) / zoom;
-        const dropX = Math.max(8, ds.origX + dx) + CARD_WIDTH / 2;
-        const dropY = Math.max(8, ds.origY + dy) + CARD_HEIGHT_EST / 2;
+        const snappedX = Math.max(8, Math.round((ds.origX + dx) / 16) * 16);
+        const snappedY = Math.max(8, Math.round((ds.origY + dy) / 16) * 16);
+        const dropX = snappedX + CARD_WIDTH / 2;
+        const dropY = snappedY + CARD_HEIGHT_EST / 2;
 
         const targetFolder = visibleNodes.find((n) => {
           if (n.kind !== 'CUSTOM_FOLDER' && n.kind !== 'PLOT_FOLDER') return false;
@@ -360,7 +438,7 @@ export default function ChecklistBoardView({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, [zoom, visibleNodes, resolvedPositions, onMoveQuickNote]);
+  }, [zoom, visibleNodes, resolvedPositions, onMoveQuickNote, connections, onNotify]);
 
   const handleLinkClick = (nodeId: string) => {
     if (!linkingFromId) {
@@ -563,6 +641,7 @@ export default function ChecklistBoardView({
           className="relative"
         >
           <div
+            ref={canvasRef}
             style={{
               width: canvasBounds.width,
               height: canvasBounds.height,
@@ -589,15 +668,27 @@ export default function ChecklistBoardView({
                 >
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="#15803d" />
                 </marker>
+                <marker
+                  id="board-arrow-active"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706" />
+                </marker>
               </defs>
               {connections.map((conn) => {
                 if (!visibleNodeIds.has(conn.fromId) || !visibleNodeIds.has(conn.toId)) return null;
                 const p1 = resolvedPositions[conn.fromId];
                 const p2 = resolvedPositions[conn.toId];
                 if (!p1 || !p2) return null;
-                const x1 = p1.x + CARD_WIDTH / 2;
+                const goRight = p2.x >= p1.x;
+                const x1 = goRight ? p1.x + CARD_WIDTH : p1.x;
                 const y1 = p1.y + 44;
-                const x2 = p2.x + CARD_WIDTH / 2;
+                const x2 = goRight ? p2.x : p2.x + CARD_WIDTH;
                 const y2 = p2.y + 44;
                 const mx = (x1 + x2) / 2;
                 const my = (y1 + y2) / 2;
@@ -620,17 +711,53 @@ export default function ChecklistBoardView({
                   </g>
                 );
               })}
+              {wireDrag && (() => {
+                const { startX, startY, currX, currY } = wireDrag;
+                const mx = (startX + currX) / 2;
+                const pathD = `M ${startX} ${startY} C ${mx} ${startY}, ${mx} ${currY}, ${currX} ${currY}`;
+                return (
+                  <path
+                    d={pathD}
+                    fill="none"
+                    stroke="#d97706"
+                    strokeWidth={2.5}
+                    strokeDasharray="6 4"
+                    markerEnd="url(#board-arrow-active)"
+                  />
+                );
+              })()}
             </svg>
 
             {/* การ์ดทั้งหมดบนกระดาน */}
             {visibleNodes.map((node) => {
               const pos = resolvedPositions[node.id] ?? { x: 24, y: 24 };
-              const isLinkingThis = linkingFromId === node.id;
+              const isLinkingThis = linkingFromId === node.id || wireDrag?.fromId === node.id;
               const isDraggingThis = draggingId === node.id;
               const isFolder = node.kind === 'CUSTOM_FOLDER' || node.kind === 'PLOT_FOLDER';
+              const canRemind =
+                node.kind === 'NOTE' ||
+                node.kind === 'LOG' ||
+                node.kind === 'CUSTOM_FOLDER' ||
+                node.kind === 'PLOT_FOLDER';
+              const startWireDrag = (edge: 'left' | 'right') => (e: React.PointerEvent) => {
+                e.stopPropagation();
+                e.preventDefault();
+                const startX = edge === 'right' ? pos.x + CARD_WIDTH : pos.x;
+                const startY = pos.y + 44;
+                const next: WireDragState = {
+                  fromId: node.id,
+                  startX,
+                  startY,
+                  currX: startX,
+                  currY: startY,
+                };
+                wireDragRef.current = next;
+                setWireDrag(next);
+              };
               return (
                 <div
                   key={node.id}
+                  data-board-node-id={node.id}
                   style={{
                     left: pos.x,
                     top: pos.y,
@@ -638,7 +765,7 @@ export default function ChecklistBoardView({
                     borderTopColor: node.color,
                     borderTopWidth: '4px',
                   }}
-                  className={`absolute z-10 rounded-xl border bg-white p-2.5 text-xs shadow-sm transition-shadow select-none dark:bg-[#141c17] ${
+                  className={`group absolute z-10 rounded-xl border bg-white p-2.5 text-xs shadow-sm transition-shadow select-none dark:bg-[#141c17] ${
                     isLinkingThis
                       ? 'border-amber-500 ring-2 ring-amber-400'
                       : isDraggingThis
@@ -646,6 +773,22 @@ export default function ChecklistBoardView({
                       : 'border-stone-200 dark:border-stone-700 hover:shadow-md'
                   }`}
                 >
+                  {/* จุดลากเชื่อมสายด้านซ้ายและขวา */}
+                  <button
+                    type="button"
+                    aria-label="ลากเพื่อเชื่อมการ์ด (ซ้าย)"
+                    title="ลากเพื่อเชื่อมการ์ด"
+                    onPointerDown={startWireDrag('left')}
+                    className="absolute -left-2 top-[44px] z-20 h-3.5 w-3.5 -translate-y-1/2 rounded-full border-2 border-emerald-700 bg-white opacity-75 shadow-xs transition-transform hover:scale-125 hover:bg-emerald-100 group-hover:opacity-100 cursor-crosshair dark:bg-stone-900"
+                  />
+                  <button
+                    type="button"
+                    aria-label="ลากเพื่อเชื่อมการ์ด (ขวา)"
+                    title="ลากเพื่อเชื่อมการ์ด"
+                    onPointerDown={startWireDrag('right')}
+                    className="absolute -right-2 top-[44px] z-20 h-3.5 w-3.5 -translate-y-1/2 rounded-full border-2 border-emerald-700 bg-white opacity-75 shadow-xs transition-transform hover:scale-125 hover:bg-emerald-100 group-hover:opacity-100 cursor-crosshair dark:bg-stone-900"
+                  />
+
                   {/* หัวการ์ด (จับลากได้) */}
                   <div
                     onPointerDown={(e) => {
@@ -678,6 +821,23 @@ export default function ChecklistBoardView({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1">
+                      {canRemind && (
+                        <button
+                          type="button"
+                          title="ตั้งเตือนจากการ์ดนี้"
+                          aria-label="ตั้งเตือนจากการ์ดนี้"
+                          onClick={() => {
+                            if (onRemindNode) {
+                              onRemindNode(node.title, node.subtitle);
+                            } else {
+                              onNotify(`ตั้งเตือน: ${node.title}`);
+                            }
+                          }}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-stone-200 bg-stone-50 text-amber-600 hover:bg-amber-50 hover:text-amber-800"
+                        >
+                          <Bell className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         title="โยงเส้นเชื่อมกับการ์ดอื่น"
@@ -714,6 +874,28 @@ export default function ChecklistBoardView({
                   <p className="line-clamp-2 text-[11px] text-stone-600 dark:text-stone-400">
                     {node.subtitle}
                   </p>
+
+                  {node.kind === 'NOTE' && node.rawNote && (
+                    <div className="mt-1.5 flex items-center gap-1.5">
+                      {NOTE_COLOR_PRESETS.map((presetColor) => {
+                        const isSelected = node.color.toLowerCase() === presetColor.toLowerCase();
+                        return (
+                          <button
+                            key={presetColor}
+                            type="button"
+                            aria-label={`เปลี่ยนสีโน้ตเป็น ${presetColor}`}
+                            title="เปลี่ยนสีโน้ต"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={() => handleNoteColorChange(node.rawNote!.id, presetColor)}
+                            style={{ backgroundColor: presetColor }}
+                            className={`h-3.5 w-3.5 rounded-full transition-transform hover:scale-110 ${
+                              isSelected ? 'ring-2 ring-stone-800 ring-offset-1 dark:ring-stone-200' : 'opacity-80 hover:opacity-100'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {/* ปุ่มติ๊กเช็คงานโดยตรงบนการ์ด */}
                   {(node.kind === 'NOTE' || node.kind === 'LOG') && (

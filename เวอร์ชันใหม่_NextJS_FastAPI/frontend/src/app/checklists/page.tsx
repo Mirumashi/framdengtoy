@@ -73,6 +73,49 @@ interface KnowledgePost {
   date: string;
 }
 
+const NOTE_COLOR_PRESETS = [
+  '#15803d',
+  '#d97706',
+  '#0284c7',
+  '#7c3aed',
+  '#db2777',
+  '#dc2626',
+] as const;
+
+function sortByOrderIds<T extends { id: string }>(items: T[], orderIds: string[]): T[] {
+  if (orderIds.length === 0) return items;
+  const rank = new Map<string, number>();
+  orderIds.forEach((id, i) => rank.set(id, i));
+  return [...items].sort((a, b) => {
+    const ra = rank.get(a.id);
+    const rb = rank.get(b.id);
+    if (ra !== undefined && rb !== undefined) return ra - rb;
+    if (ra !== undefined) return -1;
+    if (rb !== undefined) return 1;
+    return 0;
+  });
+}
+
+function reorderIds(
+  prevOrder: string[],
+  currentVisibleIds: string[],
+  sourceId: string,
+  targetId: string
+): string[] {
+  if (!sourceId || !targetId || sourceId === targetId) return prevOrder;
+  const merged = [...prevOrder];
+  for (const id of currentVisibleIds) {
+    if (!merged.includes(id)) merged.push(id);
+  }
+  const fromIdx = merged.indexOf(sourceId);
+  const toIdx = merged.indexOf(targetId);
+  if (fromIdx === -1 || toIdx === -1) return prevOrder;
+  const next = [...merged];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+
 function makeStageIllustrationSvg(bg1: string, bg2: string, title: string, subtitle: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400">
     <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
@@ -230,7 +273,15 @@ export default function FarmingChecklistsPage() {
   const [noteFolders, setNoteFolders] = useState<NoteFolder[]>([]);
   const [quickNotes, setQuickNotes] = useState<QuickNote[]>([]);
   const [draggedNoteId, setDraggedNoteId] = useState<string | null>(null);
+  const [draggedFolderId, setDraggedFolderId] = useState<string | null>(null);
+  const [draggedPlotId, setDraggedPlotId] = useState<string | null>(null);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  const [folderOrderIds, setFolderOrderIds] = useState<string[]>([]);
+  const [folderOrderHydrated, setFolderOrderHydrated] = useState<boolean>(false);
+  const [noteOrderIds, setNoteOrderIds] = useState<string[]>([]);
+  const [noteOrderHydrated, setNoteOrderHydrated] = useState<boolean>(false);
+  const [noteColors, setNoteColors] = useState<Record<string, string>>({});
+  const [noteColorsHydrated, setNoteColorsHydrated] = useState<boolean>(false);
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState<boolean>(false);
   const [newFolderName, setNewFolderName] = useState<string>('');
   const [newFolderDesc, setNewFolderDesc] = useState<string>('');
@@ -467,6 +518,10 @@ export default function FarmingChecklistsPage() {
     }
   };
 
+  const handleChangeNoteColor = (noteId: string, color: string) => {
+    setNoteColors((prev) => ({ ...prev, [noteId]: color }));
+  };
+
   const triggerDeviceNotification = async (title: string, body: string): Promise<boolean> => {
     if (typeof window === 'undefined' || !('Notification' in window)) return false;
     let perm = Notification.permission;
@@ -585,6 +640,101 @@ export default function FarmingChecklistsPage() {
       // ignore storage quota errors
     }
   }, [starredPlotIds, starredHydrated, activeActor.userId, activeActor.memberId, activeActor.role]);
+
+  // โหลดและบันทึกลำดับแฟ้ม/โน้ตแยกตามผู้ใช้ และสีโน้ตใน localStorage
+  useEffect(() => {
+    const actorKey = activeActor.userId || activeActor.memberId || activeActor.role;
+    try {
+      const rawFolderOrder = window.localStorage.getItem(`thunglom_folder_order_v1_${actorKey}`);
+      if (rawFolderOrder) {
+        const parsed = JSON.parse(rawFolderOrder);
+        if (Array.isArray(parsed)) {
+          setFolderOrderIds(parsed.filter((item): item is string => typeof item === 'string'));
+        } else {
+          setFolderOrderIds([]);
+        }
+      } else {
+        setFolderOrderIds([]);
+      }
+    } catch {
+      setFolderOrderIds([]);
+    } finally {
+      setFolderOrderHydrated(true);
+    }
+
+    try {
+      const rawNoteOrder = window.localStorage.getItem(`thunglom_note_order_v1_${actorKey}`);
+      if (rawNoteOrder) {
+        const parsed = JSON.parse(rawNoteOrder);
+        if (Array.isArray(parsed)) {
+          setNoteOrderIds(parsed.filter((item): item is string => typeof item === 'string'));
+        } else {
+          setNoteOrderIds([]);
+        }
+      } else {
+        setNoteOrderIds([]);
+      }
+    } catch {
+      setNoteOrderIds([]);
+    } finally {
+      setNoteOrderHydrated(true);
+    }
+  }, [activeActor.userId, activeActor.memberId, activeActor.role]);
+
+  useEffect(() => {
+    if (!folderOrderHydrated) return;
+    const actorKey = activeActor.userId || activeActor.memberId || activeActor.role;
+    try {
+      window.localStorage.setItem(
+        `thunglom_folder_order_v1_${actorKey}`,
+        JSON.stringify(folderOrderIds)
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [folderOrderIds, folderOrderHydrated, activeActor.userId, activeActor.memberId, activeActor.role]);
+
+  useEffect(() => {
+    if (!noteOrderHydrated) return;
+    const actorKey = activeActor.userId || activeActor.memberId || activeActor.role;
+    try {
+      window.localStorage.setItem(
+        `thunglom_note_order_v1_${actorKey}`,
+        JSON.stringify(noteOrderIds)
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [noteOrderIds, noteOrderHydrated, activeActor.userId, activeActor.memberId, activeActor.role]);
+
+  useEffect(() => {
+    try {
+      const rawColors = window.localStorage.getItem('thunglom_note_colors_v1');
+      if (rawColors) {
+        const parsed = JSON.parse(rawColors);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const clean: Record<string, string> = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            if (typeof v === 'string') clean[k] = v;
+          }
+          setNoteColors(clean);
+        }
+      }
+    } catch {
+      setNoteColors({});
+    } finally {
+      setNoteColorsHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!noteColorsHydrated) return;
+    try {
+      window.localStorage.setItem('thunglom_note_colors_v1', JSON.stringify(noteColors));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [noteColors, noteColorsHydrated]);
 
   // โหลดแฟ้มในคลังและคำขอแชร์บันทึกขาเข้าเมื่อสลับบัญชี
   useEffect(() => {
@@ -809,11 +959,17 @@ export default function FarmingChecklistsPage() {
   );
 
   const visibleNoteFolders = useMemo(() => {
-    if (scopeFilter === 'MINE' && activeActor.memberId) {
-      return noteFolders.filter((f) => f.ownerMemberId === activeActor.memberId);
-    }
-    return noteFolders;
-  }, [activeActor.memberId, noteFolders, scopeFilter]);
+    const base =
+      scopeFilter === 'MINE' && activeActor.memberId
+        ? noteFolders.filter((f) => f.ownerMemberId === activeActor.memberId)
+        : noteFolders;
+    return sortByOrderIds(base, folderOrderIds);
+  }, [activeActor.memberId, folderOrderIds, noteFolders, scopeFilter]);
+
+  const inboxNotes = useMemo(
+    () => sortByOrderIds(quickNotes.filter((n) => !n.folderId), noteOrderIds),
+    [noteOrderIds, quickNotes]
+  );
 
   const varietyNameMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -841,8 +997,11 @@ export default function FarmingChecklistsPage() {
         `${log.title} ${log.note} ${log.stage}`.toLowerCase().includes(query)
       );
     });
-    return [...filtered].sort((a, b) => Number(starredPlotIds.includes(b.id)) - Number(starredPlotIds.includes(a.id)));
-  }, [activeActor, activityLogs, activitySearchQuery, hiddenPlotIds, starredOnly, starredPlotIds, varietyNameMap, visibleMemberPlots]);
+    const baseSorted = [...filtered].sort(
+      (a, b) => Number(starredPlotIds.includes(b.id)) - Number(starredPlotIds.includes(a.id))
+    );
+    return sortByOrderIds(baseSorted, folderOrderIds);
+  }, [activeActor, activityLogs, activitySearchQuery, folderOrderIds, hiddenPlotIds, starredOnly, starredPlotIds, varietyNameMap, visibleMemberPlots]);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1328,6 +1487,13 @@ export default function FarmingChecklistsPage() {
               setIsInboxFormOpen(true);
             }}
             onNotify={setStatusBanner}
+            noteColors={noteColors}
+            onChangeNoteColor={handleChangeNoteColor}
+            onRemindNode={(title, body) => {
+              setAlertSubject(`แจ้งเตือน: ${title}`);
+              setAlertBody(body);
+              setAlertModalOpen(true);
+            }}
           />
         ) : (
         <div className={incomingShareRequests.length > 0 ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 items-start' : 'space-y-4'}>
@@ -1346,9 +1512,15 @@ export default function FarmingChecklistsPage() {
                 }}
                 onDrop={(e) => {
                   e.preventDefault();
-                  const nid = e.dataTransfer.getData('text/plain') || draggedNoteId;
+                  const raw = e.dataTransfer.getData('text/plain');
                   setDragOverFolderId(null);
                   setDraggedNoteId(null);
+                  if (raw.startsWith('reorder-folder:') || raw.startsWith('reorder-plot:')) return;
+                  const nid = raw.startsWith('reorder-note:')
+                    ? raw.slice('reorder-note:'.length)
+                    : raw.startsWith('note:')
+                      ? raw.slice('note:'.length)
+                      : raw || draggedNoteId;
                   if (nid) void handleMoveQuickNote(nid, '');
                 }}
                 className={`rounded-xl border bg-white p-4 shadow-2xs transition ${
@@ -1444,11 +1616,9 @@ export default function FarmingChecklistsPage() {
                   </form>
                 )}
 
-                {quickNotes.filter((n) => !n.folderId).length > 0 && (
+                {inboxNotes.length > 0 && (
                   <div className="mt-3 space-y-2">
-                    {quickNotes
-                      .filter((n) => !n.folderId)
-                      .map((note) => {
+                    {inboxNotes.map((note) => {
                         const isOwnerOrAdmin =
                           activeActor.role === 'ADMIN' ||
                           (Boolean(activeActor.memberId) && activeActor.memberId === note.ownerMemberId);
@@ -1458,12 +1628,41 @@ export default function FarmingChecklistsPage() {
                             draggable={isOwnerOrAdmin}
                             onDragStart={(e) => {
                               setDraggedNoteId(note.id);
-                              e.dataTransfer.setData('text/plain', note.id);
+                              e.dataTransfer.setData('text/plain', `reorder-note:${note.id}`);
                             }}
                             onDragEnd={() => {
                               setDraggedNoteId(null);
                               setDragOverFolderId(null);
                             }}
+                            onDragOver={(e) => {
+                              if (draggedNoteId && draggedNoteId !== note.id) {
+                                e.preventDefault();
+                              }
+                            }}
+                            onDrop={(e) => {
+                              const raw = e.dataTransfer.getData('text/plain');
+                              const sourceNoteId = raw.startsWith('reorder-note:')
+                                ? raw.slice('reorder-note:'.length)
+                                : draggedNoteId;
+                              if (
+                                sourceNoteId &&
+                                sourceNoteId !== note.id &&
+                                inboxNotes.some((n) => n.id === sourceNoteId)
+                              ) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setDraggedNoteId(null);
+                                setDragOverFolderId(null);
+                                setNoteOrderIds((prev) =>
+                                  reorderIds(prev, inboxNotes.map((n) => n.id), sourceNoteId, note.id)
+                                );
+                              }
+                            }}
+                            style={
+                              noteColors[note.id]
+                                ? { borderLeftWidth: '4px', borderLeftColor: noteColors[note.id] }
+                                : undefined
+                            }
                             className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50/70 px-3 py-2 text-xs hover:bg-stone-50"
                           >
                             <div className="flex min-w-0 flex-1 items-start gap-2">
@@ -1491,6 +1690,23 @@ export default function FarmingChecklistsPage() {
 
                             {isOwnerOrAdmin && (
                               <div className="flex flex-wrap items-center gap-1.5">
+                                <div className="flex items-center gap-1" role="group" aria-label={`เลือกสีโน้ต ${note.title}`}>
+                                  {NOTE_COLOR_PRESETS.map((c) => (
+                                    <button
+                                      key={c}
+                                      type="button"
+                                      title={`เปลี่ยนสีโน้ตเป็น ${c}`}
+                                      aria-label={`เปลี่ยนสีโน้ตเป็น ${c}`}
+                                      onClick={() => handleChangeNoteColor(note.id, c)}
+                                      style={{ backgroundColor: c }}
+                                      className={`h-4 w-4 rounded-full border transition ${
+                                        noteColors[note.id] === c
+                                          ? 'scale-110 border-stone-900 ring-1 ring-stone-400'
+                                          : 'border-white/80 opacity-80 hover:opacity-100'
+                                      }`}
+                                    />
+                                  ))}
+                                </div>
                                 <select
                                   aria-label={`ย้ายโน้ต ${note.title} เข้าแฟ้ม`}
                                   value=""
@@ -1558,7 +1774,10 @@ export default function FarmingChecklistsPage() {
 
             {/* 2. แฟ้มอิสระที่ผู้ใช้สร้างเอง (รองรับ Drag & Drop และสิทธิ์ 3 ระดับ) */}
             {visibleNoteFolders.map((folder) => {
-              const folderNotes = quickNotes.filter((n) => n.folderId === folder.id);
+              const folderNotes = sortByOrderIds(
+                quickNotes.filter((n) => n.folderId === folder.id),
+                noteOrderIds
+              );
               const isOpen = openFolderPlots[folder.id] ?? true;
               const isOwnerOrAdmin =
                 activeActor.role === 'ADMIN' ||
@@ -1580,7 +1799,7 @@ export default function FarmingChecklistsPage() {
                 <section
                   key={folder.id}
                   onDragOver={(e) => {
-                    if (!draggedNoteId) return;
+                    if (!draggedNoteId && (!draggedFolderId || draggedFolderId === folder.id)) return;
                     e.preventDefault();
                     setDragOverFolderId(folder.id);
                   }}
@@ -1589,9 +1808,27 @@ export default function FarmingChecklistsPage() {
                   }}
                   onDrop={(e) => {
                     e.preventDefault();
-                    const nid = e.dataTransfer.getData('text/plain') || draggedNoteId;
+                    const raw = e.dataTransfer.getData('text/plain');
                     setDragOverFolderId(null);
+                    if (raw.startsWith('reorder-folder:') || draggedFolderId) {
+                      const sourceFolderId = raw.startsWith('reorder-folder:')
+                        ? raw.slice('reorder-folder:'.length)
+                        : draggedFolderId;
+                      setDraggedFolderId(null);
+                      if (sourceFolderId && sourceFolderId !== folder.id) {
+                        setFolderOrderIds((prev) =>
+                          reorderIds(prev, visibleNoteFolders.map((f) => f.id), sourceFolderId, folder.id)
+                        );
+                      }
+                      return;
+                    }
                     setDraggedNoteId(null);
+                    if (raw.startsWith('reorder-plot:')) return;
+                    const nid = raw.startsWith('reorder-note:')
+                      ? raw.slice('reorder-note:'.length)
+                      : raw.startsWith('note:')
+                        ? raw.slice('note:'.length)
+                        : raw || draggedNoteId;
                     if (nid) void handleMoveQuickNote(nid, folder.id);
                   }}
                   style={{ borderLeftColor: folder.color || '#1b5e20', borderLeftWidth: '5px' }}
@@ -1603,6 +1840,22 @@ export default function FarmingChecklistsPage() {
                 >
                   <div className="flex flex-col gap-2 border-b border-stone-100 bg-stone-50/70 p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        draggable
+                        title="ลากเพื่อจัดลำดับแฟ้ม"
+                        onDragStart={(e) => {
+                          e.stopPropagation();
+                          setDraggedFolderId(folder.id);
+                          e.dataTransfer.setData('text/plain', `reorder-folder:${folder.id}`);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedFolderId(null);
+                          setDragOverFolderId(null);
+                        }}
+                        className="inline-flex h-8 w-6 shrink-0 cursor-grab items-center justify-center rounded text-stone-400 hover:bg-stone-200/70 hover:text-stone-700 active:cursor-grabbing"
+                      >
+                        <GripVertical className="h-4 w-4" />
+                      </span>
                       <button
                         type="button"
                         onClick={() => setOpenFolderPlots((prev) => ({ ...prev, [folder.id]: !isOpen }))}
@@ -1896,8 +2149,41 @@ export default function FarmingChecklistsPage() {
                             draggable={isOwnerOrAdmin}
                             onDragStart={(e) => {
                               setDraggedNoteId(note.id);
-                              e.dataTransfer.setData('text/plain', note.id);
+                              e.dataTransfer.setData('text/plain', `reorder-note:${note.id}`);
                             }}
+                            onDragEnd={() => {
+                              setDraggedNoteId(null);
+                              setDragOverFolderId(null);
+                            }}
+                            onDragOver={(e) => {
+                              if (draggedNoteId && draggedNoteId !== note.id) {
+                                e.preventDefault();
+                              }
+                            }}
+                            onDrop={(e) => {
+                              const raw = e.dataTransfer.getData('text/plain');
+                              const sourceNoteId = raw.startsWith('reorder-note:')
+                                ? raw.slice('reorder-note:'.length)
+                                : draggedNoteId;
+                              if (
+                                sourceNoteId &&
+                                sourceNoteId !== note.id &&
+                                folderNotes.some((n) => n.id === sourceNoteId)
+                              ) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setDraggedNoteId(null);
+                                setDragOverFolderId(null);
+                                setNoteOrderIds((prev) =>
+                                  reorderIds(prev, folderNotes.map((n) => n.id), sourceNoteId, note.id)
+                                );
+                              }
+                            }}
+                            style={
+                              noteColors[note.id]
+                                ? { borderLeftWidth: '4px', borderLeftColor: noteColors[note.id] }
+                                : undefined
+                            }
                             className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50/70 px-3 py-2 text-xs"
                           >
                             <div className="flex min-w-0 flex-1 items-start gap-2">
@@ -1919,37 +2205,75 @@ export default function FarmingChecklistsPage() {
                                 </div>
                               </div>
                             </div>
-                            {isOwnerOrAdmin && (
+                            {(isOwnerOrAdmin || Boolean(activeActor.memberId)) && (
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <select
-                                  aria-label={`สิทธิ์การมองเห็นของโน้ต ${note.title}`}
-                                  value={note.visibilityMode}
-                                  onChange={(e) =>
-                                    void handleChangeQuickNoteVisibility(
-                                      note.id,
-                                      e.target.value as CanonicalVisibilityMode
-                                    )
-                                  }
-                                  className="h-8 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-bold text-stone-800"
-                                >
-                                  <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
-                                  <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
-                                  <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
-                                </select>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleMoveQuickNote(note.id, '')}
-                                  className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
-                                >
-                                  นำออกนอกแฟ้ม
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteQuickNote(note.id)}
-                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                {isOwnerOrAdmin && (
+                                  <>
+                                    <div className="flex items-center gap-1" role="group" aria-label={`เลือกสีโน้ต ${note.title}`}>
+                                      {NOTE_COLOR_PRESETS.map((c) => (
+                                        <button
+                                          key={c}
+                                          type="button"
+                                          title={`เปลี่ยนสีโน้ตเป็น ${c}`}
+                                          aria-label={`เปลี่ยนสีโน้ตเป็น ${c}`}
+                                          onClick={() => handleChangeNoteColor(note.id, c)}
+                                          style={{ backgroundColor: c }}
+                                          className={`h-4 w-4 rounded-full border transition ${
+                                            noteColors[note.id] === c
+                                              ? 'scale-110 border-stone-900 ring-1 ring-stone-400'
+                                              : 'border-white/80 opacity-80 hover:opacity-100'
+                                          }`}
+                                        />
+                                      ))}
+                                    </div>
+                                    <select
+                                      aria-label={`สิทธิ์การมองเห็นของโน้ต ${note.title}`}
+                                      value={note.visibilityMode}
+                                      onChange={(e) =>
+                                        void handleChangeQuickNoteVisibility(
+                                          note.id,
+                                          e.target.value as CanonicalVisibilityMode
+                                        )
+                                      }
+                                      className="h-8 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-bold text-stone-800"
+                                    >
+                                      <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
+                                      <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
+                                      <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
+                                    </select>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleMoveQuickNote(note.id, '')}
+                                      className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
+                                    >
+                                      นำออกนอกแฟ้ม
+                                    </button>
+                                  </>
+                                )}
+                                {Boolean(activeActor.memberId) && (
+                                  <button
+                                    type="button"
+                                    title="ส่งแจ้งเตือนโน้ตนี้"
+                                    aria-label={`ส่งแจ้งเตือน ${note.title}`}
+                                    onClick={() => {
+                                      setAlertSubject(`แจ้งเตือน: ${note.title}`);
+                                      setAlertBody(note.note || note.title);
+                                      setAlertModalOpen(true);
+                                    }}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
+                                  >
+                                    <Bell className="h-3.5 w-3.5 text-amber-600" />
+                                  </button>
+                                )}
+                                {isOwnerOrAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteQuickNote(note.id)}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
@@ -2042,6 +2366,22 @@ export default function FarmingChecklistsPage() {
                                         </div>
                                       </div>
                                       <div className="flex items-center gap-1.5 shrink-0">
+                                        {Boolean(activeActor.memberId) && (
+                                          <button
+                                            type="button"
+                                            title="ส่งแจ้งเตือนรายการนี้"
+                                            aria-label={`ส่งแจ้งเตือน ${log.title}`}
+                                            onClick={() => {
+                                              setAlertSubject(`แจ้งเตือน: ${log.title}`);
+                                              setAlertBody(log.note || `${lp.name} • ${log.stage} • ${log.date}`);
+                                              setAlertModalOpen(true);
+                                            }}
+                                            className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-800 hover:bg-stone-100"
+                                          >
+                                            <Bell className="h-3 w-3 text-amber-600" />
+                                            <span>แจ้งเตือน</span>
+                                          </button>
+                                        )}
                                         {Boolean(activeActor.memberId) && (
                                           <button
                                             type="button"
@@ -2143,7 +2483,9 @@ export default function FarmingChecklistsPage() {
                   </div>
                   <section
                     onDragOver={(e) => {
-                      if (!draggedNoteId || !isPlotOwnerOrAdmin) return;
+                      const canDropNote = Boolean(draggedNoteId && isPlotOwnerOrAdmin);
+                      const canDropPlot = Boolean(draggedPlotId && draggedPlotId !== plot.id);
+                      if (!canDropNote && !canDropPlot) return;
                       e.preventDefault();
                       setDragOverFolderId(plot.id);
                     }}
@@ -2152,9 +2494,27 @@ export default function FarmingChecklistsPage() {
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      const nid = e.dataTransfer.getData('text/plain') || draggedNoteId;
+                      const raw = e.dataTransfer.getData('text/plain');
                       setDragOverFolderId(null);
+                      if (raw.startsWith('reorder-plot:') || draggedPlotId) {
+                        const sourcePlotId = raw.startsWith('reorder-plot:')
+                          ? raw.slice('reorder-plot:'.length)
+                          : draggedPlotId;
+                        setDraggedPlotId(null);
+                        if (sourcePlotId && sourcePlotId !== plot.id) {
+                          setFolderOrderIds((prev) =>
+                            reorderIds(prev, searchablePlots.map((p) => p.id), sourcePlotId, plot.id)
+                          );
+                        }
+                        return;
+                      }
                       setDraggedNoteId(null);
+                      if (raw.startsWith('reorder-folder:')) return;
+                      const nid = raw.startsWith('reorder-note:')
+                        ? raw.slice('reorder-note:'.length)
+                        : raw.startsWith('note:')
+                          ? raw.slice('note:'.length)
+                          : raw || draggedNoteId;
                       if (nid && isPlotOwnerOrAdmin) void handleMoveQuickNote(nid, plot.id);
                     }}
                     style={{ borderLeftColor: plot.color, borderLeftWidth: '5px' }}
@@ -2166,17 +2526,34 @@ export default function FarmingChecklistsPage() {
                   >
                   {/* สันแฟ้มแต่ละแปลงนา — คลิกเพื่อเปิด/ปิดแฟ้ม */}
                   <div className="flex flex-col gap-2 border-b border-stone-100 bg-stone-50/70 p-3 sm:p-4 xl:p-3.5">
-                    <button
-                      type="button"
-                      aria-expanded={isFolderOpen}
-                      onClick={() =>
-                        setOpenFolderPlots((prev) => ({
-                          ...prev,
-                          [plot.id]: !isFolderOpen,
-                        }))
-                      }
-                      className="flex flex-1 items-start gap-3 text-left min-w-0"
-                    >
+                    <div className="flex items-start gap-1.5">
+                      <span
+                        draggable
+                        title="ลากเพื่อจัดลำดับแฟ้มแปลง"
+                        onDragStart={(e) => {
+                          e.stopPropagation();
+                          setDraggedPlotId(plot.id);
+                          e.dataTransfer.setData('text/plain', `reorder-plot:${plot.id}`);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedPlotId(null);
+                          setDragOverFolderId(null);
+                        }}
+                        className="mt-1.5 inline-flex h-8 w-6 shrink-0 cursor-grab items-center justify-center rounded text-stone-400 hover:bg-stone-200/70 hover:text-stone-700 active:cursor-grabbing"
+                      >
+                        <GripVertical className="h-4 w-4" />
+                      </span>
+                      <button
+                        type="button"
+                        aria-expanded={isFolderOpen}
+                        onClick={() =>
+                          setOpenFolderPlots((prev) => ({
+                            ...prev,
+                            [plot.id]: !isFolderOpen,
+                          }))
+                        }
+                        className="flex flex-1 items-start gap-3 text-left min-w-0"
+                      >
                       <div className="mt-0.5 rounded-lg border border-emerald-200 bg-emerald-100 p-2 text-emerald-900 shrink-0">
                         {isFolderOpen ? (
                           <FolderOpen className="h-5 w-5" />
@@ -2212,8 +2589,9 @@ export default function FarmingChecklistsPage() {
                         }
                       >
                         <ChevronRight className="h-5 w-5" />
-                      </motion.span>
-                    </button>
+                        </motion.span>
+                      </button>
+                    </div>
 
                     {linkedPlots.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-[11px]">
@@ -2416,25 +2794,63 @@ export default function FarmingChecklistsPage() {
                   ) : (
                     <>
                       {/* โน้ตที่ลาก/ย้ายเข้ามาเก็บในแฟ้มแปลงนานี้ */}
-                      {quickNotes.filter((n) => n.folderId === plot.id).length > 0 && (
+                      {(() => {
+                        const plotFolderNotes = sortByOrderIds(
+                          quickNotes.filter((n) => n.folderId === plot.id),
+                          noteOrderIds
+                        );
+                        if (plotFolderNotes.length === 0) return null;
+                        return (
                         <div className="space-y-2 rounded-xl border border-amber-200/80 bg-amber-50/40 p-3">
                           <div className="text-[11px] font-bold text-amber-950 flex items-center gap-1.5">
                             <StickyNote className="h-3.5 w-3.5 text-amber-700" />
-                            <span>โน้ตที่ย้ายเข้ามาในแฟ้มนี้ ({quickNotes.filter((n) => n.folderId === plot.id).length})</span>
+                            <span>โน้ตที่ย้ายเข้ามาในแฟ้มนี้ ({plotFolderNotes.length})</span>
                           </div>
-                          {quickNotes
-                            .filter((n) => n.folderId === plot.id)
-                            .map((note) => (
+                          {plotFolderNotes.map((note) => (
                               <div
                                 key={note.id}
                                 draggable={isPlotOwnerOrAdmin}
                                 onDragStart={(e) => {
                                   setDraggedNoteId(note.id);
-                                  e.dataTransfer.setData('text/plain', note.id);
+                                  e.dataTransfer.setData('text/plain', `reorder-note:${note.id}`);
                                 }}
+                                onDragEnd={() => {
+                                  setDraggedNoteId(null);
+                                  setDragOverFolderId(null);
+                                }}
+                                onDragOver={(e) => {
+                                  if (draggedNoteId && draggedNoteId !== note.id) {
+                                    e.preventDefault();
+                                  }
+                                }}
+                                onDrop={(e) => {
+                                  const raw = e.dataTransfer.getData('text/plain');
+                                  const sourceNoteId = raw.startsWith('reorder-note:')
+                                    ? raw.slice('reorder-note:'.length)
+                                    : draggedNoteId;
+                                  if (
+                                    sourceNoteId &&
+                                    sourceNoteId !== note.id &&
+                                    plotFolderNotes.some((n) => n.id === sourceNoteId)
+                                  ) {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setDraggedNoteId(null);
+                                    setDragOverFolderId(null);
+                                    setNoteOrderIds((prev) =>
+                                      reorderIds(prev, plotFolderNotes.map((n) => n.id), sourceNoteId, note.id)
+                                    );
+                                  }
+                                }}
+                                style={
+                                  noteColors[note.id]
+                                    ? { borderLeftWidth: '4px', borderLeftColor: noteColors[note.id] }
+                                    : undefined
+                                }
                                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs"
                               >
                                 <div className="flex min-w-0 flex-1 items-start gap-2">
+                                  {isPlotOwnerOrAdmin && <GripVertical className="mt-0.5 h-4 w-4 shrink-0 cursor-grab text-stone-400" />}
                                   <button
                                     type="button"
                                     onClick={() => isPlotOwnerOrAdmin && void handleToggleQuickNoteDone(note)}
@@ -2449,28 +2865,67 @@ export default function FarmingChecklistsPage() {
                                     {note.note && <div className="text-[11px] text-stone-600">{note.note}</div>}
                                   </div>
                                 </div>
-                                {isPlotOwnerOrAdmin && (
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleMoveQuickNote(note.id, '')}
-                                      className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
-                                    >
-                                      นำออกนอกแฟ้ม
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleDeleteQuickNote(note.id)}
-                                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </button>
+                                {(isPlotOwnerOrAdmin || Boolean(activeActor.memberId)) && (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {isPlotOwnerOrAdmin && (
+                                      <>
+                                        <div className="flex items-center gap-1" role="group" aria-label={`เลือกสีโน้ต ${note.title}`}>
+                                          {NOTE_COLOR_PRESETS.map((c) => (
+                                            <button
+                                              key={c}
+                                              type="button"
+                                              title={`เปลี่ยนสีโน้ตเป็น ${c}`}
+                                              aria-label={`เปลี่ยนสีโน้ตเป็น ${c}`}
+                                              onClick={() => handleChangeNoteColor(note.id, c)}
+                                              style={{ backgroundColor: c }}
+                                              className={`h-4 w-4 rounded-full border transition ${
+                                                noteColors[note.id] === c
+                                                  ? 'scale-110 border-stone-900 ring-1 ring-stone-400'
+                                                  : 'border-white/80 opacity-80 hover:opacity-100'
+                                              }`}
+                                            />
+                                          ))}
+                                        </div>
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleMoveQuickNote(note.id, '')}
+                                          className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
+                                        >
+                                          นำออกนอกแฟ้ม
+                                        </button>
+                                      </>
+                                    )}
+                                    {Boolean(activeActor.memberId) && (
+                                      <button
+                                        type="button"
+                                        title="ส่งแจ้งเตือนโน้ตนี้"
+                                        aria-label={`ส่งแจ้งเตือน ${note.title}`}
+                                        onClick={() => {
+                                          setAlertSubject(`แจ้งเตือน: ${note.title}`);
+                                          setAlertBody(note.note || note.title);
+                                          setAlertModalOpen(true);
+                                        }}
+                                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
+                                      >
+                                        <Bell className="h-3.5 w-3.5 text-amber-600" />
+                                      </button>
+                                    )}
+                                    {isPlotOwnerOrAdmin && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDeleteQuickNote(note.id)}
+                                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
                                   </div>
                                 )}
                               </div>
                             ))}
                         </div>
-                      )}
+                        );
+                      })()}
 
                       {/* แถบความคืบหน้าของแปลงนี้ */}
                       <div className="hidden rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-2">
@@ -2847,6 +3302,21 @@ export default function FarmingChecklistsPage() {
                                         alt={log.title}
                                         className="h-11 w-14 object-cover sm:h-14 sm:w-20"
                                       />
+                                    </button>
+                                  )}
+                                  {Boolean(activeActor.memberId) && (
+                                    <button
+                                      type="button"
+                                      title="ส่งแจ้งเตือนรายการนี้"
+                                      aria-label={`ส่งแจ้งเตือน ${log.title}`}
+                                      onClick={() => {
+                                        setAlertSubject(`แจ้งเตือน: ${log.title}`);
+                                        setAlertBody(log.note || `${plot.name} • ${log.stage} • ${log.date}`);
+                                        setAlertModalOpen(true);
+                                      }}
+                                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
+                                    >
+                                      <Bell className="h-4 w-4 text-amber-600" />
                                     </button>
                                   )}
                                   <DropdownMenu>
