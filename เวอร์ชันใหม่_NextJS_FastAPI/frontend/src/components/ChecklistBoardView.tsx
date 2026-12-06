@@ -44,6 +44,8 @@ interface BoardConnection {
   id: string;
   fromId: string;
   toId: string;
+  fromEdge?: 'left' | 'right';
+  toEdge?: 'left' | 'right';
 }
 
 interface BoardPhotoCard {
@@ -94,6 +96,7 @@ const NOTE_COLOR_PRESETS = ['#15803d', '#d97706', '#0284c7', '#7c3aed', '#db2777
 
 interface WireDragState {
   fromId: string;
+  fromEdge: 'left' | 'right';
   startX: number;
   startY: number;
   currX: number;
@@ -416,11 +419,63 @@ export default function ChecklistBoardView({
       if (wd) {
         wireDragRef.current = null;
         setWireDrag(null);
-        const targetNodeEl = document
-          .elementFromPoint(e.clientX, e.clientY)
-          ?.closest('[data-board-node-id]') as HTMLElement | null;
-        const targetId = targetNodeEl?.dataset.boardNodeId;
+        let targetId: string | undefined;
+        let toEdge: 'left' | 'right' | undefined;
+
+        const elAtPoint = document.elementFromPoint(e.clientX, e.clientY);
+        const portEl = elAtPoint?.closest('[data-board-port]') as HTMLElement | null;
+        if (portEl?.dataset.boardPortNode && portEl.dataset.boardPort) {
+          targetId = portEl.dataset.boardPortNode;
+          toEdge = portEl.dataset.boardPort === 'right' ? 'right' : 'left';
+        } else {
+          const targetNodeEl = elAtPoint?.closest('[data-board-node-id]') as HTMLElement | null;
+          targetId = targetNodeEl?.dataset.boardNodeId;
+        }
+
+        // Fallback proximity check in canvas coordinates (helps when releasing near outer port circle)
+        if ((!targetId || targetId === wd.fromId) && canvasRef.current) {
+          const rect = canvasRef.current.getBoundingClientRect();
+          const dropX = (e.clientX - rect.left) / zoom;
+          const dropY = (e.clientY - rect.top) / zoom;
+          for (const candidate of visibleNodes) {
+            if (candidate.id === wd.fromId) continue;
+            const cPos = resolvedPositions[candidate.id];
+            if (!cPos) continue;
+            const nearLeft = Math.hypot(dropX - cPos.x, dropY - (cPos.y + 44)) <= 26;
+            const nearRight = Math.hypot(dropX - (cPos.x + CARD_WIDTH), dropY - (cPos.y + 44)) <= 26;
+            if (nearLeft) {
+              targetId = candidate.id;
+              toEdge = 'left';
+              break;
+            }
+            if (nearRight) {
+              targetId = candidate.id;
+              toEdge = 'right';
+              break;
+            }
+            if (
+              dropX >= cPos.x - 10 &&
+              dropX <= cPos.x + CARD_WIDTH + 10 &&
+              dropY >= cPos.y - 10 &&
+              dropY <= cPos.y + CARD_HEIGHT_EST + 20
+            ) {
+              targetId = candidate.id;
+              toEdge = Math.abs(dropX - (cPos.x + CARD_WIDTH)) < Math.abs(dropX - cPos.x) ? 'right' : 'left';
+              break;
+            }
+          }
+        }
+
         if (targetId && targetId !== wd.fromId) {
+          if (!toEdge && canvasRef.current) {
+            const rect = canvasRef.current.getBoundingClientRect();
+            const dropX = (e.clientX - rect.left) / zoom;
+            const cPos = resolvedPositions[targetId];
+            if (cPos) {
+              toEdge = Math.abs(dropX - (cPos.x + CARD_WIDTH)) < Math.abs(dropX - cPos.x) ? 'right' : 'left';
+            }
+          }
+          const resolvedToEdge = toEdge ?? 'left';
           const exists = connections.some(
             (c) =>
               (c.fromId === wd.fromId && c.toId === targetId) ||
@@ -429,9 +484,29 @@ export default function ChecklistBoardView({
           if (!exists) {
             setConnections((prev) => [
               ...prev,
-              { id: `LNK-${Date.now()}`, fromId: wd.fromId, toId: targetId },
+              {
+                id: `LNK-${Date.now()}`,
+                fromId: wd.fromId,
+                toId: targetId!,
+                fromEdge: wd.fromEdge,
+                toEdge: resolvedToEdge,
+              },
             ]);
             onNotify('เชื่อมการ์ดเข้าด้วยกันแล้ว');
+          } else {
+            // Update edge orientation on existing connection when user re-wires ports
+            setConnections((prev) =>
+              prev.map((c) => {
+                if (c.fromId === wd.fromId && c.toId === targetId) {
+                  return { ...c, fromEdge: wd.fromEdge, toEdge: resolvedToEdge };
+                }
+                if (c.fromId === targetId && c.toId === wd.fromId) {
+                  return { ...c, fromEdge: resolvedToEdge, toEdge: wd.fromEdge };
+                }
+                return c;
+              })
+            );
+            onNotify('ปรับจุดเชื่อมสายใหม่แล้ว');
           }
         }
         return;
@@ -757,13 +832,30 @@ export default function ChecklistBoardView({
                 const p2 = resolvedPositions[conn.toId];
                 if (!p1 || !p2) return null;
                 const goRight = p2.x >= p1.x;
-                const x1 = goRight ? p1.x + CARD_WIDTH : p1.x;
+                const fromEdge = conn.fromEdge ?? (goRight ? 'right' : 'left');
+                const toEdge = conn.toEdge ?? (goRight ? 'left' : 'right');
+                const x1 = fromEdge === 'right' ? p1.x + CARD_WIDTH : p1.x;
                 const y1 = p1.y + 44;
-                const x2 = goRight ? p2.x : p2.x + CARD_WIDTH;
+                const x2 = toEdge === 'right' ? p2.x + CARD_WIDTH : p2.x;
                 const y2 = p2.y + 44;
-                const mx = (x1 + x2) / 2;
+
+                let cx1 = (x1 + x2) / 2;
+                let cx2 = (x1 + x2) / 2;
+                let mx = (x1 + x2) / 2;
                 const my = (y1 + y2) / 2;
-                const pathD = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+
+                if (fromEdge === toEdge) {
+                  const dir = fromEdge === 'right' ? 1 : -1;
+                  const curveOut = Math.max(64, Math.min(120, Math.abs(y2 - y1) * 0.45 + 48));
+                  cx1 = x1 + dir * curveOut;
+                  cx2 = x2 + dir * curveOut;
+                  mx = (x1 + 3 * cx1 + 3 * cx2 + x2) / 8;
+                } else {
+                  const span = Math.max(48, Math.abs(x2 - x1) * 0.45);
+                  cx1 = x1 + (fromEdge === 'right' ? span : -span);
+                  cx2 = x2 + (toEdge === 'right' ? span : -span);
+                }
+                const pathD = `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`;
                 return (
                   <g key={conn.id} className="pointer-events-auto cursor-pointer" onClick={() => setConnections((prev) => prev.filter((c) => c.id !== conn.id))}>
                     <path d={pathD} fill="none" stroke="transparent" strokeWidth={14} />
@@ -826,6 +918,7 @@ export default function ChecklistBoardView({
                 const startY = pos.y + 44;
                 const next: WireDragState = {
                   fromId: node.id,
+                  fromEdge: edge,
                   startX,
                   startY,
                   currX: startX,
@@ -856,17 +949,21 @@ export default function ChecklistBoardView({
                   {/* จุดลากเชื่อมสายด้านซ้ายและขวา */}
                   <button
                     type="button"
+                    data-board-port="left"
+                    data-board-port-node={node.id}
                     aria-label="ลากเพื่อเชื่อมการ์ด (ซ้าย)"
-                    title="ลากเพื่อเชื่อมการ์ด"
+                    title="ลากหรือปล่อยสายเชื่อมฝั่งซ้าย"
                     onPointerDown={startWireDrag('left')}
-                    className="absolute -left-2 top-[44px] z-20 h-3.5 w-3.5 -translate-y-1/2 rounded-full border-2 border-emerald-700 bg-white opacity-75 shadow-xs transition-transform hover:scale-125 hover:bg-emerald-100 group-hover:opacity-100 cursor-crosshair dark:bg-stone-900"
+                    className="absolute -left-2.5 top-[44px] z-20 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-emerald-700 bg-white opacity-80 shadow-xs transition-transform hover:scale-125 hover:bg-emerald-100 group-hover:opacity-100 cursor-crosshair dark:bg-stone-900"
                   />
                   <button
                     type="button"
+                    data-board-port="right"
+                    data-board-port-node={node.id}
                     aria-label="ลากเพื่อเชื่อมการ์ด (ขวา)"
-                    title="ลากเพื่อเชื่อมการ์ด"
+                    title="ลากหรือปล่อยสายเชื่อมฝั่งขวา"
                     onPointerDown={startWireDrag('right')}
-                    className="absolute -right-2 top-[44px] z-20 h-3.5 w-3.5 -translate-y-1/2 rounded-full border-2 border-emerald-700 bg-white opacity-75 shadow-xs transition-transform hover:scale-125 hover:bg-emerald-100 group-hover:opacity-100 cursor-crosshair dark:bg-stone-900"
+                    className="absolute -right-2.5 top-[44px] z-20 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-emerald-700 bg-white opacity-80 shadow-xs transition-transform hover:scale-125 hover:bg-emerald-100 group-hover:opacity-100 cursor-crosshair dark:bg-stone-900"
                   />
 
                   {/* หัวการ์ด (จับลากได้) */}

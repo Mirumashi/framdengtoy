@@ -84,7 +84,33 @@ interface ScheduledAlert {
   body: string;
   withEmail: boolean;
   toEmail?: string;
+  repeatDaily?: boolean;
+  enabled?: boolean;
   lastFiredSlot?: string;
+}
+
+function playReminderChime(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.setValueAtTime(880, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.36);
+  } catch {
+    // ignore audio autoplay restrictions
+  }
 }
 
 const SCHEDULED_ALERTS_STORAGE_KEY = 'thunglom_scheduled_alerts_v1';
@@ -331,6 +357,12 @@ export default function FarmingChecklistsPage() {
   const [alertWindowStart, setAlertWindowStart] = useState<string>('14:00');
   const [alertWindowEnd, setAlertWindowEnd] = useState<string>('16:00');
   const [alertIntervalMins, setAlertIntervalMins] = useState<number>(30);
+  const [alertRepeatDaily, setAlertRepeatDaily] = useState<boolean>(true);
+  const [activeReminderToast, setActiveReminderToast] = useState<{
+    subject: string;
+    body: string;
+    timeLabel: string;
+  } | null>(null);
   const [scheduledAlerts, setScheduledAlerts] = useState<ScheduledAlert[]>([]);
   const scheduledAlertsHydratedRef = useRef<boolean>(false);
 
@@ -606,7 +638,9 @@ export default function FarmingChecklistsPage() {
       const slot = `${today}-${hhmm}`;
 
       const dueItems = scheduledAlerts.filter((item) => {
+        if (item.enabled === false) return false;
         if (item.lastFiredSlot === slot) return false;
+        if (item.repeatDaily === false && item.lastFiredSlot?.startsWith(today)) return false;
         if (item.mode === 'ONCE') {
           return hhmm === item.time;
         }
@@ -631,6 +665,12 @@ export default function FarmingChecklistsPage() {
 
       for (const item of dueItems) {
         const bodyText = item.body || 'แจ้งเตือนรายการบันทึกการทำนา';
+        playReminderChime();
+        setActiveReminderToast({
+          subject: item.subject,
+          body: bodyText,
+          timeLabel: `${hhmm} น.`,
+        });
         void triggerDeviceNotification(item.subject, bodyText);
         setStatusBanner(`ถึงเวลาแจ้งเตือน (${hhmm} น.): ${item.subject}`);
         if (item.withEmail) {
@@ -650,6 +690,14 @@ export default function FarmingChecklistsPage() {
     const timer = window.setInterval(checkScheduledAlerts, 20_000);
     return () => window.clearInterval(timer);
   }, [scheduledAlerts, activeActor, setStatusBanner]);
+
+  const handleToggleScheduledAlert = (alertId: string) => {
+    setScheduledAlerts((prev) =>
+      prev.map((item) =>
+        item.id === alertId ? { ...item, enabled: item.enabled === false } : item
+      )
+    );
+  };
 
   const handleDeleteScheduledAlert = (alertId: string) => {
     setScheduledAlerts((prev) => prev.filter((item) => item.id !== alertId));
@@ -686,6 +734,8 @@ export default function FarmingChecklistsPage() {
           body: alertBody.trim(),
           withEmail,
           toEmail: alertEmailTo.trim() || undefined,
+          repeatDaily: alertRepeatDaily,
+          enabled: true,
         };
         setScheduledAlerts((prev) => [newScheduled, ...prev]);
         setStatusBanner(
@@ -4461,6 +4511,59 @@ export default function FarmingChecklistsPage() {
               </button>
             </div>
             <form onSubmit={(e) => void handleSendAlertSubmit(e, false)} className="space-y-3 text-xs">
+              {/* ทางลัดตั้งเวลา 1 คลิก */}
+              <div className="space-y-1.5">
+                <FieldLabel>เลือกแบบเร็ว (1 คลิก)</FieldLabel>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAlertScheduleMode('ONCE');
+                      setAlertTime('12:00');
+                    }}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                      alertScheduleMode === 'ONCE' && alertTime === '12:00'
+                        ? 'border-emerald-700 bg-emerald-50 text-emerald-900'
+                        : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                    }`}
+                  >
+                    🕛 เที่ยง (12:00)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAlertScheduleMode('WINDOW');
+                      setAlertWindowStart('14:00');
+                      setAlertWindowEnd('16:00');
+                      setAlertIntervalMins(30);
+                    }}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                      alertScheduleMode === 'WINDOW' &&
+                      alertWindowStart === '14:00' &&
+                      alertWindowEnd === '16:00'
+                        ? 'border-emerald-700 bg-emerald-50 text-emerald-900'
+                        : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                    }`}
+                  >
+                    🕑 บ่าย 2–4 โมง (14:00–16:00)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAlertScheduleMode('ONCE');
+                      setAlertTime('07:30');
+                    }}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                      alertScheduleMode === 'ONCE' && alertTime === '07:30'
+                        ? 'border-emerald-700 bg-emerald-50 text-emerald-900'
+                        : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                    }`}
+                  >
+                    🌅 เช้า (07:30)
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <FieldLabel>รูปแบบการส่ง</FieldLabel>
                 <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-stone-100 p-1">
@@ -4587,6 +4690,18 @@ export default function FarmingChecklistsPage() {
                 </div>
               )}
 
+              {alertScheduleMode !== 'NOW' && (
+                <label className="flex items-center gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs text-stone-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={alertRepeatDaily}
+                    onChange={(e) => setAlertRepeatDaily(e.target.checked)}
+                    className="h-4 w-4 accent-emerald-800"
+                  />
+                  <span className="font-medium">เตือนซ้ำทุกวันตามเวลานี้ (ไม่ติ๊ก = เตือนเฉพาะวันนี้)</span>
+                </label>
+              )}
+
               <div>
                 <FieldLabel>หัวข้อแจ้งเตือน *</FieldLabel>
                 <Input
@@ -4613,7 +4728,27 @@ export default function FarmingChecklistsPage() {
                   placeholder="name@example.com"
                 />
               </div>
-              <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <div className="flex flex-wrap justify-between items-center gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    playReminderChime();
+                    setActiveReminderToast({
+                      subject: alertSubject || 'ทดสอบแจ้งเตือนงานทำนา',
+                      body: alertBody || 'เสียงและหน้าต่างแจ้งเตือนทำงานปกติแล้ว',
+                      timeLabel: 'ทดสอบทันที',
+                    });
+                    void triggerDeviceNotification(
+                      alertSubject || 'ทดสอบแจ้งเตือนงานทำนา',
+                      alertBody || 'เสียงและหน้าต่างแจ้งเตือนทำงานปกติแล้ว'
+                    );
+                  }}
+                  className="text-xs"
+                >
+                  ทดสอบเสียง/เด้ง
+                </Button>
+                <div className="flex flex-wrap justify-end gap-2">
                 <Button type="button" variant="outline" onClick={() => setAlertModalOpen(false)}>
                   ปิด
                 </Button>
@@ -4635,6 +4770,7 @@ export default function FarmingChecklistsPage() {
                       : 'บันทึกตั้งเวลา (เมล + จอ)'}
                   </span>
                 </Button>
+                </div>
               </div>
             </form>
 
@@ -4668,6 +4804,17 @@ export default function FarmingChecklistsPage() {
                       </div>
                       <button
                         type="button"
+                        onClick={() => handleToggleScheduledAlert(item.id)}
+                        className={`shrink-0 rounded-lg border px-2 py-1 text-[10px] font-bold ${
+                          item.enabled === false
+                            ? 'border-stone-300 bg-white text-stone-500'
+                            : 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                        }`}
+                      >
+                        {item.enabled === false ? 'พักอยู่' : 'เปิด'}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleDeleteScheduledAlert(item.id)}
                         title="ลบรายการตั้งเวลานี้"
                         aria-label={`ลบรายการตั้งเวลา ${item.subject}`}
@@ -4681,6 +4828,30 @@ export default function FarmingChecklistsPage() {
               )}
             </div>
           </div>
+        </div>
+      )}
+      {activeReminderToast && (
+        <div
+          role="alert"
+          className="fixed bottom-4 right-4 z-[1400] w-full max-w-sm rounded-2xl border-2 border-emerald-700 bg-white p-4 shadow-2xl"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2 text-emerald-900">
+              <Bell className="h-4 w-4 shrink-0 text-amber-600" />
+              <span className="font-heading text-xs font-bold">
+                แจ้งเตือนงานทำนา • {activeReminderToast.timeLabel}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveReminderToast(null)}
+              className="rounded p-0.5 text-stone-500 hover:bg-stone-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="mt-1.5 text-sm font-bold text-stone-950">{activeReminderToast.subject}</div>
+          <p className="mt-0.5 text-xs text-stone-700">{activeReminderToast.body}</p>
         </div>
       )}
     </AppShell>
