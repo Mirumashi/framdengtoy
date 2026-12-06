@@ -3376,6 +3376,14 @@ export default function FarmingChecklistsPage() {
                             {plot.ownerName} · <strong className="text-emerald-900">{varietyLabel}</strong>
                             <span className="sm:hidden"> · {visibilityMeta.shortLabel}</span>
                             <span className="hidden sm:inline"> · {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.</span>
+                            {(plot.createdAt || plot.startDate || plot.approvedAt) && (
+                              <span className="block sm:inline text-[11px] text-stone-600">
+                                <span className="hidden sm:inline"> · </span>
+                                {plot.createdAt
+                                  ? `สร้างเมื่อ ${formatThaiDateTime(plot.createdAt)}`
+                                  : `เริ่มปลูก/สร้าง ${plot.startDate || formatThaiDateTime(plot.approvedAt)}`}
+                              </span>
+                            )}
                           </span>
                         </div>
                       </div>

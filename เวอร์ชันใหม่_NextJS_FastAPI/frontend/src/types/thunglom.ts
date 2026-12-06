@@ -171,6 +171,7 @@ export interface FarmPlot {
   fillOpacity?: number;
   riceVariety: 'RD43' | 'KDML105' | 'RD6' | 'RD79' | 'RICEBERRY' | string;
   startDate?: string;
+  createdAt?: string;
   points: LatLngTuple[];
   areaSqm: number;
   decimalRai: number;

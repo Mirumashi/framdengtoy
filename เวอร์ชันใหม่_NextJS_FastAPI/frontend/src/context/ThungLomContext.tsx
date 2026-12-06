@@ -1063,8 +1063,13 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    setPlots((prev) => [...prev, result.data]);
-    setSelectedPlotId(result.data.id);
+    const createdPlot: FarmPlot = {
+      ...result.data,
+      startDate: result.data.startDate || new Date().toISOString().slice(0, 10),
+      createdAt: result.data.createdAt || new Date().toISOString(),
+    };
+    setPlots((prev) => [...prev, createdPlot]);
+    setSelectedPlotId(createdPlot.id);
     setStatusBanner(
       `เพิ่มแปลงเพาะปลูก "${result.data.name}" สำเร็จ (${
         result.syncedWithBackend ? 'ซิงค์กับฐานข้อมูลแล้ว' : 'บันทึกในสถานะเครื่องลูกข่าย'
@@ -1109,8 +1114,13 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    setPlots((prev) => [...prev, result.data]);
-    setSelectedPlotId(result.data.id);
+    const createdPlot: FarmPlot = {
+      ...result.data,
+      startDate: result.data.startDate || new Date().toISOString().slice(0, 10),
+      createdAt: result.data.createdAt || new Date().toISOString(),
+    };
+    setPlots((prev) => [...prev, createdPlot]);
+    setSelectedPlotId(createdPlot.id);
     setStatusBanner(
       `บันทึกแปลงนาใหม่ "${result.data.name}" (${area.rai} ไร่ ${area.ngan} งาน ${area.wah} ตร.ว. • ${points.length} หมุด) สำเร็จ`
     );
