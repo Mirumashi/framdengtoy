@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Camera,
@@ -341,6 +341,25 @@ export default function ChecklistBoardView({
     [visibleNodes]
   );
 
+  const canManageBoardNode = useCallback(
+    (node: BoardNode) => {
+      if (activeActor.role === 'PUBLIC' || !activeActor.memberId) return false;
+      if (['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role)) return true;
+      if (node.kind === 'PHOTO') return true;
+      return node.ownerMemberId === activeActor.memberId;
+    },
+    [activeActor.role, activeActor.memberId]
+  );
+
+  const canEditNoteColor = useCallback(
+    (node: BoardNode) => {
+      if (activeActor.role === 'PUBLIC' || !activeActor.memberId) return false;
+      if (activeActor.role === 'ADMIN') return true;
+      return node.ownerMemberId === activeActor.memberId;
+    },
+    [activeActor.role, activeActor.memberId]
+  );
+
   // คำนวณตำแหน่งเริ่มต้นอัตโนมัติสำหรับการ์ดใหม่ที่ยังไม่มีพิกัด
   const resolvedPositions = useMemo(() => {
     const map: Record<string, CardPosition> = { ...positions };
@@ -467,6 +486,12 @@ export default function ChecklistBoardView({
         }
 
         if (targetId && targetId !== wd.fromId) {
+          const fromNode = visibleNodes.find((n) => n.id === wd.fromId);
+          const targetNode = visibleNodes.find((n) => n.id === targetId);
+          if (!fromNode || !targetNode || !canManageBoardNode(fromNode) || !canManageBoardNode(targetNode)) {
+            onNotify('เชื่อมโยงได้เฉพาะการ์ดที่มีสิทธิ์จัดการ (การ์ดของตนเอง)');
+            return;
+          }
           if (!toEdge && canvasRef.current) {
             const rect = canvasRef.current.getBoundingClientRect();
             const dropX = (e.clientX - rect.left) / zoom;
@@ -557,6 +582,11 @@ export default function ChecklistBoardView({
   }, [zoom, visibleNodes, resolvedPositions, onMoveQuickNote, connections, onNotify]);
 
   const handleLinkClick = (nodeId: string) => {
+    const clickedNode = visibleNodes.find((n) => n.id === nodeId);
+    if (!clickedNode || !canManageBoardNode(clickedNode)) {
+      onNotify('เชื่อมโยงได้เฉพาะการ์ดที่มีสิทธิ์จัดการ (การ์ดของตนเอง)');
+      return;
+    }
     if (!linkingFromId) {
       setLinkingFromId(nodeId);
       onNotify('เลือกการ์ดปลายทางที่ต้องการโยงเส้นเชื่อม');
@@ -898,12 +928,15 @@ export default function ChecklistBoardView({
                       (n) => (n.kind === 'NOTE' || n.kind === 'LOG') && n.folderId === rawFolderId
                     )
                   : [];
+              const canConnectThis = canManageBoardNode(node);
               const canRemind =
-                node.kind === 'NOTE' ||
-                node.kind === 'LOG' ||
-                node.kind === 'CUSTOM_FOLDER' ||
-                node.kind === 'PLOT_FOLDER';
+                canConnectThis &&
+                (node.kind === 'NOTE' ||
+                  node.kind === 'LOG' ||
+                  node.kind === 'CUSTOM_FOLDER' ||
+                  node.kind === 'PLOT_FOLDER');
               const startWireDrag = (edge: 'left' | 'right') => (e: React.PointerEvent) => {
+                if (!canConnectThis) return;
                 e.stopPropagation();
                 e.preventDefault();
                 const startX = edge === 'right' ? pos.x + CARD_WIDTH : pos.x;
@@ -938,25 +971,29 @@ export default function ChecklistBoardView({
                       : 'border-stone-200 dark:border-stone-700 hover:shadow-md'
                   }`}
                 >
-                  {/* จุดลากเชื่อมสายด้านซ้ายและขวา */}
-                  <button
-                    type="button"
-                    data-board-port="left"
-                    data-board-port-node={node.id}
-                    aria-label="ลากเพื่อเชื่อมการ์ด (ซ้าย)"
-                    title="ลากหรือปล่อยสายเชื่อมฝั่งซ้าย"
-                    onPointerDown={startWireDrag('left')}
-                    className="absolute -left-2.5 top-[44px] z-20 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-emerald-700 bg-white opacity-80 shadow-xs transition-transform hover:scale-125 hover:bg-emerald-100 group-hover:opacity-100 cursor-crosshair dark:bg-stone-900"
-                  />
-                  <button
-                    type="button"
-                    data-board-port="right"
-                    data-board-port-node={node.id}
-                    aria-label="ลากเพื่อเชื่อมการ์ด (ขวา)"
-                    title="ลากหรือปล่อยสายเชื่อมฝั่งขวา"
-                    onPointerDown={startWireDrag('right')}
-                    className="absolute -right-2.5 top-[44px] z-20 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-emerald-700 bg-white opacity-80 shadow-xs transition-transform hover:scale-125 hover:bg-emerald-100 group-hover:opacity-100 cursor-crosshair dark:bg-stone-900"
-                  />
+                  {/* จุดลากเชื่อมสายด้านซ้ายและขวา (แสดงเฉพาะการ์ดที่มีสิทธิ์เชื่อมตามบทบาท) */}
+                  {canConnectThis && (
+                    <>
+                      <button
+                        type="button"
+                        data-board-port="left"
+                        data-board-port-node={node.id}
+                        aria-label="ลากเพื่อเชื่อมการ์ด (ซ้าย)"
+                        title="ลากหรือปล่อยสายเชื่อมฝั่งซ้าย"
+                        onPointerDown={startWireDrag('left')}
+                        className="absolute -left-2.5 top-[44px] z-20 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-emerald-700 bg-white opacity-80 shadow-xs transition-transform hover:scale-125 hover:bg-emerald-100 group-hover:opacity-100 cursor-crosshair dark:bg-stone-900"
+                      />
+                      <button
+                        type="button"
+                        data-board-port="right"
+                        data-board-port-node={node.id}
+                        aria-label="ลากเพื่อเชื่อมการ์ด (ขวา)"
+                        title="ลากหรือปล่อยสายเชื่อมฝั่งขวา"
+                        onPointerDown={startWireDrag('right')}
+                        className="absolute -right-2.5 top-[44px] z-20 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-emerald-700 bg-white opacity-80 shadow-xs transition-transform hover:scale-125 hover:bg-emerald-100 group-hover:opacity-100 cursor-crosshair dark:bg-stone-900"
+                      />
+                    </>
+                  )}
 
                   {/* หัวการ์ด (จับลากได้) */}
                   <div
@@ -1033,19 +1070,21 @@ export default function ChecklistBoardView({
                           <Bell className="h-3.5 w-3.5" />
                         </button>
                       )}
-                      <button
-                        type="button"
-                        title="โยงเส้นเชื่อมกับการ์ดอื่น"
-                        onClick={() => handleLinkClick(node.id)}
-                        className={`inline-flex h-7 w-7 items-center justify-center rounded-md border text-xs ${
-                          isLinkingThis
-                            ? 'border-amber-500 bg-amber-100 text-amber-900'
-                            : 'border-stone-200 bg-stone-50 text-stone-600 hover:bg-emerald-50 hover:text-emerald-900'
-                        }`}
-                      >
-                        <Link2 className="h-3.5 w-3.5" />
-                      </button>
-                      {node.kind === 'PHOTO' && node.rawPhoto && (
+                      {canConnectThis && (
+                        <button
+                          type="button"
+                          title="โยงเส้นเชื่อมกับการ์ดอื่น"
+                          onClick={() => handleLinkClick(node.id)}
+                          className={`inline-flex h-7 w-7 items-center justify-center rounded-md border text-xs ${
+                            isLinkingThis
+                              ? 'border-amber-500 bg-amber-100 text-amber-900'
+                              : 'border-stone-200 bg-stone-50 text-stone-600 hover:bg-emerald-50 hover:text-emerald-900'
+                          }`}
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {node.kind === 'PHOTO' && node.rawPhoto && canConnectThis && (
                         <button
                           type="button"
                           title="ลบรูป"
@@ -1142,7 +1181,7 @@ export default function ChecklistBoardView({
                     </div>
                   )}
 
-                  {node.kind === 'NOTE' && node.rawNote && (
+                  {node.kind === 'NOTE' && node.rawNote && canEditNoteColor(node) && (
                     <div className="mt-1.5 flex items-center gap-1.5">
                       {NOTE_COLOR_PRESETS.map((presetColor) => {
                         const isSelected = node.color.toLowerCase() === presetColor.toLowerCase();
