@@ -93,6 +93,7 @@ interface ScheduledAlert {
   repeatDaily?: boolean;
   enabled?: boolean;
   lastFiredSlot?: string;
+  createdAt?: string;
 }
 
 function playReminderChime(): void {
@@ -120,6 +121,18 @@ function playReminderChime(): void {
 }
 
 const SCHEDULED_ALERTS_STORAGE_KEY = 'thunglom_scheduled_alerts_v1';
+
+function formatThaiDateTime(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 16).replace('T', ' ');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear() + 543;
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${min} น.`;
+}
 
 function parseHHMMToMins(hhmm: string): number | null {
   const parts = hhmm.split(':');
@@ -916,6 +929,7 @@ export default function FarmingChecklistsPage() {
           dateEnd: alertDateMode === 'DATE_RANGE' ? alertDateEnd : undefined,
           repeatDaily: alertDateMode === 'EVERY_DAY',
           enabled: true,
+          createdAt: new Date().toISOString(),
         };
         setScheduledAlerts((prev) => [newScheduled, ...prev]);
         setStatusBanner(
@@ -1496,6 +1510,7 @@ export default function FarmingChecklistsPage() {
       dateEnd: hasRange ? endDate : undefined,
       repeatDaily: false,
       enabled: true,
+      createdAt: new Date().toISOString(),
     };
     setScheduledAlerts((prev) => [newScheduled, ...prev]);
   };
@@ -2270,6 +2285,12 @@ export default function FarmingChecklistsPage() {
                                 {note.note && <div className="text-[11px] text-stone-600">{note.note}</div>}
                                 <div className="mt-0.5 text-[10px] text-stone-500">
                                   {note.ownerName} • {HISTORY_VISIBILITY_META[note.visibilityMode].shortLabel}
+                                  {note.createdAt && (
+                                    <span> • สร้างเมื่อ {formatThaiDateTime(note.createdAt)}</span>
+                                  )}
+                                  {note.updatedAt && note.updatedAt !== note.createdAt && (
+                                    <span> • แก้ไข {formatThaiDateTime(note.updatedAt)}</span>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -2494,6 +2515,7 @@ export default function FarmingChecklistsPage() {
                           </h3>
                           <p className="truncate text-xs text-stone-600">
                             {folder.ownerName} • {HISTORY_VISIBILITY_META[folder.visibilityMode].shortLabel}
+                            {folder.createdAt ? ` · สร้างเมื่อ ${formatThaiDateTime(folder.createdAt)}` : ''}
                             {folder.description ? ` · ${folder.description}` : ''}
                           </p>
                         </div>
@@ -2879,6 +2901,12 @@ export default function FarmingChecklistsPage() {
                                 {note.note && <div className="text-[11px] text-stone-600">{note.note}</div>}
                                 <div className="mt-0.5 text-[10px] text-stone-500">
                                   {note.ownerName} • {HISTORY_VISIBILITY_META[note.visibilityMode].shortLabel}
+                                  {note.createdAt && (
+                                    <span> • สร้างเมื่อ {formatThaiDateTime(note.createdAt)}</span>
+                                  )}
+                                  {note.updatedAt && note.updatedAt !== note.createdAt && (
+                                    <span> • แก้ไข {formatThaiDateTime(note.updatedAt)}</span>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -4327,6 +4355,11 @@ export default function FarmingChecklistsPage() {
                         </div>
                         <div className="text-stone-700">
                           จาก <strong>{req.senderName}</strong> · แปลง {req.plotName} ({req.stage})
+                          {req.createdAt && (
+                            <span className="block text-[11px] text-stone-500">
+                              ส่งมาเมื่อ: {formatThaiDateTime(req.createdAt)}
+                            </span>
+                          )}
                         </div>
                         {req.status === 'ACCEPTED' ? (
                           <div className="rounded-lg border border-stone-200 bg-white p-2 text-stone-800 space-y-1">
@@ -5497,6 +5530,13 @@ export default function FarmingChecklistsPage() {
                           )}
                         </div>
                         <p className="mt-1 truncate font-medium text-stone-900">{item.subject}</p>
+                        {(item.createdAt || item.lastFiredSlot) && (
+                          <p className="mt-0.5 text-[10px] text-stone-500">
+                            {item.createdAt ? `ตั้งเตือนเมื่อ ${formatThaiDateTime(item.createdAt)}` : ''}
+                            {item.createdAt && item.lastFiredSlot ? ' • ' : ''}
+                            {item.lastFiredSlot ? `แจ้งเตือนล่าสุด ${item.lastFiredSlot}` : ''}
+                          </p>
+                        )}
                       </div>
                       <button
                         type="button"

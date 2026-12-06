@@ -237,6 +237,8 @@ export interface CalendarScheduledAlert {
   dateStart?: string;
   dateEnd?: string;
   enabled?: boolean;
+  createdAt?: string;
+  lastFiredSlot?: string;
 }
 
 export interface ChecklistCalendarViewProps {
@@ -1256,6 +1258,13 @@ export default function ChecklistCalendarView({
                             ช่วงแจ้งเตือน: {startIso} → {endIso}
                           </div>
                         )}
+                        {(al.createdAt || al.lastFiredSlot) && (
+                          <div className="text-[10px] text-stone-500">
+                            {al.createdAt ? `ตั้งเมื่อ ${al.createdAt.slice(0, 16).replace('T', ' ')}` : ''}
+                            {al.createdAt && al.lastFiredSlot ? ' • ' : ''}
+                            {al.lastFiredSlot ? `แจ้งล่าสุด ${al.lastFiredSlot}` : ''}
+                          </div>
+                        )}
                         <div className="flex flex-wrap items-center gap-2 pt-0.5">
                           <button
                             type="button"
@@ -1384,7 +1393,8 @@ export default function ChecklistCalendarView({
                           </span>
                         </div>
                         <div className="text-[11px] text-stone-600">
-                          ระยะ: {log.stage}
+                          ระยะ: {log.stage} • บันทึกวันที่ {start}
+                          {isMultiDay ? ` → ${end}` : ''}
                         </div>
                         {isMultiDay && (
                           <div className="text-[11px] font-semibold text-emerald-800">
