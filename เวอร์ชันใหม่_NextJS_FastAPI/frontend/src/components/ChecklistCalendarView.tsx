@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   Bell,
   Calendar as CalendarIcon,
+  CalendarPlus,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +16,7 @@ import {
   CloudLightning,
   CloudRain,
   CloudSun,
+  Download,
   Droplets,
   Plus,
   RefreshCw,
@@ -250,12 +252,112 @@ export interface ChecklistCalendarViewProps {
     plotId: string;
     stage: string;
     date: string;
+    endDate?: string;
     title: string;
     note: string;
     done: boolean;
     isPublic: boolean;
+    alert?: { enabled: boolean; time: string };
   }) => Promise<unknown> | void;
   onNotify: (msg: string) => void;
+}
+
+function addOneDayIso(iso: string): string {
+  const d = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  d.setDate(d.getDate() + 1);
+  return toIsoDateLocal(d);
+}
+
+function escapeIcsText(text: string): string {
+  return text
+    .replace(/\\/g, '\\\\')
+    .replace(/\n/g, '\\n')
+    .replace(/,/g, '\\,')
+    .replace(/;/g, '\\;');
+}
+
+function downloadIcsEvents(
+  events: Array<{
+    uid: string;
+    title: string;
+    description?: string;
+    startIso: string;
+    endIso?: string;
+    time?: string;
+  }>,
+  filename = 'thunglom-calendar.ics'
+) {
+  if (typeof window === 'undefined' || events.length === 0) return;
+  const nowStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//ThungLom Rice Seed GIS//Calendar Sync//TH',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+  ];
+  events.forEach((ev) => {
+    const startCompact = ev.startIso.replace(/-/g, '');
+    const endCompact = (ev.endIso && ev.endIso >= ev.startIso ? addOneDayIso(ev.endIso) : addOneDayIso(ev.startIso)).replace(/-/g, '');
+    lines.push('BEGIN:VEVENT');
+    lines.push(`UID:${ev.uid}@thunglom.local`);
+    lines.push(`DTSTAMP:${nowStamp}`);
+    if (ev.time && /^\d{2}:\d{2}$/.test(ev.time)) {
+      const hhmm = ev.time.replace(':', '') + '00';
+      const endHour = String((Number(ev.time.slice(0, 2)) + 1) % 24).padStart(2, '0');
+      const endHhmm = `${endHour}${ev.time.slice(3, 5)}00`;
+      lines.push(`DTSTART:${startCompact}T${hhmm}`);
+      lines.push(`DTEND:${(ev.endIso && ev.endIso >= ev.startIso ? ev.endIso : ev.startIso).replace(/-/g, '')}T${endHhmm}`);
+    } else {
+      lines.push(`DTSTART;VALUE=DATE:${startCompact}`);
+      lines.push(`DTEND;VALUE=DATE:${endCompact}`);
+    }
+    lines.push(`SUMMARY:${escapeIcsText(ev.title)}`);
+    if (ev.description) {
+      lines.push(`DESCRIPTION:${escapeIcsText(ev.description)}`);
+    }
+    lines.push('BEGIN:VALARM');
+    lines.push('TRIGGER:-PT15M');
+    lines.push('ACTION:DISPLAY');
+    lines.push(`DESCRIPTION:${escapeIcsText(ev.title)}`);
+    lines.push('END:VALARM');
+    lines.push('END:VEVENT');
+  });
+  lines.push('END:VCALENDAR');
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function buildGoogleCalendarUrl(
+  title: string,
+  startIso: string,
+  endIso?: string,
+  details?: string,
+  time?: string
+): string {
+  const s = startIso.replace(/-/g, '');
+  const e = (endIso && endIso >= startIso ? addOneDayIso(endIso) : addOneDayIso(startIso)).replace(/-/g, '');
+  const dates =
+    time && /^\d{2}:\d{2}$/.test(time)
+      ? `${s}T${time.replace(':', '')}00/${(endIso && endIso >= startIso ? endIso : startIso).replace(/-/g, '')}T${String(
+          (Number(time.slice(0, 2)) + 1) % 24
+        ).padStart(2, '0')}${time.slice(3, 5)}00`
+      : `${s}/${e}`;
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: title,
+    dates,
+    details: details || 'กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9',
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
 type CalendarScopeFilter = 'ALL' | 'MINE' | 'GROUP';
@@ -307,10 +409,13 @@ export default function ChecklistCalendarView({
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
   const [addPlotId, setAddPlotId] = useState<string>('');
   const [addStage, setAddStage] = useState<string>('ระยะแตกกอ');
+  const [addEndDate, setAddEndDate] = useState<string>('');
   const [addTitle, setAddTitle] = useState<string>('');
   const [addNote, setAddNote] = useState<string>('');
   const [addDone, setAddDone] = useState<boolean>(false);
   const [addIsPublic, setAddIsPublic] = useState<boolean>(true);
+  const [addEnableAlert, setAddEnableAlert] = useState<boolean>(false);
+  const [addAlertTime, setAddAlertTime] = useState<string>('08:00');
 
   const plotById = useMemo(() => {
     const map = new Map<string, FarmPlot>();
@@ -640,13 +745,17 @@ export default function ChecklistCalendarView({
       plotId: addPlotId,
       stage: addStage,
       date: selectedDate,
+      endDate: addEndDate && addEndDate > selectedDate ? addEndDate : undefined,
       title: addTitle.trim(),
       note: addNote.trim(),
       done: addDone,
       isPublic: addIsPublic,
+      alert: addEnableAlert ? { enabled: true, time: addAlertTime } : undefined,
     });
     setAddTitle('');
     setAddNote('');
+    setAddEndDate('');
+    setAddEnableAlert(false);
     setAddDone(false);
     setShowAddModal(false);
   };
@@ -793,6 +902,42 @@ export default function ChecklistCalendarView({
             >
               <CloudRain className={`h-4 w-4 ${showWeatherLayer ? 'text-white' : 'text-stone-500'}`} />
               <span>แสดงฝนตก-ฝนแล้งบนปฏิทิน</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const events = [
+                  ...scopedLogs.map(({ log, plot }) => ({
+                    uid: `log-${log.id}`,
+                    title: `${log.title} (${plot.name})`,
+                    description: `${log.stage}${log.note ? ` — ${log.note}` : ''}`,
+                    startIso: (log.date || '').slice(0, 10),
+                    endIso: logEndDates?.[log.id],
+                  })),
+                  ...scheduledAlerts
+                    .filter((a) => a.enabled !== false && (a.date || a.dateStart))
+                    .map((a) => ({
+                      uid: `alert-${a.id}`,
+                      title: `🔔 ${a.subject}`,
+                      description: a.body,
+                      startIso: (a.dateStart || a.date || todayIso).slice(0, 10),
+                      endIso: a.dateEnd,
+                      time: a.mode === 'ONCE' ? a.time : a.windowStart,
+                    })),
+                ].filter((ev) => Boolean(ev.startIso));
+                if (events.length === 0) {
+                  onNotify('ยังไม่มีกิจกรรมหรือแจ้งเตือนสำหรับส่งออก');
+                  return;
+                }
+                downloadIcsEvents(events, `thunglom-${selectedDate.slice(0, 7)}.ics`);
+                onNotify(`ส่งออก ${events.length} รายการเป็นไฟล์ปฏิทิน (.ics) สำหรับมือถือ/คอมแล้ว`);
+              }}
+              className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-950 hover:bg-emerald-100"
+              title="ส่งออกไฟล์ .ics เพื่อนำเข้าปฏิทิน iPhone / Android / Windows / Mac"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>เชื่อมปฏิทินเครื่อง (.ics)</span>
             </button>
 
             <button
@@ -1081,20 +1226,66 @@ export default function ChecklistCalendarView({
                     </button>
                   )}
                 </div>
-                <div className="space-y-1">
-                  {getAlertsForDate(selectedDate).map((al) => (
-                    <div
-                      key={al.id}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-white px-2.5 py-1.5 text-[11px]"
-                    >
-                      <span className="truncate font-bold text-stone-900">{al.subject}</span>
-                      <span className="shrink-0 font-semibold text-amber-800">
-                        {al.mode === 'ONCE'
-                          ? `${al.time} น.`
-                          : `${al.windowStart}–${al.windowEnd} น.`}
-                      </span>
-                    </div>
-                  ))}
+                <div className="space-y-1.5">
+                  {getAlertsForDate(selectedDate).map((al) => {
+                    const startIso = al.dateStart || al.date || selectedDate;
+                    const endIso = al.dateEnd;
+                    const alertTime = al.mode === 'ONCE' ? al.time : al.windowStart;
+                    return (
+                      <div
+                        key={al.id}
+                        className="rounded-lg border border-amber-200/80 bg-white px-2.5 py-2 text-[11px] space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-bold text-stone-900">{al.subject}</span>
+                          <span className="shrink-0 font-semibold text-amber-800">
+                            {al.mode === 'ONCE'
+                              ? `${al.time} น.`
+                              : `${al.windowStart}–${al.windowEnd} น.`}
+                          </span>
+                        </div>
+                        {endIso && endIso > startIso && (
+                          <div className="text-[10px] font-semibold text-sky-700">
+                            ช่วงแจ้งเตือน: {startIso} → {endIso}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              downloadIcsEvents(
+                                [
+                                  {
+                                    uid: `alert-${al.id}`,
+                                    title: `🔔 ${al.subject}`,
+                                    description: al.body,
+                                    startIso,
+                                    endIso,
+                                    time: alertTime,
+                                  },
+                                ],
+                                `alert-${startIso}.ics`
+                              );
+                              onNotify('ดาวน์โหลดไฟล์แจ้งเตือน (.ics) สำหรับปฏิทินเครื่องแล้ว');
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-stone-200 bg-stone-50 px-2 py-0.5 text-[10px] font-bold text-stone-700 hover:bg-emerald-50 hover:text-emerald-900"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>ลงปฏิทินเครื่อง (.ics)</span>
+                          </button>
+                          <a
+                            href={buildGoogleCalendarUrl(al.subject, startIso, endIso, al.body, alertTime)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800 hover:bg-sky-100"
+                          >
+                            <CalendarPlus className="h-3 w-3" />
+                            <span>Google Calendar</span>
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1122,10 +1313,22 @@ export default function ChecklistCalendarView({
                     const start = (log.date || '').slice(0, 10);
                     const end = logEndDates?.[log.id];
                     const isMultiDay = Boolean(end && end > start);
+                    const customColor = noteColors?.[log.id];
                     return (
                       <div
                         key={log.id}
-                        className="rounded-xl border border-stone-200 bg-white p-2.5 text-xs space-y-1.5"
+                        style={
+                          customColor
+                            ? {
+                                borderColor: customColor,
+                                borderLeftWidth: '4px',
+                                backgroundColor: `${customColor}14`,
+                              }
+                            : undefined
+                        }
+                        className={`rounded-xl border p-2.5 text-xs space-y-1.5 ${
+                          customColor ? '' : 'border-stone-200 bg-white'
+                        }`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-start gap-2 min-w-0">
@@ -1186,6 +1389,44 @@ export default function ChecklistCalendarView({
                             {log.note}
                           </p>
                         )}
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              downloadIcsEvents(
+                                [
+                                  {
+                                    uid: `log-${log.id}`,
+                                    title: `${log.title} (${plot.name})`,
+                                    description: `${log.stage}${log.note ? ` — ${log.note}` : ''}`,
+                                    startIso: start,
+                                    endIso: end,
+                                  },
+                                ],
+                                `activity-${start}.ics`
+                              );
+                              onNotify('ดาวน์โหลดไฟล์ .ics สำหรับปฏิทินมือถือ/คอมแล้ว');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-stone-50 px-2 py-1 text-[10px] font-bold text-stone-700 hover:bg-emerald-50 hover:text-emerald-900"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>ปฏิทินเครื่อง (.ics)</span>
+                          </button>
+                          <a
+                            href={buildGoogleCalendarUrl(
+                              `${log.title} (${plot.name})`,
+                              start,
+                              end,
+                              `${log.stage}${log.note ? ` — ${log.note}` : ''}`
+                            )}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 py-1 text-[10px] font-bold text-sky-800 hover:bg-sky-100"
+                          >
+                            <CalendarPlus className="h-3 w-3" />
+                            <span>Google Calendar</span>
+                          </a>
+                        </div>
                       </div>
                     );
                   })}
@@ -1246,11 +1487,13 @@ export default function ChecklistCalendarView({
                   onChange={(e) => setAddStage(e.target.value)}
                   className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-900"
                 >
+                  <option value="ไม่ระบุระยะ (บันทึกทั่วไป)">ไม่ระบุระยะ (บันทึกทั่วไป)</option>
                   <option value="ระยะเตรียมดินและเพาะกล้า">ระยะเตรียมดินและเพาะกล้า</option>
                   <option value="ระยะปักดำ">ระยะปักดำ</option>
                   <option value="ระยะแตกกอ">ระยะแตกกอ</option>
                   <option value="ระยะตั้งท้องและออกรวง">ระยะตั้งท้องและออกรวง</option>
                   <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
+                  <option value="อื่นๆ">อื่นๆ</option>
                 </select>
               </div>
               <div>
@@ -1271,6 +1514,37 @@ export default function ChecklistCalendarView({
                   onChange={(e) => setAddNote(e.target.value)}
                   placeholder="รายละเอียดการดูแลแปลงหรือข้อสังเกต..."
                 />
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <FieldLabel>ถึงวันที่ (ไม่บังคับ — ลากแถบยาวบนปฏิทิน)</FieldLabel>
+                  <Input
+                    type="date"
+                    min={selectedDate}
+                    value={addEndDate}
+                    onChange={(e) => setAddEndDate(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col justify-end gap-1.5">
+                  <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 text-xs font-bold text-amber-950">
+                    <input
+                      type="checkbox"
+                      checked={addEnableAlert}
+                      onChange={(e) => setAddEnableAlert(e.target.checked)}
+                      className="h-4 w-4 accent-amber-600"
+                    />
+                    <Bell className="h-3.5 w-3.5 text-amber-700" />
+                    <span>ตั้งเวลาแจ้งเตือน</span>
+                  </label>
+                  {addEnableAlert && (
+                    <Input
+                      type="time"
+                      value={addAlertTime}
+                      onChange={(e) => setAddAlertTime(e.target.value)}
+                      aria-label="เวลาแจ้งเตือน"
+                    />
+                  )}
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-stone-800">
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">

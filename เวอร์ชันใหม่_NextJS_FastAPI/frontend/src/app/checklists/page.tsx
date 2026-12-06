@@ -335,6 +335,7 @@ export default function FarmingChecklistsPage() {
     riceVarieties,
     setStatusBanner,
     handleUpdatePlotColor,
+    handleCreateNewPlot,
     handleChangePlotVisibility,
     handleSetPlotArchived,
     handleDeletePlot,
@@ -953,6 +954,10 @@ export default function FarmingChecklistsPage() {
   const [newLogDone, setNewLogDone] = useState<boolean>(false);
   const [newLogIsPublic, setNewLogIsPublic] = useState<boolean>(true);
   const [newLogPhotoUrl, setNewLogPhotoUrl] = useState<string>('');
+  const [newLogEnableAlert, setNewLogEnableAlert] = useState<boolean>(false);
+  const [newLogAlertTime, setNewLogAlertTime] = useState<string>('08:00');
+  const [createModalKind, setCreateModalKind] = useState<'NOTE_FOLDER' | 'PLOT_FOLDER'>('NOTE_FOLDER');
+  const [newPlotVarietyInput, setNewPlotVarietyInput] = useState<string>('กข43');
 
   const [lightboxPhoto, setLightboxPhoto] = useState<{
     url: string;
@@ -1444,6 +1449,37 @@ export default function FarmingChecklistsPage() {
     setStatusBanner(`เลือกแม่แบบ "${tpl.label}" พร้อมภาพหลักฐานแล้ว กดบันทึกได้เลย`);
   };
 
+  const appendScheduledAlertFromLog = (
+    title: string,
+    startDate: string,
+    endDate?: string,
+    time = '08:00',
+    note = ''
+  ) => {
+    const hasRange = Boolean(endDate && endDate > startDate);
+    const newScheduled: ScheduledAlert = {
+      id:
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `sched-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      mode: 'ONCE',
+      time: time || '08:00',
+      windowStart: '08:00',
+      windowEnd: '18:00',
+      intervalMins: 15,
+      subject: title.trim() || 'แจ้งเตือนงานทำนา',
+      body: note.trim(),
+      withEmail: false,
+      dateMode: hasRange ? 'DATE_RANGE' : 'SINGLE_DATE',
+      date: hasRange ? undefined : startDate,
+      dateStart: hasRange ? startDate : undefined,
+      dateEnd: hasRange ? endDate : undefined,
+      repeatDaily: false,
+      enabled: true,
+    };
+    setScheduledAlerts((prev) => [newScheduled, ...prev]);
+  };
+
   const onSubmitLogForPlot = (e: React.FormEvent, plotId: string) => {
     e.preventDefault();
     if (!newLogTitle.trim()) return;
@@ -1455,6 +1491,15 @@ export default function FarmingChecklistsPage() {
         title: trimmedTitle,
         endDate: newLogEndDate,
       };
+    }
+    if (newLogEnableAlert) {
+      appendScheduledAlertFromLog(
+        trimmedTitle,
+        newLogDate,
+        newLogEndDate,
+        newLogAlertTime,
+        newLogNote
+      );
     }
     void handleAddActivityLog({
       plotId,
@@ -1470,6 +1515,7 @@ export default function FarmingChecklistsPage() {
     setNewLogNote('');
     setNewLogEndDate('');
     setNewLogPhotoUrl('');
+    setNewLogEnableAlert(false);
     setOpenAddPlotId(null);
   };
 
@@ -1767,11 +1813,13 @@ export default function FarmingChecklistsPage() {
                     <span className="mb-1 block text-xs font-bold text-stone-700">ระยะการทำนา</span>
                     <select aria-label="กรองตามระยะการเพาะปลูก" value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-800">
                       <option value="ALL">ทุกระยะการทำนา</option>
+                      <option value="ไม่ระบุระยะ (บันทึกทั่วไป)">ไม่ระบุระยะ (บันทึกทั่วไป)</option>
                       <option value="ระยะเตรียมดินและเพาะกล้า">ระยะเตรียมดินและเพาะกล้า</option>
                       <option value="ระยะปักดำ">ระยะปักดำ</option>
                       <option value="ระยะแตกกอ">ระยะแตกกอ</option>
                       <option value="ระยะตั้งท้องและออกรวง">ระยะตั้งท้องและออกรวง</option>
                       <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
+                      <option value="อื่นๆ">อื่นๆ</option>
                     </select>
                   </label>
                   <button
@@ -1840,11 +1888,13 @@ export default function FarmingChecklistsPage() {
                   className="min-h-10 max-w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800"
                 >
                   <option value="ALL">ทุกระยะการทำนา</option>
+                  <option value="ไม่ระบุระยะ (บันทึกทั่วไป)">ไม่ระบุระยะ (บันทึกทั่วไป)</option>
                   <option value="ระยะเตรียมดินและเพาะกล้า">ระยะเตรียมดินและเพาะกล้า</option>
                   <option value="ระยะปักดำ">ระยะปักดำ</option>
                   <option value="ระยะแตกกอ">ระยะแตกกอ</option>
                   <option value="ระยะตั้งท้องและออกรวง">ระยะตั้งท้องและออกรวง</option>
                   <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
+                  <option value="อื่นๆ">อื่นๆ</option>
                 </select>
                 <button
                   type="button"
@@ -1894,7 +1944,26 @@ export default function FarmingChecklistsPage() {
             noteColors={noteColors}
             onOpenAlertModal={() => setAlertModalOpen(true)}
             onToggleLogDone={handleToggleLogDone}
-            onAddActivityLog={handleAddActivityLog}
+            onAddActivityLog={async (payload) => {
+              if (payload.endDate && payload.endDate > payload.date) {
+                pendingLogEndDateRef.current = {
+                  plotId: payload.plotId,
+                  date: payload.date,
+                  title: payload.title,
+                  endDate: payload.endDate,
+                };
+              }
+              if (payload.alert?.enabled) {
+                appendScheduledAlertFromLog(
+                  payload.title,
+                  payload.date,
+                  payload.endDate,
+                  payload.alert.time,
+                  payload.note
+                );
+              }
+              await handleAddActivityLog(payload);
+            }}
             onNotify={setStatusBanner}
           />
         ) : viewMode === 'BOARD' ? (
@@ -1915,6 +1984,8 @@ export default function FarmingChecklistsPage() {
             onNotify={setStatusBanner}
             noteColors={noteColors}
             onChangeNoteColor={handleChangeNoteColor}
+            logEndDates={logEndDates}
+            onAttachPhotoToLog={(logId, photoUrl) => void handleUpdateActivityLog(logId, { photoUrl })}
             onRemindNode={(title, body) => {
               setAlertSubject(`แจ้งเตือน: ${title}`);
               setAlertBody(body);
@@ -2596,11 +2667,13 @@ export default function FarmingChecklistsPage() {
                               onChange={(e) => setNewLogStage(e.target.value)}
                               className="min-h-9 rounded-lg border border-stone-300 bg-white px-2 text-xs font-semibold text-stone-900"
                             >
+                              <option value="ไม่ระบุระยะ (บันทึกทั่วไป)">ไม่ระบุระยะ (บันทึกทั่วไป)</option>
                               <option value="ระยะเตรียมดินและเพาะกล้า">ระยะเตรียมดินและเพาะกล้า</option>
                               <option value="ระยะปักดำ">ระยะปักดำ</option>
                               <option value="ระยะแตกกอ">ระยะแตกกอ</option>
                               <option value="ระยะตั้งท้องและออกรวง">ระยะตั้งท้องและออกรวง</option>
                               <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
+                              <option value="อื่นๆ">อื่นๆ</option>
                             </select>
                             <Input
                               type="date"
@@ -3373,25 +3446,38 @@ export default function FarmingChecklistsPage() {
 
                       {isPlotOwnerOrAdmin && (
                         <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            title="แก้ไขสี/ชื่อแฟ้มแปลง"
-                            aria-label={`แก้ไขสีหรือชื่อแฟ้มแปลง ${effectivePlotName}`}
-                            onClick={() =>
-                              setEditingPlotFolder({
-                                id: plot.id,
-                                name: effectivePlotName,
-                                color: effectivePlotColor || '#15803d',
-                              })
-                            }
-                            className="min-h-9 rounded-lg px-2.5 text-xs"
-                          >
-                            <Pencil className="h-3.5 w-3.5 text-emerald-700" />
-                            <span>แก้ไขสี/ชื่อแฟ้มแปลง</span>
-                          </Button>
-                          <Button
-                            type="button"
+                            <Button
+                              type="button"
+                              variant="outline"
+                              title="แก้ไขสี/ชื่อแฟ้มแปลง"
+                              aria-label={`แก้ไขสีหรือชื่อแฟ้มแปลง ${effectivePlotName}`}
+                              onClick={() =>
+                                setEditingPlotFolder({
+                                  id: plot.id,
+                                  name: effectivePlotName,
+                                  color: effectivePlotColor || '#15803d',
+                                })
+                              }
+                              className="min-h-9 rounded-lg px-2.5 text-xs"
+                            >
+                              <Pencil className="h-3.5 w-3.5 text-emerald-700" />
+                              <span>แก้ไขสี/ชื่อแฟ้มแปลง</span>
+                            </Button>
+                            {(canDeletePlotPerm || isPlotOwnerOrAdmin) && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                title="ลบแฟ้มแปลงนา"
+                                aria-label={`ลบแฟ้มแปลงนา ${effectivePlotName}`}
+                                onClick={() => setConfirmDeletePlot(plot)}
+                                className="min-h-9 rounded-lg border-rose-200 px-2.5 text-xs text-rose-700 hover:bg-rose-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>ลบแฟ้ม</span>
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
                             onClick={() => {
                               setOpenFolderPlots((prev) => ({ ...prev, [plot.id]: true }));
                               setOpenAddPlotId(isAddOpenForThisPlot ? null : plot.id);
@@ -3641,11 +3727,13 @@ export default function FarmingChecklistsPage() {
                                 onChange={(e) => setNewLogStage(e.target.value)}
                                 className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold"
                               >
+                                <option value="ไม่ระบุระยะ (บันทึกทั่วไป)">ไม่ระบุระยะ (บันทึกทั่วไป)</option>
                                 <option value="ระยะเตรียมดินและเพาะกล้า">1. ระยะเตรียมดินและเพาะกล้า</option>
                                 <option value="ระยะปักดำ">2. ระยะปักดำ / หว่านเมล็ดพันธุ์</option>
                                 <option value="ระยะแตกกอ">3. ระยะแตกกอและบำรุงต้นข้าว</option>
                                 <option value="ระยะตั้งท้องและออกรวง">4. ระยะตั้งท้อง ออกรวง และตัดพันธุ์ปน</option>
                                 <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">5. ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
+                                <option value="อื่นๆ">อื่นๆ</option>
                               </select>
                             </div>
                             <div className="sm:col-span-3">
@@ -3736,6 +3824,25 @@ export default function FarmingChecklistsPage() {
                                 />
                                 <span>เปิดเผยรายการนี้ตามสิทธิ์แปลงนา</span>
                               </label>
+                              <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1.5 text-xs font-bold text-amber-950">
+                                <input
+                                  type="checkbox"
+                                  checked={newLogEnableAlert}
+                                  onChange={(e) => setNewLogEnableAlert(e.target.checked)}
+                                  className="h-4 w-4 accent-amber-600"
+                                />
+                                <Bell className="h-3.5 w-3.5 text-amber-700" />
+                                <span>ตั้งเวลาแจ้งเตือน</span>
+                              </label>
+                              {newLogEnableAlert && (
+                                <Input
+                                  type="time"
+                                  value={newLogAlertTime}
+                                  onChange={(e) => setNewLogAlertTime(e.target.value)}
+                                  aria-label="เวลาแจ้งเตือน"
+                                  className="h-9 w-32 text-xs"
+                                />
+                              )}
                             </div>
 
                             <div className="flex items-center gap-2">
@@ -4907,6 +5014,84 @@ export default function FarmingChecklistsPage() {
                   <X className="h-4 w-4" />
                 </button>
               </div>
+              <div className="flex rounded-lg border border-stone-200 bg-stone-100 p-1 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setCreateModalKind('NOTE_FOLDER')}
+                  className={`flex-1 rounded-md py-1.5 transition ${
+                    createModalKind === 'NOTE_FOLDER'
+                      ? 'bg-emerald-800 text-white shadow-2xs'
+                      : 'text-stone-700 hover:bg-white'
+                  }`}
+                >
+                  แฟ้มบันทึกทั่วไป
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreateModalKind('PLOT_FOLDER')}
+                  className={`flex-1 rounded-md py-1.5 transition ${
+                    createModalKind === 'PLOT_FOLDER'
+                      ? 'bg-emerald-800 text-white shadow-2xs'
+                      : 'text-stone-700 hover:bg-white'
+                  }`}
+                >
+                  แฟ้มแปลงนาใหม่
+                </button>
+              </div>
+              {createModalKind === 'PLOT_FOLDER' ? (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!newFolderName.trim()) return;
+                    setIsCreatingFolder(true);
+                    try {
+                      await handleCreateNewPlot(newFolderName.trim(), newPlotVarietyInput);
+                      setNewFolderName('');
+                      setIsCreateFolderOpen(false);
+                    } finally {
+                      setIsCreatingFolder(false);
+                    }
+                  }}
+                  className="space-y-3 text-xs"
+                >
+                  <div>
+                    <FieldLabel>ชื่อแฟ้มแปลงนา *</FieldLabel>
+                    <Input
+                      required
+                      value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      placeholder="เช่น แปลงนาทุ่งล้อมเหนือ (แปลงใหม่)"
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel>พันธุ์ข้าวที่ปลูก</FieldLabel>
+                    <select
+                      value={newPlotVarietyInput}
+                      onChange={(e) => setNewPlotVarietyInput(e.target.value)}
+                      className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-2.5 font-semibold text-stone-900"
+                    >
+                      <option value="กข43">กข43</option>
+                      <option value="ขาวดอกมะลิ 105">ขาวดอกมะลิ 105</option>
+                      <option value="กข6">กข6</option>
+                      <option value="กข15">กข15</option>
+                      <option value="พิษณุโลก 2">พิษณุโลก 2</option>
+                      <option value="อื่นๆ">อื่นๆ</option>
+                    </select>
+                  </div>
+                  <div className="flex justify-end gap-2 pt-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setIsCreateFolderOpen(false)}
+                    >
+                      ยกเลิก
+                    </Button>
+                    <Button type="submit" disabled={isCreatingFolder}>
+                      {isCreatingFolder ? 'กำลังสร้าง...' : 'สร้างแฟ้มแปลงนา'}
+                    </Button>
+                  </div>
+                </form>
+              ) : (
               <form onSubmit={(e) => void handleCreateCustomFolder(e)} className="space-y-3 text-xs">
                 {newFolderError && (
                   <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
@@ -4994,6 +5179,7 @@ export default function FarmingChecklistsPage() {
                   </Button>
                 </div>
               </form>
+              )}
             </div>
           </div>
         );

@@ -15,13 +15,11 @@ import {
   Link2,
   Maximize2,
   Minimize2,
-  PenTool,
   Plus,
   Search,
   Square,
   StickyNote,
   Trash2,
-  Undo2,
   X,
   ZoomIn,
   ZoomOut,
@@ -53,13 +51,8 @@ interface BoardConnection {
   color?: string;
   dashed?: boolean;
   label?: string;
-}
-
-interface BoardStroke {
-  id: string;
-  points: { x: number; y: number }[];
-  color: string;
-  width: number;
+  bendX?: number;
+  bendY?: number;
 }
 
 interface BoardPhotoCard {
@@ -101,22 +94,13 @@ export interface ChecklistBoardViewProps {
   noteColors?: Record<string, string>;
   onChangeNoteColor?: (noteId: string, color: string) => void;
   onRemindNode?: (title: string, body: string) => void;
+  logEndDates?: Record<string, string>;
+  onAttachPhotoToLog?: (logId: string, photoUrl: string) => void;
 }
 
 const CARD_WIDTH = 248;
 const CARD_HEIGHT_EST = 112;
 const NOTE_COLOR_STORAGE_KEY = 'thunglom_note_colors_v1';
-const STROKE_COLOR_PRESETS = [
-  '#1c1917',
-  '#15803d',
-  '#0284c7',
-  '#d97706',
-  '#dc2626',
-  '#7c3aed',
-  '#db2777',
-  '#0d9488',
-] as const;
-const STROKE_WIDTH_OPTIONS = [2, 4, 7] as const;
 const CONNECTION_COLOR_PRESETS = [
   '#15803d',
   '#0284c7',
@@ -125,28 +109,6 @@ const CONNECTION_COLOR_PRESETS = [
   '#7c3aed',
   '#475569',
 ] as const;
-
-function buildSmoothStrokePath(points: { x: number; y: number }[]): string {
-  if (points.length === 0) return '';
-  if (points.length === 1) {
-    const p = points[0];
-    return `M ${p.x} ${p.y} L ${p.x + 0.1} ${p.y + 0.1}`;
-  }
-  if (points.length === 2) {
-    return `M ${points[0].x} ${points[0].y} L ${points[1].x} ${points[1].y}`;
-  }
-  let d = `M ${points[0].x} ${points[0].y}`;
-  for (let i = 1; i < points.length - 1; i++) {
-    const curr = points[i];
-    const next = points[i + 1];
-    const midX = (curr.x + next.x) / 2;
-    const midY = (curr.y + next.y) / 2;
-    d += ` Q ${curr.x} ${curr.y}, ${midX} ${midY}`;
-  }
-  const last = points[points.length - 1];
-  d += ` L ${last.x} ${last.y}`;
-  return d;
-}
 
 interface WireDragState {
   fromId: string;
@@ -172,28 +134,24 @@ export default function ChecklistBoardView({
   noteColors,
   onChangeNoteColor,
   onRemindNode,
+  logEndDates,
+  onAttachPhotoToLog,
 }: ChecklistBoardViewProps) {
   const actorKey = activeActor.memberId || activeActor.userId || 'guest';
   const layoutStorageKey = `thunglom_miro_layout_v1_${actorKey}`;
   const linksStorageKey = `thunglom_miro_links_v1_${actorKey}`;
   const photosStorageKey = `thunglom_miro_photos_v1_${actorKey}`;
   const collapsedStorageKey = `thunglom_miro_collapsed_v1_${actorKey}`;
-  const strokesStorageKey = `thunglom_miro_strokes_v1_${actorKey}`;
 
   const [positions, setPositions] = useState<Record<string, CardPosition>>({});
   const [connections, setConnections] = useState<BoardConnection[]>([]);
   const [photoCards, setPhotoCards] = useState<BoardPhotoCard[]>([]);
-  const [strokes, setStrokes] = useState<BoardStroke[]>([]);
   const [localNoteColors, setLocalNoteColors] = useState<Record<string, string>>({});
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [hydrated, setHydrated] = useState(false);
 
-  const [isPenMode, setIsPenMode] = useState<boolean>(false);
-  const [penColor, setPenColor] = useState<string>('#15803d');
-  const [penWidth, setPenWidth] = useState<number>(4);
-  const [activeStroke, setActiveStroke] = useState<BoardStroke | null>(null);
-  const activeStrokeRef = useRef<BoardStroke | null>(null);
   const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
+  const bendDragRef = useRef<{ connId: string } | null>(null);
 
   const [zoom, setZoom] = useState<number>(1);
   const [isBoardFullscreen, setIsBoardFullscreen] = useState<boolean>(false);
@@ -216,6 +174,8 @@ export default function ChecklistBoardView({
   } | null>(null);
 
   const [photoTitleInput, setPhotoTitleInput] = useState('');
+  const [pendingPhotoDataUrl, setPendingPhotoDataUrl] = useState<string | null>(null);
+  const [photoTargetNodeId, setPhotoTargetNodeId] = useState<string>('');
   const [showPhotoModal, setShowPhotoModal] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -231,14 +191,12 @@ export default function ChecklistBoardView({
       if (rawNoteColors) setLocalNoteColors(JSON.parse(rawNoteColors));
       const rawCollapsed = window.localStorage.getItem(collapsedStorageKey);
       if (rawCollapsed) setCollapsedFolders(JSON.parse(rawCollapsed));
-      const rawStrokes = window.localStorage.getItem(strokesStorageKey);
-      if (rawStrokes) setStrokes(JSON.parse(rawStrokes));
     } catch {
       // ignore storage errors
     } finally {
       setHydrated(true);
     }
-  }, [layoutStorageKey, linksStorageKey, photosStorageKey, collapsedStorageKey, strokesStorageKey]);
+  }, [layoutStorageKey, linksStorageKey, photosStorageKey, collapsedStorageKey]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -275,15 +233,6 @@ export default function ChecklistBoardView({
       // ignore
     }
   }, [photoCards, hydrated, photosStorageKey]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      window.localStorage.setItem(strokesStorageKey, JSON.stringify(strokes));
-    } catch {
-      // ignore
-    }
-  }, [strokes, hydrated, strokesStorageKey]);
 
   const nodes = useMemo<BoardNode[]>(() => {
     const list: BoardNode[] = [];
@@ -325,11 +274,13 @@ export default function ChecklistBoardView({
     activityLogs.slice(0, 10).forEach((l) => {
       const plot = plots.find((p) => p.id === l.plotId);
       const plotName = plot?.name ?? 'แปลงนา';
+      const endDate = logEndDates?.[l.id];
+      const dateSpan = endDate && endDate > l.date ? `${l.date} → ${endDate}` : l.date;
       list.push({
         id: `log:${l.id}`,
         kind: 'LOG',
         title: l.title,
-        subtitle: `${plotName} • ${l.stage} (${l.date})`,
+        subtitle: `${plotName} • ${l.stage} (${dateSpan})`,
         done: l.done,
         color: noteColors?.[l.id] || localNoteColors[l.id] || (l.done ? '#15803d' : '#0284c7'),
         folderId: l.plotId,
@@ -350,7 +301,7 @@ export default function ChecklistBoardView({
       });
     });
     return list;
-  }, [quickNotes, noteFolders, plots, activityLogs, photoCards, noteColors, localNoteColors]);
+  }, [quickNotes, noteFolders, plots, activityLogs, photoCards, noteColors, localNoteColors, logEndDates]);
 
   const childCountByFolderId = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -458,20 +409,14 @@ export default function ChecklistBoardView({
 
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
-      const as = activeStrokeRef.current;
-      if (as && canvasRef.current) {
+      if (bendDragRef.current && canvasRef.current) {
         const rect = canvasRef.current.getBoundingClientRect();
-        const currX = (e.clientX - rect.left) / zoom;
-        const currY = (e.clientY - rect.top) / zoom;
-        const lastPt = as.points[as.points.length - 1];
-        if (!lastPt || Math.hypot(currX - lastPt.x, currY - lastPt.y) >= 2) {
-          const next: BoardStroke = {
-            ...as,
-            points: [...as.points, { x: currX, y: currY }],
-          };
-          activeStrokeRef.current = next;
-          setActiveStroke(next);
-        }
+        const bx = Math.round((e.clientX - rect.left) / zoom);
+        const by = Math.round((e.clientY - rect.top) / zoom);
+        const { connId } = bendDragRef.current;
+        setConnections((prev) =>
+          prev.map((c) => (c.id === connId ? { ...c, bendX: bx, bendY: by } : c))
+        );
         return;
       }
 
@@ -499,13 +444,8 @@ export default function ChecklistBoardView({
       }));
     };
     const onPointerUp = (e: PointerEvent) => {
-      const as = activeStrokeRef.current;
-      if (as) {
-        activeStrokeRef.current = null;
-        setActiveStroke(null);
-        if (as.points.length >= 1) {
-          setStrokes((prev) => [...prev, as]);
-        }
+      if (bendDragRef.current) {
+        bendDragRef.current = null;
         return;
       }
 
@@ -571,7 +511,10 @@ export default function ChecklistBoardView({
             const rect = canvasRef.current.getBoundingClientRect();
             const dropX = (e.clientX - rect.left) / zoom;
             const cPos = resolvedPositions[targetId];
-            if (cPos) {
+            const pFrom = resolvedPositions[wd.fromId];
+            if (cPos && pFrom && Math.abs(cPos.x - pFrom.x) < CARD_WIDTH) {
+              toEdge = wd.fromEdge;
+            } else if (cPos) {
               toEdge = Math.abs(dropX - (cPos.x + CARD_WIDTH)) < Math.abs(dropX - cPos.x) ? 'right' : 'left';
             }
           }
@@ -677,13 +620,37 @@ export default function ChecklistBoardView({
         (c.fromId === nodeId && c.toId === linkingFromId)
     );
     if (!exists) {
+      const pFrom = resolvedPositions[linkingFromId] ?? { x: 40, y: 40 };
+      const pTo = resolvedPositions[nodeId] ?? { x: 40, y: 40 };
+      const isStacked = Math.abs(pTo.x - pFrom.x) < CARD_WIDTH;
+      const fromEdge: 'left' | 'right' = isStacked ? 'right' : pTo.x >= pFrom.x ? 'right' : 'left';
+      const toEdge: 'left' | 'right' = isStacked ? 'right' : pTo.x >= pFrom.x ? 'left' : 'right';
+      const newConnId = `LNK-${Date.now()}`;
       setConnections((prev) => [
         ...prev,
-        { id: `LNK-${Date.now()}`, fromId: linkingFromId, toId: nodeId },
+        { id: newConnId, fromId: linkingFromId, toId: nodeId, fromEdge, toEdge },
       ]);
-      onNotify('โยงเส้นเชื่อมการ์ดบนกระดานเรียบร้อยแล้ว');
+      setSelectedConnectionId(newConnId);
+      onNotify('โยงเส้นเชื่อมการ์ดบนกระดานเรียบร้อยแล้ว (คลิกเส้นหรือดึงจุดสีขาวเพื่อดัดเส้น)');
     }
     setLinkingFromId(null);
+  };
+
+  const attachableTargets = useMemo(
+    () =>
+      visibleNodes.filter(
+        (n) => (n.kind === 'LOG' || n.kind === 'NOTE') && canManageBoardNode(n)
+      ),
+    [visibleNodes, activeActor]
+  );
+
+  const openPhotoAttachModal = (dataUrl: string) => {
+    setPendingPhotoDataUrl(dataUrl);
+    setPhotoTargetNodeId((prev) => {
+      if (prev && attachableTargets.some((t) => t.id === prev)) return prev;
+      return attachableTargets[0]?.id ?? '';
+    });
+    setShowPhotoModal(true);
   };
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -697,18 +664,53 @@ export default function ChecklistBoardView({
     reader.onload = () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (!dataUrl) return;
-      const newPhoto: BoardPhotoCard = {
-        id: `PH-${Date.now()}`,
-        title: photoTitleInput.trim() || file.name.replace(/\.[^.]+$/, ''),
-        imageUrl: dataUrl,
-        note: 'รูปภาพประกอบบนกระดาน',
-      };
-      setPhotoCards((prev) => [newPhoto, ...prev]);
-      setPhotoTitleInput('');
-      setShowPhotoModal(false);
-      onNotify('แปะรูปภาพลงกระดานเรียบร้อยแล้ว (ลากวางและโยงเส้นได้)');
+      openPhotoAttachModal(dataUrl);
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleConfirmAddPhoto = () => {
+    if (!pendingPhotoDataUrl) return;
+    if (!photoTargetNodeId) {
+      onNotify('กรุณาเลือกบันทึกหรือโน้ตที่ต้องการแนบรูปภาพเข้าด้วยกัน');
+      return;
+    }
+    const id = `PH-${Date.now()}`;
+    const targetNode = visibleNodes.find((n) => n.id === photoTargetNodeId);
+    const targetPos = resolvedPositions[photoTargetNodeId];
+    const newCard: BoardPhotoCard = {
+      id,
+      title: photoTitleInput.trim() || `ภาพแนบ: ${targetNode?.title || 'บันทึกแปลง'}`,
+      imageUrl: pendingPhotoDataUrl,
+      note: targetNode ? `แนบกับ: ${targetNode.title}` : 'รูปภาพบนกระดาน',
+    };
+    setPhotoCards((prev) => [newCard, ...prev]);
+    setPositions((prev) => ({
+      ...prev,
+      [`photo:${id}`]: targetPos
+        ? { x: targetPos.x + CARD_WIDTH + 60, y: targetPos.y }
+        : { x: 80 + (photoCards.length % 4) * 50, y: 80 + (photoCards.length % 3) * 40 },
+    }));
+    const newConnId = `LNK-${Date.now()}`;
+    setConnections((prev) => [
+      ...prev,
+      {
+        id: newConnId,
+        fromId: `photo:${id}`,
+        toId: photoTargetNodeId,
+        fromEdge: 'left',
+        toEdge: 'right',
+        label: 'ภาพแนบ',
+      },
+    ]);
+    if (photoTargetNodeId.startsWith('log:') && onAttachPhotoToLog) {
+      onAttachPhotoToLog(photoTargetNodeId.replace('log:', ''), pendingPhotoDataUrl);
+    }
+    setPhotoTitleInput('');
+    setPendingPhotoDataUrl(null);
+    setShowPhotoModal(false);
+    onNotify(`แนบรูปภาพเข้ากับ "${targetNode?.title || 'บันทึก'}" เรียบร้อยแล้ว`);
   };
 
   const handleBoardPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
@@ -730,24 +732,7 @@ export default function ChecklistBoardView({
     reader.onload = () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
       if (!dataUrl) return;
-      const newId = `PH-${Date.now()}`;
-      const newPhoto: BoardPhotoCard = {
-        id: newId,
-        title: file.name ? file.name.replace(/\.[^.]+$/, '') : 'ภาพจากคลิปบอร์ด',
-        imageUrl: dataUrl,
-        note: 'วางจากคลิปบอร์ด',
-      };
-      const vp = boardViewportRef.current;
-      if (vp) {
-        const spawnX = Math.max(24, Math.round((vp.scrollLeft / zoom + 64) / 16) * 16);
-        const spawnY = Math.max(24, Math.round((vp.scrollTop / zoom + 64) / 16) * 16);
-        setPositions((prev) => ({
-          ...prev,
-          [`photo:${newId}`]: { x: spawnX, y: spawnY },
-        }));
-      }
-      setPhotoCards((prev) => [newPhoto, ...prev]);
-      onNotify('วางรูปภาพจากคลิปบอร์ดลงกระดานแล้ว');
+      openPhotoAttachModal(dataUrl);
     };
     reader.readAsDataURL(file);
   };
@@ -789,14 +774,8 @@ export default function ChecklistBoardView({
       if (pos.x + CARD_WIDTH + 200 > maxX) maxX = pos.x + CARD_WIDTH + 200;
       if (pos.y + 280 > maxY) maxY = pos.y + 280;
     });
-    strokes.forEach((stroke) => {
-      stroke.points.forEach((pt) => {
-        if (pt.x + 120 > maxX) maxX = pt.x + 120;
-        if (pt.y + 120 > maxY) maxY = pt.y + 120;
-      });
-    });
     return { width: maxX, height: maxY };
-  }, [resolvedPositions, strokes]);
+  }, [resolvedPositions]);
 
   const handleFitView = () => {
     const vp = boardViewportRef.current;
@@ -826,30 +805,39 @@ export default function ChecklistBoardView({
         const p2 = resolvedPositions[conn.toId];
         if (!p1 || !p2) return null;
         const goRight = p2.x >= p1.x;
-        const fromEdge = conn.fromEdge ?? (goRight ? 'right' : 'left');
-        const toEdge = conn.toEdge ?? (goRight ? 'left' : 'right');
+        const isStacked = Math.abs(p2.x - p1.x) < CARD_WIDTH;
+        const fromEdge = conn.fromEdge ?? (isStacked ? 'right' : goRight ? 'right' : 'left');
+        const toEdge = conn.toEdge ?? (isStacked ? 'right' : goRight ? 'left' : 'right');
         const x1 = fromEdge === 'right' ? p1.x + CARD_WIDTH : p1.x;
         const y1 = p1.y + 44;
         const x2 = toEdge === 'right' ? p2.x + CARD_WIDTH : p2.x;
         const y2 = p2.y + 44;
 
-        let cx1 = (x1 + x2) / 2;
-        let cx2 = (x1 + x2) / 2;
+        let cx1: number;
+        let cx2: number;
         let mx = (x1 + x2) / 2;
-        const my = (y1 + y2) / 2;
-
-        if (fromEdge === toEdge) {
-          const dir = fromEdge === 'right' ? 1 : -1;
-          const curveOut = Math.max(64, Math.min(120, Math.abs(y2 - y1) * 0.45 + 48));
-          cx1 = x1 + dir * curveOut;
-          cx2 = x2 + dir * curveOut;
-          mx = (x1 + 3 * cx1 + 3 * cx2 + x2) / 8;
+        let my = (y1 + y2) / 2;
+        let pathD: string;
+        if (typeof conn.bendX === 'number' && typeof conn.bendY === 'number') {
+          const qcx = 2 * conn.bendX - 0.5 * (x1 + x2);
+          const qcy = 2 * conn.bendY - 0.5 * (y1 + y2);
+          pathD = `M ${x1} ${y1} Q ${qcx} ${qcy}, ${x2} ${y2}`;
+          mx = conn.bendX;
+          my = conn.bendY;
         } else {
-          const span = Math.max(48, Math.abs(x2 - x1) * 0.45);
-          cx1 = x1 + (fromEdge === 'right' ? span : -span);
-          cx2 = x2 + (toEdge === 'right' ? span : -span);
+          if (fromEdge === toEdge) {
+            const dir = fromEdge === 'right' ? 1 : -1;
+            const curveOut = Math.max(64, Math.min(120, Math.abs(y2 - y1) * 0.45 + 48));
+            cx1 = x1 + dir * curveOut;
+            cx2 = x2 + dir * curveOut;
+            mx = (x1 + 3 * cx1 + 3 * cx2 + x2) / 8;
+          } else {
+            const span = Math.max(48, Math.abs(x2 - x1) * 0.45);
+            cx1 = x1 + (fromEdge === 'right' ? span : -span);
+            cx2 = x2 + (toEdge === 'right' ? span : -span);
+          }
+          pathD = `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`;
         }
-        const pathD = `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`;
         return { conn, pathD, mx, my };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
@@ -866,101 +854,23 @@ export default function ChecklistBoardView({
       {/* แถบเครื่องมือบนกระดาน (สไตล์ Miro — เข้าชุดกับแถบกรองหน้าแฟ้ม) */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white p-3 shadow-2xs">
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={() => setShowPhotoModal(true)} className="min-h-9 rounded-lg text-xs">
-            <Camera className="h-3.5 w-3.5 mr-1" />
-            <span>แปะรูปภาพ</span>
-          </Button>
           <Button
             type="button"
             size="sm"
-            variant={isPenMode ? 'default' : 'outline'}
+            variant="outline"
             onClick={() => {
-              setIsPenMode((prev) => !prev);
-              setLinkingFromId(null);
+              setPendingPhotoDataUrl(null);
+              setPhotoTargetNodeId((prev) => {
+                if (prev && attachableTargets.some((t) => t.id === prev)) return prev;
+                return attachableTargets[0]?.id ?? '';
+              });
+              setShowPhotoModal(true);
             }}
-            className={`min-h-9 rounded-lg text-xs ${
-              isPenMode ? 'bg-emerald-700 text-white hover:bg-emerald-800' : ''
-            }`}
+            className="min-h-9 rounded-lg text-xs"
           >
-            <PenTool className="h-3.5 w-3.5 mr-1" />
-            <span>วาดเส้น</span>
+            <Camera className="h-3.5 w-3.5 mr-1" />
+            <span>แปะรูปภาพ</span>
           </Button>
-          {isPenMode && (
-            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2 py-1 dark:border-emerald-800 dark:bg-emerald-950/30">
-              <div className="flex items-center gap-1">
-                {STROKE_COLOR_PRESETS.map((swatch) => (
-                  <button
-                    key={swatch}
-                    type="button"
-                    aria-label={`เลือกสีปากกา ${swatch}`}
-                    onClick={() => setPenColor(swatch)}
-                    style={{ backgroundColor: swatch }}
-                    className={`h-5 w-5 rounded-full border border-white/80 shadow-2xs transition-transform hover:scale-110 ${
-                      penColor.toLowerCase() === swatch.toLowerCase()
-                        ? 'ring-2 ring-stone-900 ring-offset-1 dark:ring-stone-100'
-                        : ''
-                    }`}
-                  />
-                ))}
-                <input
-                  type="color"
-                  value={penColor}
-                  onChange={(e) => setPenColor(e.target.value)}
-                  aria-label="เลือกสีปากกาอิสระ"
-                  title="เลือกสีปากกาเพิ่มเติม"
-                  className="h-6 w-6 cursor-pointer rounded border border-stone-300 bg-transparent p-0"
-                />
-              </div>
-              <div className="mx-0.5 h-4 w-px bg-stone-300 dark:bg-stone-700" />
-              <div className="flex items-center gap-1">
-                {STROKE_WIDTH_OPTIONS.map((w) => (
-                  <button
-                    key={w}
-                    type="button"
-                    aria-label={`ขนาดเส้น ${w}`}
-                    title={`ขนาดเส้น ${w}px`}
-                    onClick={() => setPenWidth(w)}
-                    className={`inline-flex h-7 w-7 items-center justify-center rounded-md border text-[11px] font-bold transition-colors ${
-                      penWidth === w
-                        ? 'border-emerald-700 bg-emerald-700 text-white'
-                        : 'border-stone-300 bg-white text-stone-700 hover:bg-stone-100'
-                    }`}
-                  >
-                    <span
-                      className="rounded-full bg-current"
-                      style={{ width: w + 3, height: w + 3 }}
-                    />
-                  </button>
-                ))}
-              </div>
-              <div className="mx-0.5 h-4 w-px bg-stone-300 dark:bg-stone-700" />
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={strokes.length === 0}
-                onClick={() => setStrokes((prev) => prev.slice(0, -1))}
-                className="h-7 rounded-md px-2 text-[11px]"
-              >
-                <Undo2 className="h-3 w-3 mr-1" />
-                <span>ย้อนเส้น</span>
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={strokes.length === 0}
-                onClick={() => {
-                  setStrokes([]);
-                  onNotify('ล้างลายเส้นทั้งหมดบนกระดานแล้ว');
-                }}
-                className="h-7 rounded-md border-rose-200 px-2 text-[11px] text-rose-700 hover:bg-rose-50"
-              >
-                <Trash2 className="h-3 w-3 mr-1" />
-                <span>ล้างลายเส้น</span>
-              </Button>
-            </div>
-          )}
           {linkingFromId && (
             <Button
               type="button"
@@ -1107,7 +1017,7 @@ export default function ChecklistBoardView({
         onPaste={handleBoardPaste}
         className={`relative w-full overflow-auto rounded-2xl border border-stone-300 bg-[#fafaf8] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] shadow-inner outline-none focus:ring-2 focus:ring-emerald-600/30 dark:border-stone-700 dark:bg-[#0f1512] dark:bg-[radial-gradient(#334155_1px,transparent_1px)] ${
           isBoardFullscreen ? 'flex-1 min-h-0' : 'h-[640px]'
-        } ${isPenMode ? 'cursor-crosshair' : ''}`}
+        }`}
       >
         {selectedConnection && (
           <div
@@ -1182,6 +1092,19 @@ export default function ChecklistBoardView({
               <ArrowLeftRight className="h-3.5 w-3.5 mr-1" />
               <span>กลับทิศ</span>
             </Button>
+            {typeof selectedConnection.bendX === 'number' && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  updateSelectedConnection({ bendX: undefined, bendY: undefined })
+                }
+                className="h-8 rounded-lg px-2.5 text-[11px]"
+              >
+                <span>คืนรูปเส้น</span>
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
@@ -1214,22 +1137,6 @@ export default function ChecklistBoardView({
           <div
             ref={canvasRef}
             onPointerDown={(e) => {
-              if (isPenMode) {
-                if (e.button !== 0 || !canvasRef.current) return;
-                e.preventDefault();
-                const rect = canvasRef.current.getBoundingClientRect();
-                const x = (e.clientX - rect.left) / zoom;
-                const y = (e.clientY - rect.top) / zoom;
-                const newStroke: BoardStroke = {
-                  id: `STK-${Date.now()}`,
-                  points: [{ x, y }],
-                  color: penColor,
-                  width: penWidth,
-                };
-                activeStrokeRef.current = newStroke;
-                setActiveStroke(newStroke);
-                return;
-              }
               if (e.target === canvasRef.current) {
                 setSelectedConnectionId(null);
               }
@@ -1240,9 +1147,9 @@ export default function ChecklistBoardView({
               transform: `scale(${zoom})`,
               transformOrigin: 'top left',
             }}
-            className={`relative ${isPenMode ? 'touch-none cursor-crosshair' : ''}`}
+            className="relative"
           >
-            {/* เส้นโยงความสัมพันธ์ (SVG Bezier) และลายเส้นวาดอิสระ */}
+            {/* เส้นโยงความสัมพันธ์ (SVG Bezier) */}
             <svg
               width={canvasBounds.width}
               height={canvasBounds.height}
@@ -1286,7 +1193,7 @@ export default function ChecklistBoardView({
                 return (
                   <g
                     key={conn.id}
-                    className={`group/conn cursor-pointer ${isPenMode ? 'pointer-events-none' : 'pointer-events-auto'}`}
+                    className="group/conn cursor-pointer pointer-events-auto"
                     onClick={(e) => {
                       e.stopPropagation();
                       setSelectedConnectionId(conn.id);
@@ -1324,6 +1231,24 @@ export default function ChecklistBoardView({
                         ×
                       </text>
                     </g>
+                    {isSelected && (
+                      <circle
+                        cx={mx}
+                        cy={my + 18}
+                        r={7}
+                        fill="#ffffff"
+                        stroke={strokeColor}
+                        strokeWidth={2.5}
+                        className="pointer-events-auto cursor-grab active:cursor-grabbing"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          e.preventDefault();
+                          bendDragRef.current = { connId: conn.id };
+                        }}
+                      >
+                        <title>ลากเพื่อดัดความโค้งของเส้น</title>
+                      </circle>
+                    )}
                   </g>
                 );
               })}
@@ -1342,27 +1267,6 @@ export default function ChecklistBoardView({
                   />
                 );
               })()}
-              {strokes.map((stroke) => (
-                <path
-                  key={stroke.id}
-                  d={buildSmoothStrokePath(stroke.points)}
-                  fill="none"
-                  stroke={stroke.color}
-                  strokeWidth={stroke.width}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              ))}
-              {activeStroke && (
-                <path
-                  d={buildSmoothStrokePath(activeStroke.points)}
-                  fill="none"
-                  stroke={activeStroke.color}
-                  strokeWidth={activeStroke.width}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              )}
             </svg>
 
             {/* ป้ายชื่อบนเส้นเชื่อม */}
@@ -1386,8 +1290,8 @@ export default function ChecklistBoardView({
                     color: strokeColor,
                   }}
                   className={`absolute z-[5] -translate-x-1/2 -translate-y-1/2 rounded-full border bg-white/95 px-2.5 py-0.5 text-[11px] font-bold shadow-xs transition-transform hover:scale-105 dark:bg-stone-900/95 ${
-                    isPenMode ? 'pointer-events-none' : ''
-                  } ${isSelected ? 'ring-2 ring-stone-800/30' : ''}`}
+                    isSelected ? 'ring-2 ring-stone-800/30' : ''
+                  }`}
                 >
                   {conn.label}
                 </button>
@@ -1448,8 +1352,6 @@ export default function ChecklistBoardView({
                   }}
                   className={`group absolute z-10 rounded-xl border p-2.5 text-xs shadow-sm transition-shadow select-none ${
                     node.color ? 'backdrop-blur-[2px]' : 'bg-white dark:bg-[#141c17]'
-                  } ${
-                    isPenMode ? 'pointer-events-none' : ''
                   } ${
                     isLinkingThis
                       ? 'border-amber-500 ring-2 ring-amber-400'
@@ -1702,12 +1604,49 @@ export default function ChecklistBoardView({
       {/* Modal แปะรูปภาพบนกระดาน */}
       {showPhotoModal && (
         <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3 text-xs">
-            <div className="flex items-center justify-between border-b border-stone-100 pb-2">
-              <h3 className="font-heading text-sm font-bold text-stone-950">แปะรูปภาพลงกระดาน</h3>
-              <button type="button" onClick={() => setShowPhotoModal(false)} className="rounded p-1 text-stone-500">
+          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3 text-xs dark:border-stone-700 dark:bg-[#141c17]">
+            <div className="flex items-center justify-between border-b border-stone-100 pb-2 dark:border-stone-700">
+              <h3 className="font-heading text-sm font-bold text-stone-950 dark:text-stone-100">
+                แปะรูปภาพลงกระดานและแนบเข้าบันทึก
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPhotoModal(false);
+                  setPendingPhotoDataUrl(null);
+                }}
+                className="rounded p-1 text-stone-500"
+              >
                 <X className="h-4 w-4" />
               </button>
+            </div>
+            {pendingPhotoDataUrl && (
+              <img
+                src={pendingPhotoDataUrl}
+                alt="ตัวอย่างรูปภาพที่กำลังแนบ"
+                className="max-h-40 w-full rounded-lg border border-stone-200 object-cover dark:border-stone-700"
+              />
+            )}
+            <div>
+              <label className="mb-1 block text-xs font-bold text-stone-700 dark:text-stone-300">
+                แนบเข้าบันทึก / โน้ตไหน <span className="text-rose-600">*</span>
+              </label>
+              <select
+                value={photoTargetNodeId}
+                onChange={(e) => setPhotoTargetNodeId(e.target.value)}
+                className="min-h-10 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-900 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100"
+              >
+                {attachableTargets.length === 0 ? (
+                  <option value="">-- ยังไม่มีบันทึกหรือโน้ตที่จัดการได้ --</option>
+                ) : (
+                  attachableTargets.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.kind === 'LOG' ? '📝 บันทึก: ' : '📌 โน้ต: '}
+                      {t.title}
+                    </option>
+                  ))
+                )}
+              </select>
             </div>
             <Input
               value={photoTitleInput}
@@ -1721,6 +1660,31 @@ export default function ChecklistBoardView({
               onChange={handlePhotoUpload}
               className="w-full rounded-lg border border-stone-300 p-1.5 text-xs"
             />
+            {pendingPhotoDataUrl && (
+              <div className="flex gap-2 pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setShowPhotoModal(false);
+                    setPendingPhotoDataUrl(null);
+                  }}
+                  className="flex-1"
+                >
+                  ยกเลิก
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={!photoTargetNodeId}
+                  onClick={handleConfirmAddPhoto}
+                  className="flex-1 bg-emerald-800 text-white hover:bg-emerald-900"
+                >
+                  ยืนยันแนบรูปเข้าบันทึก
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       )}
