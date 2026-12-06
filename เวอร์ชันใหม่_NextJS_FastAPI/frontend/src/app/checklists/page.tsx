@@ -643,7 +643,12 @@ export default function FarmingChecklistsPage() {
 
     const checkScheduledAlerts = () => {
       const now = new Date();
-      const today = now.toISOString().slice(0, 10);
+      const today =
+        now.getFullYear() +
+        '-' +
+        String(now.getMonth() + 1).padStart(2, '0') +
+        '-' +
+        String(now.getDate()).padStart(2, '0');
       const hhmm =
         String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
       const totalMins = now.getHours() * 60 + now.getMinutes();
@@ -663,17 +668,25 @@ export default function FarmingChecklistsPage() {
           return false;
         }
         if (item.mode === 'ONCE') {
-          return hhmm === item.time;
+          const targetMins = parseHHMMToMins(item.time);
+          if (targetMins === null) return false;
+          const firedTodayForTime = item.lastFiredSlot?.startsWith(today);
+          return !firedTodayForTime && totalMins >= targetMins && totalMins <= targetMins + 2;
         }
         const startMins = parseHHMMToMins(item.windowStart);
         const endMins = parseHHMMToMins(item.windowEnd);
         if (startMins === null || endMins === null || endMins < startMins || item.intervalMins <= 0) {
           return false;
         }
+        if (totalMins < startMins || totalMins > endMins) return false;
+        const lastSlotMins =
+          item.lastFiredSlot && item.lastFiredSlot.startsWith(today + '-')
+            ? parseHHMMToMins(item.lastFiredSlot.slice(today.length + 1))
+            : null;
+        if (lastSlotMins === null) return true;
         return (
-          totalMins >= startMins &&
-          totalMins <= endMins &&
-          (totalMins - startMins) % item.intervalMins === 0
+          (totalMins - startMins) % item.intervalMins === 0 ||
+          totalMins - lastSlotMins >= item.intervalMins
         );
       });
 
@@ -708,7 +721,7 @@ export default function FarmingChecklistsPage() {
     };
 
     checkScheduledAlerts();
-    const timer = window.setInterval(checkScheduledAlerts, 20_000);
+    const timer = window.setInterval(checkScheduledAlerts, 5_000);
     return () => window.clearInterval(timer);
   }, [scheduledAlerts, activeActor, setStatusBanner]);
 
@@ -776,30 +789,23 @@ export default function FarmingChecklistsPage() {
       }
 
       const notifSent = await triggerDeviceNotification(alertSubject, alertBody || 'แจ้งเตือนรายการบันทึกการทำนา');
-      if (withEmail) {
-        const res = await apiClient.sendEmailNotification(
-          {
-            toEmail: alertEmailTo.trim() || undefined,
-            subject: alertSubject,
-            body: alertBody || alertSubject,
-          },
+      playReminderChime();
+      setActiveReminderToast({
+        subject: alertSubject.trim() || 'แจ้งเตือนรายการบันทึกการทำนา',
+        body: alertBody.trim() || 'แจ้งเตือนรายการบันทึกการทำนา',
+        timeLabel: 'แจ้งเตือนทันที',
+      });
+      setStatusBanner(
+        notifSent
+          ? 'ส่งการแจ้งเตือนขึ้นหน้าจอเรียบร้อยแล้ว'
+          : 'แสดงแจ้งเตือนบนหน้าเว็บแล้ว (หากต้องการแจ้งเตือนระดับระบบด้วย ให้กดอนุญาต Notification บนเบราว์เซอร์)'
+      );
+      setAlertModalOpen(false);
+      if (withEmail && false) {
+        await apiClient.sendEmailNotification(
+          { toEmail: undefined, subject: alertSubject, body: alertBody || alertSubject },
           activeActor
         );
-        if (res.ok && res.data) {
-          setStatusBanner(
-            `${res.data.detail}${notifSent ? ' (และแจ้งเตือนบนอุปกรณ์แล้ว)' : ''}`
-          );
-          if (res.data.sent) setAlertModalOpen(false);
-        } else {
-          setStatusBanner(res.errorMessage || 'ส่งอีเมลแจ้งเตือนไม่สำเร็จ');
-        }
-      } else {
-        setStatusBanner(
-          notifSent
-            ? 'ส่งการแจ้งเตือนขึ้นหน้าจอคอม/มือถือเรียบร้อยแล้ว'
-            : 'เบราว์เซอร์ยังไม่อนุญาต Notification — กรุณากดอนุญาตในแถบที่อยู่ของเบราว์เซอร์'
-        );
-        if (notifSent) setAlertModalOpen(false);
       }
     } finally {
       setIsSendingAlert(false);
@@ -4524,14 +4530,14 @@ export default function FarmingChecklistsPage() {
         );
       })()}
 
-      {/* Modal: ส่งแจ้งเตือนบนคอม/มือถือ และอีเมล */}
+      {/* Modal: ตั้งเวลาแจ้งเตือนบนหน้าจอ */}
       {alertModalOpen && (
         <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-stone-200 bg-white p-5 shadow-xl space-y-3">
             <div className="flex items-center justify-between border-b border-stone-100 pb-2.5">
               <h3 className="font-heading text-base font-bold text-stone-950 flex items-center gap-2">
                 <Bell className="h-4 w-4 text-emerald-800" />
-                <span>แจ้งเตือนบนอุปกรณ์ (คอม/มือถือ) & อีเมล</span>
+                <span>ตั้งเวลาแจ้งเตือนบนหน้าจอ</span>
               </h3>
               <button
                 type="button"
@@ -4696,15 +4702,6 @@ export default function FarmingChecklistsPage() {
                   placeholder="เช่น พรุ่งนี้ถึงกำหนดใส่ปุ๋ยแปลงทุ่งล้อมใต้..."
                 />
               </div>
-              <div>
-                <FieldLabel>อีเมลปลายทาง (เว้นว่างเพื่อใช้อีเมลบัญชีปัจจุบัน)</FieldLabel>
-                <Input
-                  type="email"
-                  value={alertEmailTo}
-                  onChange={(e) => setAlertEmailTo(e.target.value)}
-                  placeholder="name@example.com"
-                />
-              </div>
               <div className="flex flex-wrap justify-between items-center gap-2 pt-2">
                 <Button
                   type="button"
@@ -4729,23 +4726,9 @@ export default function FarmingChecklistsPage() {
                 <Button type="button" variant="outline" onClick={() => setAlertModalOpen(false)}>
                   ปิด
                 </Button>
-                <Button type="submit" variant="outline" disabled={isSendingAlert}>
+                <Button type="submit" disabled={isSendingAlert}>
                   <Bell className="h-3.5 w-3.5 mr-1" />
-                  <span>{alertScheduleMode === 'NOW' ? 'แจ้งเตือนบนจอ' : 'บันทึกตั้งเวลา (จอ)'}</span>
-                </Button>
-                <Button
-                  type="button"
-                  disabled={isSendingAlert}
-                  onClick={(e) => void handleSendAlertSubmit(e as unknown as React.FormEvent, true)}
-                >
-                  <Mail className="h-3.5 w-3.5 mr-1" />
-                  <span>
-                    {isSendingAlert
-                      ? 'กำลังส่ง...'
-                      : alertScheduleMode === 'NOW'
-                      ? 'ส่งอีเมล + จอ'
-                      : 'บันทึกตั้งเวลา (เมล + จอ)'}
-                  </span>
+                  <span>{alertScheduleMode === 'NOW' ? 'แจ้งเตือนบนจอ' : 'บันทึกตั้งเวลา'}</span>
                 </Button>
                 </div>
               </div>
