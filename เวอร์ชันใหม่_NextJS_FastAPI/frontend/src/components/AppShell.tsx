@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { Toaster, toast } from 'sonner';
 import {
   AlertTriangle,
@@ -86,6 +86,7 @@ const NAV_ITEMS = [
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const [guideOpen, setGuideOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [toastEnabled, setToastEnabled] = useState(true);
@@ -189,8 +190,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       return;
     }
     if (!statusBanner || !toastEnabledRef.current) return;
+    if (statusBanner.startsWith('🔔 ถึงเวลาแจ้งเตือน')) {
+      toast.success(statusBanner, {
+        id: 'status-banner',
+        duration: 7000,
+        action: {
+          label: 'ไปหน้าเช็คลิสต์',
+          onClick: () => router.push('/checklists'),
+        },
+      });
+      return;
+    }
     toast.success(statusBanner, { id: 'status-banner', duration: 3600 });
-  }, [statusBanner]);
+  }, [statusBanner, router]);
 
   const actorInitials = activeActor.name
     .replace(/^(นาย|นางสาว|นาง|น\.ส\.)/, '')

@@ -852,7 +852,12 @@ export default function FarmingChecklistsPage() {
       perm = await Notification.requestPermission();
     }
     if (perm === 'granted') {
-      new Notification(title, { body, icon: '/images/thunglom-logo-dark.jpg' });
+      const notif = new Notification(title, { body, icon: '/images/thunglom-logo-dark.jpg' });
+      notif.onclick = () => {
+        window.focus();
+        window.location.assign('/checklists');
+        notif.close();
+      };
       return true;
     }
     return false;

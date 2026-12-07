@@ -2308,9 +2308,15 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
                   setStatusBanner(`🔔 ถึงเวลาแจ้งเตือนช่วง (${item.windowStart}–${item.windowEnd} น.): ${item.subject}`);
                   if ('Notification' in window && Notification.permission === 'granted') {
                     try {
-                      new Notification(item.subject, {
+                      const notif = new Notification(item.subject, {
                         body: item.body || 'แจ้งเตือนงานทำนา กลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9',
+                        icon: '/images/thunglom-logo-dark.jpg',
                       });
+                      notif.onclick = () => {
+                        window.focus();
+                        window.location.assign('/checklists');
+                        notif.close();
+                      };
                     } catch {
                       // ignore notification error
                     }
@@ -2325,7 +2331,15 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
           setStatusBanner(`🔔 ถึงเวลาแจ้งเตือน (${hhmm} น.): ${item.subject}`);
           if ('Notification' in window && Notification.permission === 'granted') {
             try {
-              new Notification(item.subject, { body: item.body || 'แจ้งเตือนงานทำนา กลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9' });
+              const notif = new Notification(item.subject, {
+                body: item.body || 'แจ้งเตือนงานทำนา กลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9',
+                icon: '/images/thunglom-logo-dark.jpg',
+              });
+              notif.onclick = () => {
+                window.focus();
+                window.location.assign('/checklists');
+                notif.close();
+              };
             } catch {
               // ignore notification error
             }
