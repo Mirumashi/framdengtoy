@@ -160,7 +160,7 @@ export default function ChecklistBoardView({
   const [zoom, setZoom] = useState<number>(1);
   const [isBoardFullscreen, setIsBoardFullscreen] = useState<boolean>(false);
   const [boardSearch, setBoardSearch] = useState<string>('');
-  const [boardScope, setBoardScope] = useState<'MINE' | 'ALL'>(() =>
+  const [boardScope, setBoardScope] = useState<'MINE' | 'SHARED' | 'ALL'>(() =>
     activeActor.memberId ? 'MINE' : 'ALL'
   );
   const boardViewportRef = useRef<HTMLDivElement | null>(null);
@@ -340,6 +340,17 @@ export default function ChecklistBoardView({
         if (node.kind !== 'PHOTO' && node.ownerMemberId !== activeActor.memberId) {
           return false;
         }
+      }
+      if (boardScope === 'SHARED' && activeActor.memberId) {
+        if (node.kind === 'PHOTO' || node.ownerMemberId === activeActor.memberId) {
+          return false;
+        }
+        const vis =
+          node.rawFolder?.visibilityMode ??
+          node.rawNote?.visibilityMode ??
+          node.rawPlot?.historyVisibility ??
+          node.rawPlot?.visibilityMode;
+        if (vis === 'PRIVATE') return false;
       }
       if (q) {
         const matchesTitle = node.title.toLowerCase().includes(q);
@@ -896,6 +907,44 @@ export default function ChecklistBoardView({
       {/* แถบเครื่องมือบนกระดาน (สไตล์ Miro — เข้าชุดกับแถบกรองหน้าแฟ้ม) */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white p-3 shadow-2xs">
         <div className="flex flex-wrap items-center gap-2">
+          {isBoardFullscreen && (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setIsBoardFullscreen(false);
+                  onOpenCreateNote();
+                }}
+                className="min-h-9 rounded-lg bg-emerald-800 text-xs text-white hover:bg-emerald-900"
+              >
+                <Plus className="h-3.5 w-3.5 mr-1" />
+                <span>จดบันทึกใหม่</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={onOpenCreateFolder}
+                className="min-h-9 rounded-lg text-xs"
+              >
+                <FolderPlus className="h-3.5 w-3.5 mr-1" />
+                <span>สร้างแฟ้ม</span>
+              </Button>
+              {onRemindNode && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onRemindNode('แจ้งเตือนงานทำนา', '')}
+                  className="min-h-9 rounded-lg text-xs"
+                >
+                  <Bell className="h-3.5 w-3.5 mr-1" />
+                  <span>ส่งแจ้งเตือน</span>
+                </Button>
+              )}
+            </>
+          )}
           <Button
             type="button"
             size="sm"
@@ -959,6 +1008,17 @@ export default function ChecklistBoardView({
               }`}
             >
               ของฉัน
+            </button>
+            <button
+              type="button"
+              onClick={() => setBoardScope('SHARED')}
+              className={`h-full rounded-md px-2.5 font-bold transition-colors ${
+                boardScope === 'SHARED'
+                  ? 'bg-emerald-700 text-white shadow-2xs'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              แชร์กับฉัน
             </button>
             <button
               type="button"

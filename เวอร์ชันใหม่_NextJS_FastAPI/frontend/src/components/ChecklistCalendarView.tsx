@@ -874,7 +874,7 @@ export default function ChecklistCalendarView({
                 [
                   { id: 'ALL', label: 'ทั้งหมด', icon: CalendarIcon },
                   { id: 'MINE', label: 'ของฉัน', icon: User },
-                  { id: 'GROUP', label: 'กลุ่ม (ที่แชร์และเปิดเผย)', icon: Users },
+                  { id: 'GROUP', label: 'แชร์กับฉัน', icon: Users },
                 ] as const
               ).map(({ id, label, icon: Icon }) => (
                 <button

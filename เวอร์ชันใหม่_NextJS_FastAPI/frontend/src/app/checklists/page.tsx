@@ -121,6 +121,46 @@ function playReminderChime(): void {
 }
 
 const SCHEDULED_ALERTS_STORAGE_KEY = 'thunglom_scheduled_alerts_v1';
+const LOG_SUBNOTES_STORAGE_KEY = 'thunglom_log_subnotes_v1';
+const NEARBY_PLOT_RADIUS_KM = 30;
+
+interface LogSubNote {
+  id: string;
+  logId: string;
+  authorId: string;
+  authorName: string;
+  content: string;
+  visibilityMode: 'PRIVATE' | 'GROUP_ONLY' | 'PUBLIC';
+  createdAt: string;
+}
+
+function getPlotCentroid(plot: FarmPlot): [number, number] | null {
+  if (!Array.isArray(plot.points) || plot.points.length === 0) return null;
+  let latSum = 0;
+  let lngSum = 0;
+  let count = 0;
+  for (const pt of plot.points) {
+    if (Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+      latSum += pt[0];
+      lngSum += pt[1];
+      count += 1;
+    }
+  }
+  return count > 0 ? [latSum / count, lngSum / count] : null;
+}
+
+function haversineKm(a: [number, number], b: [number, number]): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(b[0] - a[0]);
+  const dLng = toRad(b[1] - a[1]);
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h =
+    sinLat * sinLat +
+    Math.cos(toRad(a[0])) * Math.cos(toRad(b[0])) * sinLng * sinLng;
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
 
 function formatThaiDateTime(iso?: string | null): string {
   if (!iso) return '';
@@ -362,9 +402,10 @@ export default function FarmingChecklistsPage() {
 
   // เลือกดูรายชื่อสมาชิกรายบุคคล (ค่าเริ่มต้นดูของทุกคนหรือเลือกเฉพาะบุคคลได้)
   const [selectedMemberId, setSelectedMemberId] = useState<string>('ALL');
-  const [scopeFilter, setScopeFilter] = useState<'MINE' | 'ALL'>(() =>
+  const [scopeFilter, setScopeFilter] = useState<'MINE' | 'SHARED' | 'ALL'>(() =>
     activeActor.memberId ? 'MINE' : 'ALL'
   );
+  const [showDistantPlots, setShowDistantPlots] = useState<boolean>(false);
   const [activitySearchQuery, setActivitySearchQuery] = useState<string>('');
   const [statusTab, setStatusTab] = useState<ChecklistStatusTab>('ALL');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
@@ -682,7 +723,7 @@ export default function FarmingChecklistsPage() {
           time: newNoteAlertTime || '08:00',
           windowStart: newNoteAlertWindowStart || '08:00',
           windowEnd: newNoteAlertWindowEnd || '17:00',
-          intervalMins: 30,
+          intervalMins: newNoteAlertIntervalMins || 30,
           subject: res.data.title,
           body: newNoteBody.trim(),
           withEmail: false,
@@ -1021,7 +1062,29 @@ export default function FarmingChecklistsPage() {
   const [newNoteAlertMode, setNewNoteAlertMode] = useState<'ONCE' | 'WINDOW'>('ONCE');
   const [newNoteAlertWindowStart, setNewNoteAlertWindowStart] = useState<string>('08:00');
   const [newNoteAlertWindowEnd, setNewNoteAlertWindowEnd] = useState<string>('17:00');
+  const [newNoteAlertIntervalMins, setNewNoteAlertIntervalMins] = useState<number>(30);
   const [newNoteAlertDateMode, setNewNoteAlertDateMode] = useState<'SINGLE_DATE' | 'DATE_RANGE' | 'EVERY_DAY'>('SINGLE_DATE');
+  const [logSubNotes, setLogSubNotes] = useState<Record<string, LogSubNote[]>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem(LOG_SUBNOTES_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as Record<string, LogSubNote[]>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [openSubNoteFormLogId, setOpenSubNoteFormLogId] = useState<string | null>(null);
+  const [subNoteText, setSubNoteText] = useState<string>('');
+  const [subNoteVisibility, setSubNoteVisibility] = useState<'PRIVATE' | 'GROUP_ONLY' | 'PUBLIC'>('GROUP_ONLY');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(LOG_SUBNOTES_STORAGE_KEY, JSON.stringify(logSubNotes));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [logSubNotes]);
   const [newNotePhotoUrl, setNewNotePhotoUrl] = useState<string>('');
   const [notePhotos, setNotePhotos] = useState<Record<string, string>>({});
   const [createModalKind, setCreateModalKind] = useState<'NOTE_FOLDER' | 'PLOT_FOLDER'>('NOTE_FOLDER');
@@ -1433,27 +1496,87 @@ export default function FarmingChecklistsPage() {
     return plots.filter((p) => p.memberId === selectedMemberId);
   }, [plots, selectedMemberId]);
 
-  const visibleMemberPlots = useMemo(
-    () =>
-      memberPlots.filter((plot) => {
-        if (scopeFilter === 'MINE' && activeActor.memberId && plot.memberId !== activeActor.memberId) {
-          return false;
+  const sharedPlotIdSet = useMemo(() => {
+    const ids = new Set<string>();
+    incomingShareRequests.forEach((req) => {
+      if (req.status === 'REJECTED') return;
+      const targetLog = activityLogs.find((l) => l.id === req.logId);
+      if (targetLog?.plotId) {
+        ids.add(targetLog.plotId);
+      } else {
+        const matchedPlot = plots.find((p) => p.name === req.plotName);
+        if (matchedPlot) ids.add(matchedPlot.id);
+      }
+    });
+    return ids;
+  }, [activityLogs, incomingShareRequests, plots]);
+
+  const actorPlotCentroids = useMemo(() => {
+    if (!activeActor.memberId) return [] as Array<[number, number]>;
+    return plots
+      .filter((p) => p.memberId === activeActor.memberId)
+      .map(getPlotCentroid)
+      .filter((c): c is [number, number] => c !== null);
+  }, [activeActor.memberId, plots]);
+
+  const { visibleMemberPlots, hiddenDistantCount } = useMemo(() => {
+    let distantSkipped = 0;
+    const filtered = memberPlots.filter((plot) => {
+      const vis = normalizeVisibilityMode(plot.historyVisibility ?? plot.visibilityMode);
+      if (vis === 'PRIVATE' && !canViewActivityLog(activeActor, plot)) return false;
+
+      const isMine = Boolean(activeActor.memberId) && plot.memberId === activeActor.memberId;
+      const isShared =
+        !isMine &&
+        (sharedPlotIdSet.has(plot.id) ||
+          vis === 'GROUP_ONLY' ||
+          Boolean(activeActor.memberId && (linkedPlotIdsByPlotId[plot.id] ?? []).length > 0));
+
+      if (scopeFilter === 'MINE') {
+        return isMine;
+      }
+      if (scopeFilter === 'SHARED') {
+        return isShared;
+      }
+      // โหมด "ทั้งหมด": แสดงแปลงของเรา + แปลงที่แชร์ + แปลงใกล้เคียงในระยะ 30 กม. ตามพิกัดแผนที่
+      if (!showDistantPlots && !isMine && !isShared && actorPlotCentroids.length > 0) {
+        const centroid = getPlotCentroid(plot);
+        if (centroid) {
+          const isNearby = actorPlotCentroids.some(
+            (mine) => haversineKm(mine, centroid) <= NEARBY_PLOT_RADIUS_KM
+          );
+          if (!isNearby) {
+            distantSkipped += 1;
+            return false;
+          }
         }
-        return (
-          normalizeVisibilityMode(plot.historyVisibility ?? plot.visibilityMode) !== 'PRIVATE' ||
-          canViewActivityLog(activeActor, plot)
-        );
-      }),
-    [activeActor, memberPlots, scopeFilter]
-  );
+      }
+      return true;
+    });
+    return { visibleMemberPlots: filtered, hiddenDistantCount: distantSkipped };
+  }, [
+    activeActor,
+    actorPlotCentroids,
+    linkedPlotIdsByPlotId,
+    memberPlots,
+    scopeFilter,
+    sharedPlotIdSet,
+    showDistantPlots,
+  ]);
 
   const visibleNoteFolders = useMemo(() => {
-    const base =
-      scopeFilter === 'MINE' && activeActor.memberId
-        ? noteFolders.filter((f) => f.ownerMemberId === activeActor.memberId)
-        : noteFolders;
+    const base = noteFolders.filter((f) => {
+      const isMine = Boolean(activeActor.memberId) && f.ownerMemberId === activeActor.memberId;
+      const vis = normalizeVisibilityMode(f.visibilityMode);
+      if (vis === 'PRIVATE' && !isMine && activeActor.role !== 'ADMIN') return false;
+      if (scopeFilter === 'MINE') return isMine;
+      if (scopeFilter === 'SHARED') {
+        return !isMine && (vis === 'GROUP_ONLY' || vis === 'PUBLIC');
+      }
+      return true;
+    });
     return sortByOrderIds(base, folderOrderIds);
-  }, [activeActor.memberId, folderOrderIds, noteFolders, scopeFilter]);
+  }, [activeActor.memberId, activeActor.role, folderOrderIds, noteFolders, scopeFilter]);
 
   const inboxNotes = useMemo(
     () => sortByOrderIds(quickNotes.filter((n) => !n.folderId), noteOrderIds),
@@ -1798,13 +1921,6 @@ export default function FarmingChecklistsPage() {
                       <EyeOff className="h-4 w-4 text-stone-600" />
                       <span>แฟ้มที่ซ่อน ({hiddenPlotIds.length})</span>
                     </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem asChild>
-                      <Link href="/varieties">
-                        <Sprout className="h-4 w-4 text-stone-600" />
-                        <span>ขอเพิ่มพันธุ์ข้าวใหม่</span>
-                      </Link>
-                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -1840,6 +1956,18 @@ export default function FarmingChecklistsPage() {
                   </button>
                   <button
                     type="button"
+                    aria-pressed={scopeFilter === 'SHARED'}
+                    onClick={() => setScopeFilter('SHARED')}
+                    className={`min-h-9 rounded-md px-2.5 py-1 transition ${
+                      scopeFilter === 'SHARED'
+                        ? 'bg-emerald-900 text-white'
+                        : 'text-stone-700 hover:bg-stone-100 hover:text-stone-950'
+                    }`}
+                  >
+                    แชร์กับฉัน
+                  </button>
+                  <button
+                    type="button"
                     aria-pressed={scopeFilter === 'ALL'}
                     onClick={() => setScopeFilter('ALL')}
                     className={`min-h-9 rounded-md px-2.5 py-1 transition ${
@@ -1851,6 +1979,20 @@ export default function FarmingChecklistsPage() {
                     ทั้งหมด
                   </button>
                 </div>
+              )}
+              {scopeFilter === 'ALL' && (hiddenDistantCount > 0 || showDistantPlots) && (
+                <button
+                  type="button"
+                  onClick={() => setShowDistantPlots((prev) => !prev)}
+                  className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-900 hover:bg-sky-100"
+                >
+                  <MapPin className="h-3.5 w-3.5" />
+                  <span>
+                    {showDistantPlots
+                      ? 'ซ่อนแปลงไกล (>30 กม.)'
+                      : `แสดงเฉพาะใกล้เคียง ≤30 กม. (+ดูอีก ${hiddenDistantCount} แปลงไกล)`}
+                  </span>
+                </button>
               )}
               <label className="relative block min-w-[11rem] flex-1">
                 <span className="sr-only">ค้นหาแปลงและกิจกรรม</span>
@@ -2082,8 +2224,8 @@ export default function FarmingChecklistsPage() {
           />
         ) : (
         <div className={incomingShareRequests.length > 0 ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 items-start' : 'space-y-4'}>
-          {/* พื้นที่หลัก: เต็มความกว้างอัตโนมัติเมื่อไม่มีคำขอแชร์ค้าง */}
-          <div className={incomingShareRequests.length > 0 ? 'lg:col-span-8 xl:col-span-9 space-y-4' : 'space-y-4'}>
+          {/* พื้นที่หลัก: เต็มความกว้างอัตโนมัติเมื่อไม่มีคำขอแชร์ค้าง (จัดเรียง order-1 โน้ตนอกแฟ้ม, order-2 แฟ้มแปลงนา #1/#2, order-3 แฟ้มสร้างเอง) */}
+          <div className={incomingShareRequests.length > 0 ? 'lg:col-span-8 xl:col-span-9 flex flex-col gap-4' : 'flex flex-col gap-4'}>
             {/* 1. หน้าโน้ตบันทึกนอกแฟ้ม (แสดงเต็มเมื่อมีโน้ตหรือเปิดฟอร์มจดโน้ต; ถ้ายุบไว้จะเป็นแถบเล็กกะทัดรัด) */}
             {Boolean(activeActor.memberId) && (isInboxFormOpen || quickNotes.filter((n) => !n.folderId).length > 0) && (
               <section
@@ -2108,7 +2250,7 @@ export default function FarmingChecklistsPage() {
                       : raw || draggedNoteId;
                   if (nid) void handleMoveQuickNote(nid, '');
                 }}
-                className={`rounded-xl border bg-white p-4 shadow-2xs transition ${
+                className={`order-1 rounded-xl border bg-white p-4 shadow-2xs transition ${
                   dragOverFolderId === 'INBOX'
                     ? 'border-emerald-700 ring-2 ring-emerald-600/40 bg-emerald-50/40'
                     : 'border-stone-200'
@@ -2334,17 +2476,34 @@ export default function FarmingChecklistsPage() {
                               onChange={setNewNoteAlertTime}
                             />
                           ) : (
-                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                              <TimeWheelPicker
-                                label="เวลาเริ่มต้น"
-                                value={newNoteAlertWindowStart}
-                                onChange={setNewNoteAlertWindowStart}
-                              />
-                              <TimeWheelPicker
-                                label="เวลาสิ้นสุด"
-                                value={newNoteAlertWindowEnd}
-                                onChange={setNewNoteAlertWindowEnd}
-                              />
+                            <div className="space-y-2.5">
+                              <div className="flex flex-wrap items-start gap-3">
+                                <TimeWheelPicker
+                                  label="เวลาเริ่มต้น"
+                                  value={newNoteAlertWindowStart}
+                                  onChange={setNewNoteAlertWindowStart}
+                                />
+                                <TimeWheelPicker
+                                  label="เวลาสิ้นสุด"
+                                  value={newNoteAlertWindowEnd}
+                                  onChange={setNewNoteAlertWindowEnd}
+                                />
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[11px] font-bold text-stone-700">ความถี่แจ้งเตือน:</span>
+                                <select
+                                  value={newNoteAlertIntervalMins}
+                                  onChange={(e) => setNewNoteAlertIntervalMins(Number(e.target.value))}
+                                  className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-semibold text-stone-900 focus:border-emerald-700 focus:outline-none"
+                                >
+                                  <option value={15}>ทุก 15 นาที</option>
+                                  <option value={30}>ทุก 30 นาที</option>
+                                  <option value={60}>ทุก 1 ชม.</option>
+                                </select>
+                                <span className="text-[11px] text-amber-800">
+                                  ({newNoteAlertWindowStart || '08:00'} – {newNoteAlertWindowEnd || '17:00'} น.)
+                                </span>
+                              </div>
                             </div>
                           )}
                         </div>
@@ -2559,7 +2718,8 @@ export default function FarmingChecklistsPage() {
             )}
 
             {/* 2. แฟ้มอิสระที่ผู้ใช้สร้างเอง (รองรับ Drag & Drop และสิทธิ์ 3 ระดับ) */}
-            {visibleNoteFolders.map((folder) => {
+            <div className="order-3 space-y-4">
+            {visibleNoteFolders.map((folder, fIdx) => {
               const folderNotes = sortByOrderIds(
                 quickNotes.filter((n) => n.folderId === folder.id),
                 noteOrderIds
@@ -2582,8 +2742,19 @@ export default function FarmingChecklistsPage() {
                 return canViewActivityLog(activeActor, targetPlot, log);
               });
               return (
+                <div key={folder.id} className="group">
+                  <div className="flex items-center justify-between px-1">
+                    <div className="inline-flex items-center gap-1.5 rounded-t-xl border border-b-0 border-stone-200 bg-stone-100/90 px-3 py-1 text-xs font-bold text-stone-700">
+                      <span>แฟ้ม #{searchablePlots.length + fIdx + 1}</span>
+                      {folderLinkedPlots.length > 0 && (
+                        <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-bold text-sky-900">
+                          <Link2 className="h-3 w-3" />
+                          +{folderLinkedPlots.length} แปลง
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 <motion.section
-                  key={folder.id}
                   layout={!prefersReducedMotion ? 'position' : false}
                   transition={{ layout: { duration: 0.22, ease: [0.16, 1, 0.3, 1] } }}
                   onDragOver={(e) => {
@@ -3374,8 +3545,11 @@ export default function FarmingChecklistsPage() {
                     </div>
                   )}
                 </motion.section>
+                </div>
               );
             })}
+            </div>
+            <div className="order-2 space-y-4">
             {searchablePlots.length === 0 ? (
               <div className="rounded-xl border border-stone-200 bg-white p-5 text-sm text-stone-700" role="status">
                 ไม่พบแปลงหรือบันทึกที่ตรงกับตัวกรองนี้
@@ -4524,6 +4698,137 @@ export default function FarmingChecklistsPage() {
                                   </DropdownMenu>
                                 </div>
                               </div>
+                              {/* โน้ตย่อยใต้บันทึก (ต่อยอดจากบันทึกได้ตามสิทธิ์ 3 ระดับ) */}
+                              {(() => {
+                                const allSubNotes = logSubNotes[log.id] ?? [];
+                                const visibleSubNotes = allSubNotes.filter((sn) => {
+                                  if (sn.visibilityMode === 'PUBLIC') return true;
+                                  if (sn.visibilityMode === 'GROUP_ONLY') return Boolean(activeActor.memberId);
+                                  return (
+                                    activeActor.role === 'ADMIN' ||
+                                    sn.authorId === activeActor.memberId ||
+                                    isPlotOwnerOrAdmin
+                                  );
+                                });
+                                const isFormOpen = openSubNoteFormLogId === log.id;
+                                return (
+                                  <div className="mt-2 border-t border-stone-200/70 pt-2 space-y-1.5">
+                                    {visibleSubNotes.map((sn) => {
+                                      const canDeleteSn =
+                                        activeActor.role === 'ADMIN' ||
+                                        sn.authorId === activeActor.memberId ||
+                                        isPlotOwnerOrAdmin;
+                                      const visMeta =
+                                        sn.visibilityMode === 'PRIVATE'
+                                          ? '🔒 ส่วนตัว'
+                                          : sn.visibilityMode === 'GROUP_ONLY'
+                                          ? '👥 เฉพาะกลุ่ม'
+                                          : '🌐 สาธารณะ';
+                                      return (
+                                        <div
+                                          key={sn.id}
+                                          className="flex items-start justify-between gap-2 rounded-lg border border-stone-200/80 bg-stone-50/70 px-2.5 py-1.5 text-[11px]"
+                                        >
+                                          <div className="min-w-0 flex-1 space-y-0.5">
+                                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold text-stone-600">
+                                              <span>{sn.authorName}</span>
+                                              <span>•</span>
+                                              <span>{visMeta}</span>
+                                              <span>•</span>
+                                              <span>{formatThaiDateTime(sn.createdAt)}</span>
+                                            </div>
+                                            <p className="text-xs text-stone-800 whitespace-pre-wrap">{sn.content}</p>
+                                          </div>
+                                          {canDeleteSn && (
+                                            <button
+                                              type="button"
+                                              aria-label="ลบโน้ตใต้บันทึก"
+                                              onClick={() =>
+                                                setLogSubNotes((prev) => ({
+                                                  ...prev,
+                                                  [log.id]: (prev[log.id] ?? []).filter((item) => item.id !== sn.id),
+                                                }))
+                                              }
+                                              className="shrink-0 rounded p-1 text-stone-400 hover:bg-rose-50 hover:text-rose-700"
+                                            >
+                                              <X className="h-3 w-3" />
+                                            </button>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                    {Boolean(activeActor.memberId) && (
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenSubNoteFormLogId(isFormOpen ? null : log.id);
+                                            setSubNoteText('');
+                                            setSubNoteVisibility('GROUP_ONLY');
+                                          }}
+                                          className="inline-flex items-center gap-1 rounded-md border border-stone-300 bg-white px-2 py-0.5 text-[11px] font-bold text-stone-700 hover:bg-stone-100"
+                                        >
+                                          <StickyNote className="h-3 w-3 text-emerald-700" />
+                                          <span>{isFormOpen ? 'ปิดฟอร์มโน้ต' : '+ โน้ตใต้บันทึก'}</span>
+                                        </button>
+                                      </div>
+                                    )}
+                                    {isFormOpen && (
+                                      <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-2 space-y-2">
+                                        <Input
+                                          value={subNoteText}
+                                          onChange={(e) => setSubNoteText(e.target.value)}
+                                          placeholder="เพิ่มโน้ตต่อท้ายบันทึกนี้..."
+                                          className="h-8 text-xs"
+                                        />
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <select
+                                            value={subNoteVisibility}
+                                            onChange={(e) =>
+                                              setSubNoteVisibility(
+                                                e.target.value as 'PRIVATE' | 'GROUP_ONLY' | 'PUBLIC'
+                                              )
+                                            }
+                                            aria-label="สิทธิ์การดูโน้ตใต้บันทึก"
+                                            className="h-8 rounded-md border border-stone-300 bg-white px-2 text-[11px] font-bold text-stone-800"
+                                          >
+                                            <option value="PRIVATE">🔒 ส่วนตัว (เฉพาะฉัน/เจ้าของแปลง)</option>
+                                            <option value="GROUP_ONLY">👥 เฉพาะกลุ่มสมาชิก</option>
+                                            <option value="PUBLIC">🌐 สาธารณะ (ทุกคน)</option>
+                                          </select>
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            disabled={!subNoteText.trim()}
+                                            onClick={() => {
+                                              if (!subNoteText.trim()) return;
+                                              const entry: LogSubNote = {
+                                                id: `sn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                                logId: log.id,
+                                                authorId: activeActor.memberId || 'guest',
+                                                authorName: activeActor.name || 'สมาชิก',
+                                                content: subNoteText.trim(),
+                                                visibilityMode: subNoteVisibility,
+                                                createdAt: new Date().toISOString(),
+                                              };
+                                              setLogSubNotes((prev) => ({
+                                                ...prev,
+                                                [log.id]: [...(prev[log.id] ?? []), entry],
+                                              }));
+                                              setSubNoteText('');
+                                              setOpenSubNoteFormLogId(null);
+                                              setStatusBanner('เพิ่มโน้ตใต้บันทึกเรียบร้อยแล้ว');
+                                            }}
+                                            className="h-8 px-3 text-[11px]"
+                                          >
+                                            บันทึกโน้ต
+                                          </Button>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </div>
                             );
                           })
@@ -4539,6 +4844,7 @@ export default function FarmingChecklistsPage() {
                 </motion.div>
               );
             })}
+            </div>
           </div>
 
           {/* ฝั่งขวา: แสดงเฉพาะเมื่อมีคำขอแชร์เข้ามา หรือให้ดูคำอธิบายสิทธิ์แบบกะทัดรัดด้านล่าง */}

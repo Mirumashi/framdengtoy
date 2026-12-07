@@ -611,11 +611,112 @@ export default function UnifiedVillageGisMap({
     return () => window.cancelAnimationFrame(rafId);
   }, [isDrawNewPlotMode, mode]);
 
-  // 3. วาดแปลงนาทั้งหมด + แสดง "รูปโปรไฟล์เจ้าของแปลง" กลางแปลงนาทุกแปลง
+  // 3. วาดแปลงนาทั้งหมด + แสดง "รูปโปรไฟล์เจ้าของแปลง" กลางแปลงนาทุกแปลง (รวมกลุ่มตามอำเภอ→จังหวัดเมื่อซูมออกไกล)
   useEffect(() => {
     const layer = plotsLayerRef.current;
-    if (!layer || !isMapAlive(mapRef.current)) return;
+    const map = mapRef.current;
+    if (!layer || !isMapAlive(map)) return;
     layer.clearLayers();
+
+    // กรณีซูมออกไกล (<= 12): รวมแปลงนาและหมุดบริการเป็นป้ายพื้นที่ เรียงจาก อำเภอ → จังหวัด เพื่อไม่ให้รกจอ
+    if (currentZoom <= 12 && !isDrawNewPlotMode) {
+      const cellDeg = currentZoom <= 10 ? 0.55 : 0.14;
+      const groups = new Map<
+        string,
+        {
+          latSum: number;
+          lngSum: number;
+          pointCount: number;
+          plotCount: number;
+          pinCount: number;
+          labelHint: string;
+        }
+      >();
+
+      const extractDistrictProvince = (text?: string): string | null => {
+        if (!text) return null;
+        const dist = text.match(/(?:อ\.|อำเภอ)\s*([^\s,]+)/)?.[1];
+        const prov = text.match(/(?:จ\.|จังหวัด)\s*([^\s,]+)/)?.[1];
+        if (currentZoom <= 10) return prov ? `จ.${prov}` : null;
+        if (dist && prov) return `อ.${dist} จ.${prov}`;
+        if (dist) return `อ.${dist}`;
+        if (prov) return `จ.${prov}`;
+        return null;
+      };
+
+      const addToGroup = (lat: number, lng: number, kind: 'PLOT' | 'PIN', hint?: string) => {
+        const key = `${Math.round(lat / cellDeg)}:${Math.round(lng / cellDeg)}`;
+        const existing = groups.get(key) ?? {
+          latSum: 0,
+          lngSum: 0,
+          pointCount: 0,
+          plotCount: 0,
+          pinCount: 0,
+          labelHint: '',
+        };
+        existing.latSum += lat;
+        existing.lngSum += lng;
+        existing.pointCount += 1;
+        if (kind === 'PLOT') existing.plotCount += 1;
+        else existing.pinCount += 1;
+        if (!existing.labelHint && hint) existing.labelHint = hint;
+        groups.set(key, existing);
+      };
+
+      visiblePlots.forEach((plot) => {
+        if (!plot.points || plot.points.length < 3) return;
+        const b = L.latLngBounds(plot.points as L.LatLngExpression[]).getCenter();
+        addToGroup(b.lat, b.lng, 'PLOT', extractDistrictProvince(plot.name) ?? '');
+      });
+      visibleServicePins.forEach((pin) => {
+        if (!Number.isFinite(pin.lat) || !Number.isFinite(pin.lng)) return;
+        addToGroup(
+          pin.lat,
+          pin.lng,
+          'PIN',
+          extractDistrictProvince(`${pin.description || ''} ${pin.name || ''}`) ?? ''
+        );
+      });
+
+      groups.forEach((g) => {
+        if (g.pointCount === 0) return;
+        const cLat = g.latSum / g.pointCount;
+        const cLng = g.lngSum / g.pointCount;
+        const isThungLomArea =
+          Math.abs(cLat - 18.23) < 0.35 && Math.abs(cLng - 100.22) < 0.35;
+        const defaultLabel =
+          currentZoom <= 10
+            ? isThungLomArea
+              ? 'จ.แพร่'
+              : 'พื้นที่ใกล้เคียง'
+            : isThungLomArea
+              ? 'อ.ร้องกวาง จ.แพร่'
+              : 'เขตชุมชน';
+        const areaTitle = g.labelHint || defaultLabel;
+        const summaryParts: string[] = [];
+        if (g.plotCount > 0) summaryParts.push(`${g.plotCount} แปลง`);
+        if (g.pinCount > 0) summaryParts.push(`${g.pinCount} หมุด`);
+
+        const safeAreaTitle = areaTitle.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const safeSummary = summaryParts.join(' • ').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const clusterIcon = L.divIcon({
+          className: 'thunglom-area-cluster-badge',
+          html: `<div style="display:inline-flex;flex-direction:column;align-items:center;gap:2px;padding:6px 12px;border-radius:9999px;background:rgba(20,32,24,0.94);color:#f8fafc;border:2px solid #4ade80;box-shadow:0 6px 18px rgba(0,0,0,0.35);white-space:nowrap;cursor:pointer;">
+            <span style="font-size:12px;font-weight:800;letter-spacing:0.01em;">📍 ${safeAreaTitle}</span>
+            <span style="font-size:10px;font-weight:700;color:#bbf7d0;">${safeSummary}</span>
+          </div>`,
+          iconSize: [160, 46],
+          iconAnchor: [80, 23],
+        });
+
+        const clusterMarker = L.marker([cLat, cLng], { icon: clusterIcon });
+        clusterMarker.on('click', () => {
+          map.flyTo([cLat, cLng], currentZoom <= 10 ? 12 : 15, { duration: 0.55 });
+        });
+        clusterMarker.addTo(layer);
+      });
+      return;
+    }
 
     visiblePlots.forEach((plot) => {
       if (!plot.points || plot.points.length < 3) return;
@@ -818,6 +919,8 @@ export default function UnifiedVillageGisMap({
     });
   }, [
     visiblePlots,
+    visibleServicePins,
+    currentZoom,
     selectedPlot.id,
     activeActor,
     issueReports,
@@ -850,6 +953,9 @@ export default function UnifiedVillageGisMap({
     const layer = servicePinsLayerRef.current;
     if (!layer || !isMapAlive(mapRef.current)) return;
     layer.clearLayers();
+
+    // เมื่อซูมออกไกล (<= 12) หมุดบริการจะถูกรวมอยู่ในป้ายเขตอำเภอ→จังหวัดแล้ว เพื่อไม่ให้รกจอ
+    if (currentZoom <= 12 && !movingPinId) return;
 
     visibleServicePins.forEach((pin) => {
       const meta = PIN_CATEGORY_META[pin.category] ?? PIN_CATEGORY_META.OTHER;

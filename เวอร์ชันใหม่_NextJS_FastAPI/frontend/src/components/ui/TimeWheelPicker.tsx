@@ -64,8 +64,10 @@ export function TimeWheelPicker({ label, value, onChange }: TimeWheelPickerProps
     commitTime(now.getHours(), now.getMinutes());
   };
 
+  const QUICK_PRESETS = ['04:00', '06:00', '09:00', '12:00', '17:00'];
+
   return (
-    <div className="rounded-xl border border-stone-200 bg-gradient-to-b from-stone-50 to-white p-2.5 shadow-2xs dark:border-stone-700 dark:from-[#121a15] dark:to-[#0f1612]">
+    <div className="w-full max-w-[300px] rounded-xl border border-stone-200 bg-gradient-to-b from-stone-50 to-white p-2.5 shadow-2xs dark:border-stone-700 dark:from-[#121a15] dark:to-[#0f1612]">
       <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] font-bold text-stone-700 dark:text-stone-300">
         <span className="inline-flex min-w-0 items-center gap-1 truncate">
           <Clock className="h-3 w-3 shrink-0 text-emerald-700 dark:text-emerald-400" />
@@ -231,6 +233,26 @@ export function TimeWheelPicker({ label, value, onChange }: TimeWheelPickerProps
         <span className="self-center pl-0.5 text-xs font-bold text-stone-500 dark:text-stone-400">
           น.
         </span>
+      </div>
+
+      <div className="mt-2 flex flex-wrap items-center justify-center gap-1">
+        {QUICK_PRESETS.map((preset) => {
+          const active = value === preset;
+          return (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => onChange(preset)}
+              className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold transition ${
+                active
+                  ? 'bg-emerald-700 text-white shadow-2xs dark:bg-emerald-600'
+                  : 'border border-stone-200 bg-white/80 text-stone-600 hover:border-emerald-400 hover:text-emerald-800 dark:border-stone-700 dark:bg-[#16201a] dark:text-stone-300 dark:hover:border-emerald-600'
+              }`}
+            >
+              {preset}
+            </button>
+          );
+        })}
       </div>
     </div>
   );

@@ -2286,6 +2286,39 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
               const firedToday = item.lastFiredSlot?.startsWith(today);
               isDue = !firedToday && totalMins >= targetMins && totalMins <= targetMins + 2;
             }
+          } else if (item.mode === 'WINDOW' && item.windowStart && item.windowEnd) {
+            const [sh, sm] = item.windowStart.split(':').map(Number);
+            const [eh, em] = item.windowEnd.split(':').map(Number);
+            if (!Number.isNaN(sh) && !Number.isNaN(sm) && !Number.isNaN(eh) && !Number.isNaN(em)) {
+              const startMins = sh * 60 + sm;
+              const endMins = eh * 60 + em;
+              const interval = Math.max(5, Number(item.intervalMins) || 30);
+              const inWindow =
+                startMins <= endMins
+                  ? totalMins >= startMins && totalMins <= endMins
+                  : totalMins >= startMins || totalMins <= endMins;
+              if (inWindow) {
+                const elapsed =
+                  totalMins >= startMins ? totalMins - startMins : 1440 - startMins + totalMins;
+                const bucket = Math.floor(elapsed / interval);
+                const bucketSlot = `${today}-w${bucket}`;
+                if (item.lastFiredSlot !== bucketSlot && elapsed % interval <= 2) {
+                  isDue = true;
+                  changed = true;
+                  setStatusBanner(`🔔 ถึงเวลาแจ้งเตือนช่วง (${item.windowStart}–${item.windowEnd} น.): ${item.subject}`);
+                  if ('Notification' in window && Notification.permission === 'granted') {
+                    try {
+                      new Notification(item.subject, {
+                        body: item.body || 'แจ้งเตือนงานทำนา กลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9',
+                      });
+                    } catch {
+                      // ignore notification error
+                    }
+                  }
+                  return { ...item, lastFiredSlot: bucketSlot };
+                }
+              }
+            }
           }
           if (!isDue) return item;
           changed = true;
