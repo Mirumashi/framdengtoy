@@ -512,6 +512,8 @@ export default function FarmingChecklistsPage() {
   const [newNoteVisibility, setNewNoteVisibility] = useState<CanonicalVisibilityMode>('PRIVATE');
   const [newNoteTargetFolderId, setNewNoteTargetFolderId] = useState<string>('');
   const [alertModalOpen, setAlertModalOpen] = useState<boolean>(false);
+  const [alertSourceKind, setAlertSourceKind] = useState<'CUSTOM' | 'NOTE' | 'LOG'>('CUSTOM');
+  const [alertSourceId, setAlertSourceId] = useState<string>('');
   const [alertEmailTo, setAlertEmailTo] = useState<string>('');
   const [alertSubject, setAlertSubject] = useState<string>('แจ้งเตือนงานทำนา กลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9');
   const [alertBody, setAlertBody] = useState<string>('');
@@ -1865,6 +1867,17 @@ export default function FarmingChecklistsPage() {
                       <FolderPlus className="h-4 w-4 sm:mr-1" />
                       <span>สร้างแฟ้ม</span>
                     </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setAlertModalOpen(true)}
+                      className="min-h-10 whitespace-nowrap rounded-lg px-3 text-sm"
+                    >
+                      <Bell className="h-4 w-4 text-amber-600 sm:mr-1" />
+                      <span>
+                        แจ้งเตือน{scheduledAlerts.length > 0 ? ` (${scheduledAlerts.length})` : ''}
+                      </span>
+                    </Button>
                   </>
                 )}
                 <DropdownMenu>
@@ -1879,18 +1892,6 @@ export default function FarmingChecklistsPage() {
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-56">
-                    {Boolean(activeActor.memberId) && (
-                      <>
-                        <DropdownMenuItem onClick={() => setAlertModalOpen(true)}>
-                          <Bell className="h-4 w-4 text-stone-600" />
-                          <span>
-                            ส่งแจ้งเตือน (คอม/มือถือ/เมล)
-                            {scheduledAlerts.length > 0 ? ` (${scheduledAlerts.length})` : ''}
-                          </span>
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                      </>
-                    )}
                     {viewMode === 'FOLDERS' && (
                       <>
                         <DropdownMenuItem
@@ -5765,6 +5766,87 @@ export default function FarmingChecklistsPage() {
               </button>
             </div>
             <form onSubmit={(e) => void handleSendAlertSubmit(e, false)} className="space-y-3 text-xs">
+              <div className="rounded-xl border border-stone-200 bg-stone-50 p-2.5 space-y-2">
+                <FieldLabel>เลือกเรื่องที่ต้องการแจ้งเตือน</FieldLabel>
+                <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-stone-200/70 p-1">
+                  {(
+                    [
+                      ['CUSTOM', 'กำหนดเอง'],
+                      ['NOTE', `จากโน้ต (${quickNotes.length})`],
+                      ['LOG', `จากบันทึก (${activityLogs.length})`],
+                    ] as const
+                  ).map(([kind, label]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => {
+                        setAlertSourceKind(kind);
+                        setAlertSourceId('');
+                      }}
+                      className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
+                        alertSourceKind === kind
+                          ? 'bg-white text-emerald-900 shadow-xs'
+                          : 'text-stone-600 hover:text-stone-900'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {alertSourceKind === 'NOTE' && (
+                  <select
+                    value={alertSourceId}
+                    aria-label="เลือกโน้ตที่จะแจ้งเตือน"
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setAlertSourceId(id);
+                      const found = quickNotes.find((n) => n.id === id);
+                      if (found) {
+                        setAlertSubject(`แจ้งเตือน: ${found.title}`);
+                        setAlertBody(found.note || '');
+                      }
+                    }}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
+                  >
+                    <option value="">-- เลือกโน้ต --</option>
+                    {quickNotes.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.title}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {alertSourceKind === 'LOG' && (
+                  <select
+                    value={alertSourceId}
+                    aria-label="เลือกบันทึกแปลงนาที่จะแจ้งเตือน"
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setAlertSourceId(id);
+                      const found = activityLogs.find((l) => l.id === id);
+                      if (found) {
+                        const plot = plots.find((p) => p.id === found.plotId);
+                        setAlertSubject(`แจ้งเตือน: ${found.title}`);
+                        setAlertBody(
+                          `${plot ? `${plot.name} • ` : ''}${found.stage}${found.note ? ` — ${found.note}` : ''}`
+                        );
+                      }
+                    }}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
+                  >
+                    <option value="">-- เลือกบันทึกแปลงนา --</option>
+                    {activityLogs.map((l) => {
+                      const plot = plots.find((p) => p.id === l.plotId);
+                      return (
+                        <option key={l.id} value={l.id}>
+                          {plot ? `[${plot.name}] ` : ''}
+                          {l.title} ({l.date.slice(0, 10)})
+                        </option>
+                      );
+                    })}
+                  </select>
+                )}
+              </div>
               <div>
                 <FieldLabel>รูปแบบการส่ง</FieldLabel>
                 <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-stone-100 p-1">
