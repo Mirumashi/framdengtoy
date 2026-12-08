@@ -405,28 +405,32 @@ export default function FarmingChecklistsPage() {
 
   // เลือกดูรายชื่อสมาชิกรายบุคคล (ค่าเริ่มต้นดูของทุกคนหรือเลือกเฉพาะบุคคลได้)
   const [selectedMemberId, setSelectedMemberId] = useState<string>('ALL');
-  const [scopeFilter, setScopeFilter] = useState<'MINE' | 'SHARED' | 'ALL'>(() =>
-    activeActor.memberId ? 'MINE' : 'ALL'
-  );
+  const [scopeFilter, setScopeFilter] = useState<'MINE' | 'SHARED' | 'ALL'>('ALL');
   const [showDistantPlots, setShowDistantPlots] = useState<boolean>(false);
   const [activitySearchQuery, setActivitySearchQuery] = useState<string>('');
   const [statusTab, setStatusTab] = useState<ChecklistStatusTab>('ALL');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
   const [logSortMode, setLogSortMode] = useState<'TIME_DESC' | 'TIME_ASC' | 'CUSTOM'>('TIME_DESC');
-  const [logOrderIds, setLogOrderIds] = useState<string[]>(() => {
-    if (typeof window === 'undefined') return [];
-    try {
-      const raw = window.localStorage.getItem('thunglom_log_order_ids_v1');
-      return raw ? (JSON.parse(raw) as string[]) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [logOrderIds, setLogOrderIds] = useState<string[]>([]);
+  const logOrderLoadedRef = useRef<boolean>(false);
   const [draggedLogId, setDraggedLogId] = useState<string | null>(null);
   const [alertFilterFolderId, setAlertFilterFolderId] = useState<string>('ALL');
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    if (!logOrderLoadedRef.current) {
+      logOrderLoadedRef.current = true;
+      try {
+        const raw = window.localStorage.getItem('thunglom_log_order_ids_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) setLogOrderIds(parsed as string[]);
+        }
+      } catch {
+        // ignore
+      }
+      return;
+    }
     try {
       window.localStorage.setItem('thunglom_log_order_ids_v1', JSON.stringify(logOrderIds));
     } catch {
@@ -541,14 +545,17 @@ export default function FarmingChecklistsPage() {
   const [selectedAlertNoteIds, setSelectedAlertNoteIds] = useState<string[]>([]);
   const [selectedAlertLogIds, setSelectedAlertLogIds] = useState<string[]>([]);
   const [alertEmailTo, setAlertEmailTo] = useState<string>('');
-  const [alertWebhookUrl, setAlertWebhookUrl] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
+  const [alertWebhookUrl, setAlertWebhookUrl] = useState<string>('');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
     try {
-      return window.localStorage.getItem('thunglom_alert_webhook_url_v1') || '';
+      const saved = window.localStorage.getItem('thunglom_alert_webhook_url_v1');
+      if (saved) setAlertWebhookUrl(saved);
     } catch {
-      return '';
+      // ignore
     }
-  });
+  }, []);
   const [alertSubject, setAlertSubject] = useState<string>('แจ้งเตือนงานทำนา กลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9');
   const [alertBody, setAlertBody] = useState<string>('');
   const [isSendingAlert, setIsSendingAlert] = useState<boolean>(false);
@@ -1196,21 +1203,29 @@ export default function FarmingChecklistsPage() {
   const [newNoteAlertWindowEnd, setNewNoteAlertWindowEnd] = useState<string>('17:00');
   const [newNoteAlertIntervalMins, setNewNoteAlertIntervalMins] = useState<number>(30);
   const [newNoteAlertDateMode, setNewNoteAlertDateMode] = useState<'SINGLE_DATE' | 'DATE_RANGE' | 'EVERY_DAY'>('SINGLE_DATE');
-  const [logSubNotes, setLogSubNotes] = useState<Record<string, LogSubNote[]>>(() => {
-    if (typeof window === 'undefined') return {};
-    try {
-      const raw = window.localStorage.getItem(LOG_SUBNOTES_STORAGE_KEY);
-      return raw ? (JSON.parse(raw) as Record<string, LogSubNote[]>) : {};
-    } catch {
-      return {};
-    }
-  });
+  const [logSubNotes, setLogSubNotes] = useState<Record<string, LogSubNote[]>>({});
+  const logSubNotesLoadedRef = useRef<boolean>(false);
   const [openSubNoteFormLogId, setOpenSubNoteFormLogId] = useState<string | null>(null);
   const [subNoteText, setSubNoteText] = useState<string>('');
   const [subNoteVisibility, setSubNoteVisibility] = useState<'PRIVATE' | 'GROUP_ONLY' | 'PUBLIC'>('GROUP_ONLY');
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    if (!logSubNotesLoadedRef.current) {
+      logSubNotesLoadedRef.current = true;
+      try {
+        const raw = window.localStorage.getItem(LOG_SUBNOTES_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Record<string, LogSubNote[]>;
+          if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+            setLogSubNotes(parsed);
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return;
+    }
     try {
       window.localStorage.setItem(LOG_SUBNOTES_STORAGE_KEY, JSON.stringify(logSubNotes));
     } catch {

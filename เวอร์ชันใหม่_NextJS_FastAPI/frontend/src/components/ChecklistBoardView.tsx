@@ -1151,8 +1151,9 @@ export default function ChecklistBoardView({
         {/* แท็บลอยพับได้มุมขวาบนสำหรับสร้างโน้ต/บันทึก/แฟ้ม/แจ้งเตือนบนกระดานโดยตรง */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className="sticky top-3 z-30 ml-auto mr-3 w-fit max-w-[calc(100%-1.5rem)]"
+          className="sticky top-3 z-40 ml-auto mr-3 h-0 w-fit max-w-[calc(100%-1.5rem)] overflow-visible"
         >
           {!isDrawerOpen ? (
             <button
