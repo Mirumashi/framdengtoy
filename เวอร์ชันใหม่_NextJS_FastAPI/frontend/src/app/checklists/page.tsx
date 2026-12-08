@@ -517,6 +517,8 @@ export default function FarmingChecklistsPage() {
   const [alertModalOpen, setAlertModalOpen] = useState<boolean>(false);
   const [alertSourceKind, setAlertSourceKind] = useState<'CUSTOM' | 'NOTE' | 'LOG'>('CUSTOM');
   const [alertSourceId, setAlertSourceId] = useState<string>('');
+  const [selectedAlertNoteIds, setSelectedAlertNoteIds] = useState<string[]>([]);
+  const [selectedAlertLogIds, setSelectedAlertLogIds] = useState<string[]>([]);
   const [alertEmailTo, setAlertEmailTo] = useState<string>('');
   const [alertWebhookUrl, setAlertWebhookUrl] = useState<string>(() => {
     if (typeof window === 'undefined') return '';
@@ -5878,23 +5880,77 @@ export default function FarmingChecklistsPage() {
               </button>
             </div>
             <form onSubmit={(e) => void handleSendAlertSubmit(e, false)} className="space-y-3 text-xs">
+              {(() => {
+                const myAlertNotes = quickNotes.filter(
+                  (n) => Boolean(activeActor.memberId) && n.ownerMemberId === activeActor.memberId
+                );
+                const myAlertLogs = activityLogs.filter((l) => {
+                  if (!activeActor.memberId) return false;
+                  const plot = plots.find((p) => p.id === l.plotId);
+                  return plot?.memberId === activeActor.memberId;
+                });
+                const syncAlertFromSelection = (nextNoteIds: string[], nextLogIds: string[]) => {
+                  const pickedNotes = myAlertNotes.filter((n) => nextNoteIds.includes(n.id));
+                  const pickedLogs = myAlertLogs.filter((l) => nextLogIds.includes(l.id));
+                  const total = pickedNotes.length + pickedLogs.length;
+                  setAlertSourceId(pickedNotes[0]?.id || pickedLogs[0]?.id || '');
+                  if (total === 0) return;
+                  if (total === 1) {
+                    if (pickedNotes.length === 1) {
+                      const n = pickedNotes[0];
+                      setAlertSubject(`แจ้งเตือน: ${n.title}`);
+                      setAlertBody(n.note || '');
+                    } else {
+                      const l = pickedLogs[0];
+                      const plot = plots.find((p) => p.id === l.plotId);
+                      setAlertSubject(`แจ้งเตือน: ${l.title}`);
+                      setAlertBody(
+                        `${plot ? `${plot.name} • ` : ''}${l.stage}${l.note ? ` — ${l.note}` : ''}`
+                      );
+                    }
+                    return;
+                  }
+                  setAlertSubject(`แจ้งเตือนงานของฉัน (${total} รายการ)`);
+                  const lines = [
+                    ...pickedNotes.map((n) => `• [โน้ต] ${n.title}${n.note ? ` — ${n.note}` : ''}`),
+                    ...pickedLogs.map((l) => {
+                      const plot = plots.find((p) => p.id === l.plotId);
+                      return `• [บันทึก] ${plot ? `[${plot.name}] ` : ''}${l.title} (${l.date.slice(0, 10)})`;
+                    }),
+                  ];
+                  setAlertBody(lines.join('\n'));
+                };
+                const totalPicked = selectedAlertNoteIds.length + selectedAlertLogIds.length;
+                return (
               <div className="rounded-xl border border-stone-200 bg-stone-50 p-2.5 space-y-2">
-                <FieldLabel>เลือกเรื่องที่ต้องการแจ้งเตือน</FieldLabel>
+                <div className="flex items-center justify-between gap-2">
+                  <FieldLabel>เลือกเรื่องที่จะแจ้งเตือน (เฉพาะของคุณ)</FieldLabel>
+                  {totalPicked > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedAlertNoteIds([]);
+                        setSelectedAlertLogIds([]);
+                        setAlertSourceId('');
+                      }}
+                      className="text-[11px] font-bold text-rose-700 hover:underline"
+                    >
+                      ล้างที่เลือก ({totalPicked})
+                    </button>
+                  )}
+                </div>
                 <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-stone-200/70 p-1">
                   {(
                     [
                       ['CUSTOM', 'กำหนดเอง'],
-                      ['NOTE', `จากโน้ต (${quickNotes.length})`],
-                      ['LOG', `จากบันทึก (${activityLogs.length})`],
+                      ['NOTE', `โน้ตของฉัน (${myAlertNotes.length})`],
+                      ['LOG', `บันทึกของฉัน (${myAlertLogs.length})`],
                     ] as const
                   ).map(([kind, label]) => (
                     <button
                       key={kind}
                       type="button"
-                      onClick={() => {
-                        setAlertSourceKind(kind);
-                        setAlertSourceId('');
-                      }}
+                      onClick={() => setAlertSourceKind(kind)}
                       className={`rounded-md px-2 py-1 text-[11px] font-semibold transition ${
                         alertSourceKind === kind
                           ? 'bg-white text-emerald-900 shadow-xs'
@@ -5906,59 +5962,84 @@ export default function FarmingChecklistsPage() {
                   ))}
                 </div>
                 {alertSourceKind === 'NOTE' && (
-                  <select
-                    value={alertSourceId}
-                    aria-label="เลือกโน้ตที่จะแจ้งเตือน"
-                    onChange={(e) => {
-                      const id = e.target.value;
-                      setAlertSourceId(id);
-                      const found = quickNotes.find((n) => n.id === id);
-                      if (found) {
-                        setAlertSubject(`แจ้งเตือน: ${found.title}`);
-                        setAlertBody(found.note || '');
-                      }
-                    }}
-                    className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
-                  >
-                    <option value="">-- เลือกโน้ต --</option>
-                    {quickNotes.map((n) => (
-                      <option key={n.id} value={n.id}>
-                        {n.title}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="max-h-36 overflow-y-auto space-y-1 rounded-lg border border-stone-200 bg-white p-1.5">
+                    {myAlertNotes.length === 0 ? (
+                      <p className="px-2 py-1.5 text-[11px] text-stone-500">ยังไม่มีโน้ตของคุณ</p>
+                    ) : (
+                      myAlertNotes.map((n) => {
+                        const checked = selectedAlertNoteIds.includes(n.id);
+                        return (
+                          <label
+                            key={n.id}
+                            className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1 hover:bg-stone-50"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                const next = checked
+                                  ? selectedAlertNoteIds.filter((id) => id !== n.id)
+                                  : [...selectedAlertNoteIds, n.id];
+                                setSelectedAlertNoteIds(next);
+                                syncAlertFromSelection(next, selectedAlertLogIds);
+                              }}
+                              className="mt-0.5 h-3.5 w-3.5 accent-emerald-700"
+                            />
+                            <span className="min-w-0 flex-1 text-[11px] font-semibold text-stone-800 truncate">
+                              {n.title}
+                            </span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
                 )}
                 {alertSourceKind === 'LOG' && (
-                  <select
-                    value={alertSourceId}
-                    aria-label="เลือกบันทึกแปลงนาที่จะแจ้งเตือน"
-                    onChange={(e) => {
-                      const id = e.target.value;
-                      setAlertSourceId(id);
-                      const found = activityLogs.find((l) => l.id === id);
-                      if (found) {
-                        const plot = plots.find((p) => p.id === found.plotId);
-                        setAlertSubject(`แจ้งเตือน: ${found.title}`);
-                        setAlertBody(
-                          `${plot ? `${plot.name} • ` : ''}${found.stage}${found.note ? ` — ${found.note}` : ''}`
+                  <div className="max-h-36 overflow-y-auto space-y-1 rounded-lg border border-stone-200 bg-white p-1.5">
+                    {myAlertLogs.length === 0 ? (
+                      <p className="px-2 py-1.5 text-[11px] text-stone-500">ยังไม่มีบันทึกในแปลงของคุณ</p>
+                    ) : (
+                      myAlertLogs.map((l) => {
+                        const plot = plots.find((p) => p.id === l.plotId);
+                        const checked = selectedAlertLogIds.includes(l.id);
+                        return (
+                          <label
+                            key={l.id}
+                            className="flex cursor-pointer items-start gap-2 rounded-md px-2 py-1 hover:bg-stone-50"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                const next = checked
+                                  ? selectedAlertLogIds.filter((id) => id !== l.id)
+                                  : [...selectedAlertLogIds, l.id];
+                                setSelectedAlertLogIds(next);
+                                syncAlertFromSelection(selectedAlertNoteIds, next);
+                              }}
+                              className="mt-0.5 h-3.5 w-3.5 accent-emerald-700"
+                            />
+                            <span className="min-w-0 flex-1 text-[11px] text-stone-800">
+                              <span className="font-semibold">{l.title}</span>{' '}
+                              <span className="text-stone-500">
+                                {plot ? `(${plot.name} • ` : '('}
+                                {l.date.slice(0, 10)})
+                              </span>
+                            </span>
+                          </label>
                         );
-                      }
-                    }}
-                    className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none"
-                  >
-                    <option value="">-- เลือกบันทึกแปลงนา --</option>
-                    {activityLogs.map((l) => {
-                      const plot = plots.find((p) => p.id === l.plotId);
-                      return (
-                        <option key={l.id} value={l.id}>
-                          {plot ? `[${plot.name}] ` : ''}
-                          {l.title} ({l.date.slice(0, 10)})
-                        </option>
-                      );
-                    })}
-                  </select>
+                      })
+                    )}
+                  </div>
+                )}
+                {totalPicked > 0 && (
+                  <p className="text-[11px] font-semibold text-emerald-800">
+                    เลือกแล้ว {totalPicked} รายการ (โน้ต {selectedAlertNoteIds.length} • บันทึก {selectedAlertLogIds.length})
+                  </p>
                 )}
               </div>
+                );
+              })()}
               <div>
                 <FieldLabel>รูปแบบการส่ง</FieldLabel>
                 <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-stone-100 p-1">
