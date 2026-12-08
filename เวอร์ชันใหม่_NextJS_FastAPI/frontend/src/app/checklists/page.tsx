@@ -2003,6 +2003,7 @@ export default function FarmingChecklistsPage() {
                   <span>ปฏิทิน</span>
                 </button>
               </div>
+              {viewMode === 'FOLDERS' && (
               <div className="flex flex-wrap items-center gap-2">
                 {Boolean(activeActor.memberId) && (
                   <>
@@ -2090,6 +2091,7 @@ export default function FarmingChecklistsPage() {
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
+              )}
             </div>
           </div>
 
@@ -2327,6 +2329,25 @@ export default function FarmingChecklistsPage() {
             logEndDates={logEndDates}
             noteColors={noteColors}
             onOpenAlertModal={() => setAlertModalOpen(true)}
+            onCreateQuickNote={async ({ title, note, date }) => {
+              const res = await apiClient.createQuickNote(
+                {
+                  folderId: '',
+                  title,
+                  note: note ?? '',
+                  stage: 'บันทึกทั่วไป',
+                  date,
+                  visibilityMode: 'PRIVATE',
+                },
+                activeActor
+              );
+              if (res.ok && res.data) {
+                setQuickNotes((prev) => [res.data!, ...prev]);
+                setStatusBanner(`เพิ่มโน้ตวันที่ ${date} "${res.data.title}" เรียบร้อยแล้ว`);
+              } else {
+                setStatusBanner(res.errorMessage || 'ไม่สามารถสร้างโน้ตได้');
+              }
+            }}
             onToggleLogDone={handleToggleLogDone}
             onAddActivityLog={async (payload) => {
               if (payload.endDate && payload.endDate > payload.date) {

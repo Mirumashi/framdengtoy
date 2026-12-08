@@ -249,6 +249,11 @@ export interface ChecklistCalendarViewProps {
   logEndDates?: Record<string, string>;
   noteColors?: Record<string, string>;
   onOpenAlertModal?: () => void;
+  onCreateQuickNote?: (payload: {
+    title: string;
+    note?: string;
+    date: string;
+  }) => Promise<void> | void;
   onToggleLogDone: (logId: string) => void;
   onAddActivityLog: (payload: {
     plotId: string;
@@ -372,6 +377,7 @@ export default function ChecklistCalendarView({
   logEndDates,
   noteColors,
   onOpenAlertModal,
+  onCreateQuickNote,
   onToggleLogDone,
   onAddActivityLog,
   onNotify,
@@ -418,6 +424,9 @@ export default function ChecklistCalendarView({
   const [addIsPublic, setAddIsPublic] = useState<boolean>(true);
   const [addEnableAlert, setAddEnableAlert] = useState<boolean>(false);
   const [addAlertTime, setAddAlertTime] = useState<string>('08:00');
+  const [showCalNoteForm, setShowCalNoteForm] = useState<boolean>(false);
+  const [calNoteTitle, setCalNoteTitle] = useState<string>('');
+  const [calNoteBody, setCalNoteBody] = useState<string>('');
   const [showCalendarSyncModal, setShowCalendarSyncModal] = useState<boolean>(false);
 
   const plotById = useMemo(() => {
@@ -1173,17 +1182,81 @@ export default function ChecklistCalendarView({
                   {formatThaiFullDate(selectedDate)}
                 </h3>
               </div>
-              {manageablePlots.length > 0 && (
-                <Button
-                  type="button"
-                  onClick={() => setShowAddModal(true)}
-                  className="min-h-9 px-2.5 py-1.5 text-xs"
-                >
-                  <Plus className="h-3.5 w-3.5 mr-1" />
-                  <span>เพิ่มบันทึกในวันนี้</span>
-                </Button>
-              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {manageablePlots.length > 0 && (
+                  <Button
+                    type="button"
+                    onClick={() => setShowAddModal(true)}
+                    className="min-h-9 px-2.5 py-1.5 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5 mr-1" />
+                    <span>+ บันทึกวันนี้</span>
+                  </Button>
+                )}
+                {Boolean(activeActor.memberId) && onCreateQuickNote && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setShowCalNoteForm((prev) => !prev)}
+                    className="min-h-9 px-2.5 py-1.5 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5 mr-1" />
+                    <span>+ โน้ตวันนี้</span>
+                  </Button>
+                )}
+                {Boolean(activeActor.memberId) && onOpenAlertModal && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={onOpenAlertModal}
+                    className="min-h-9 px-2.5 py-1.5 text-xs"
+                  >
+                    <Bell className="h-3.5 w-3.5 mr-1 text-amber-600" />
+                    <span>แจ้งเตือน</span>
+                  </Button>
+                )}
+              </div>
             </div>
+
+            {showCalNoteForm && onCreateQuickNote && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!calNoteTitle.trim()) return;
+                  await onCreateQuickNote({
+                    title: calNoteTitle.trim(),
+                    note: calNoteBody.trim(),
+                    date: selectedDate,
+                  });
+                  setCalNoteTitle('');
+                  setCalNoteBody('');
+                  setShowCalNoteForm(false);
+                }}
+                className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-2.5 space-y-2 text-xs"
+              >
+                <Input
+                  required
+                  value={calNoteTitle}
+                  onChange={(e) => setCalNoteTitle(e.target.value)}
+                  placeholder={`จดโน้ตวันที่ ${selectedDate}...`}
+                  className="h-8 text-xs"
+                />
+                <Input
+                  value={calNoteBody}
+                  onChange={(e) => setCalNoteBody(e.target.value)}
+                  placeholder="รายละเอียดเพิ่มเติม (ไม่บังคับ)..."
+                  className="h-8 text-xs"
+                />
+                <div className="flex justify-end gap-1.5">
+                  <Button type="button" size="sm" variant="outline" onClick={() => setShowCalNoteForm(false)} className="h-7 text-[11px]">
+                    ยกเลิก
+                  </Button>
+                  <Button type="submit" size="sm" disabled={!calNoteTitle.trim()} className="h-7 text-[11px]">
+                    บันทึกโน้ต
+                  </Button>
+                </div>
+              </form>
+            )}
 
             {/* พยากรณ์อากาศของวันที่เลือก */}
             {selectedDayWeather ? (
