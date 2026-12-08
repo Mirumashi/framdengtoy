@@ -2117,7 +2117,7 @@ export default function FarmingChecklistsPage() {
                 <summary className="flex min-h-11 cursor-pointer list-none items-center justify-center rounded-lg border border-stone-300 bg-white px-3 text-xs font-bold text-stone-800 shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-800">
                   ตัวกรอง ({Number(Boolean(activitySearchQuery.trim())) + Number(selectedMemberId !== 'ALL') + Number(statusTab !== 'ALL') + Number(stageFilter !== 'ALL') + Number(starredOnly)})
                 </summary>
-                <div className="absolute left-0 sm:left-auto sm:right-0 top-full z-30 mt-2 w-[min(21rem,calc(100vw-2.5rem))] space-y-3 rounded-xl border border-stone-200 bg-white p-3 shadow-xl">
+                <div className="absolute right-0 top-full z-30 mt-2 w-[min(21rem,calc(100vw-2.5rem))] space-y-3 rounded-xl border border-stone-200 bg-white p-3 shadow-xl">
                   <label className="block">
                     <span className="mb-1 block text-xs font-bold text-stone-700">สมาชิก</span>
                     <select aria-label="กรองตามสมาชิก" value={selectedMemberId} onChange={(e) => setSelectedMemberId(e.target.value)} className="min-h-11 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-800">
