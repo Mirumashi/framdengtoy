@@ -1102,6 +1102,47 @@ def init_db(db_path: Optional[Path] = None) -> Path:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS log_subnotes (
+                id TEXT PRIMARY KEY,
+                log_id TEXT NOT NULL,
+                author_id TEXT NOT NULL,
+                author_name TEXT NOT NULL,
+                content TEXT NOT NULL,
+                visibility_mode TEXT NOT NULL DEFAULT 'GROUP_ONLY',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS scheduled_alerts (
+                id TEXT PRIMARY KEY,
+                owner_member_id TEXT NOT NULL,
+                owner_name TEXT NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'ONCE',
+                time TEXT NOT NULL DEFAULT '08:00',
+                window_start TEXT NOT NULL DEFAULT '08:00',
+                window_end TEXT NOT NULL DEFAULT '17:00',
+                interval_mins INTEGER NOT NULL DEFAULT 30,
+                subject TEXT NOT NULL,
+                body TEXT NOT NULL DEFAULT '',
+                with_email INTEGER NOT NULL DEFAULT 0,
+                email_to TEXT NOT NULL DEFAULT '',
+                webhook_url TEXT NOT NULL DEFAULT '',
+                date_mode TEXT NOT NULL DEFAULT 'EVERY_DAY',
+                date TEXT DEFAULT NULL,
+                date_start TEXT DEFAULT NULL,
+                date_end TEXT DEFAULT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                last_fired_slot TEXT DEFAULT NULL,
+                source_kind TEXT NOT NULL DEFAULT 'CUSTOM',
+                source_id TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
 
         conn.execute(
             """
@@ -1168,6 +1209,47 @@ def init_db(db_path: Optional[Path] = None) -> Path:
                 reviewed_by TEXT DEFAULT NULL,
                 reviewed_at TEXT DEFAULT NULL,
                 rejection_reason TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS log_subnotes (
+                id TEXT PRIMARY KEY,
+                log_id TEXT NOT NULL,
+                author_id TEXT NOT NULL,
+                author_name TEXT NOT NULL,
+                content TEXT NOT NULL,
+                visibility_mode TEXT NOT NULL DEFAULT 'GROUP_ONLY',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS scheduled_alerts (
+                id TEXT PRIMARY KEY,
+                owner_member_id TEXT NOT NULL,
+                owner_name TEXT NOT NULL,
+                mode TEXT NOT NULL DEFAULT 'ONCE',
+                time TEXT NOT NULL DEFAULT '08:00',
+                window_start TEXT NOT NULL DEFAULT '08:00',
+                window_end TEXT NOT NULL DEFAULT '17:00',
+                interval_mins INTEGER NOT NULL DEFAULT 30,
+                subject TEXT NOT NULL,
+                body TEXT NOT NULL DEFAULT '',
+                with_email INTEGER NOT NULL DEFAULT 0,
+                email_to TEXT NOT NULL DEFAULT '',
+                webhook_url TEXT NOT NULL DEFAULT '',
+                date_mode TEXT NOT NULL DEFAULT 'EVERY_DAY',
+                date TEXT DEFAULT NULL,
+                date_start TEXT DEFAULT NULL,
+                date_end TEXT DEFAULT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                last_fired_slot TEXT DEFAULT NULL,
+                source_kind TEXT NOT NULL DEFAULT 'CUSTOM',
+                source_id TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             )
             """
@@ -2833,3 +2915,170 @@ def update_plot_size_request(req_id: str, updates: Dict[str, Any], db_path: Opti
         conn.execute(f"UPDATE plot_size_requests SET {set_clause} WHERE id = ?", values)
         row = conn.execute("SELECT * FROM plot_size_requests WHERE id = ?", (req_id,)).fetchone()
         return _row_to_plot_size_request(row) if row else None
+
+
+def _row_to_log_subnote(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "log_id": row["log_id"],
+        "author_id": row["author_id"],
+        "author_name": row["author_name"],
+        "content": row["content"],
+        "visibility_mode": row["visibility_mode"],
+        "created_at": row["created_at"],
+    }
+
+
+def list_log_subnotes(log_id: Optional[str] = None, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        if log_id:
+            rows = conn.execute(
+                "SELECT * FROM log_subnotes WHERE log_id = ? ORDER BY created_at ASC",
+                (log_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM log_subnotes ORDER BY created_at ASC").fetchall()
+        return [_row_to_log_subnote(r) for r in rows]
+
+
+def get_log_subnote(subnote_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM log_subnotes WHERE id = ?", (subnote_id,)).fetchone()
+        return _row_to_log_subnote(row) if row else None
+
+
+def insert_log_subnote(record: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    now = _utc_now_iso()
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO log_subnotes (id, log_id, author_id, author_name, content, visibility_mode, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record["id"],
+                record["log_id"],
+                record["author_id"],
+                record["author_name"],
+                record["content"],
+                record.get("visibility_mode", "GROUP_ONLY"),
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM log_subnotes WHERE id = ?", (record["id"],)).fetchone()
+        return _row_to_log_subnote(row)
+
+
+def delete_log_subnote(subnote_id: str, db_path: Optional[Path] = None) -> bool:
+    with get_conn(db_path) as conn:
+        cur = conn.execute("DELETE FROM log_subnotes WHERE id = ?", (subnote_id,))
+        return cur.rowcount > 0
+
+
+def _row_to_scheduled_alert(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "owner_member_id": row["owner_member_id"],
+        "owner_name": row["owner_name"],
+        "mode": row["mode"],
+        "time": row["time"],
+        "window_start": row["window_start"],
+        "window_end": row["window_end"],
+        "interval_mins": int(row["interval_mins"]),
+        "subject": row["subject"],
+        "body": row["body"],
+        "with_email": bool(row["with_email"]),
+        "email_to": row["email_to"],
+        "webhook_url": row["webhook_url"],
+        "date_mode": row["date_mode"],
+        "date": row["date"],
+        "date_start": row["date_start"],
+        "date_end": row["date_end"],
+        "enabled": bool(row["enabled"]),
+        "last_fired_slot": row["last_fired_slot"],
+        "source_kind": row["source_kind"],
+        "source_id": row["source_id"],
+        "created_at": row["created_at"],
+    }
+
+
+def list_scheduled_alerts(owner_member_id: Optional[str] = None, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        if owner_member_id:
+            rows = conn.execute(
+                "SELECT * FROM scheduled_alerts WHERE owner_member_id = ? ORDER BY created_at DESC",
+                (owner_member_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM scheduled_alerts ORDER BY created_at DESC").fetchall()
+        return [_row_to_scheduled_alert(r) for r in rows]
+
+
+def get_scheduled_alert(alert_id: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM scheduled_alerts WHERE id = ?", (alert_id,)).fetchone()
+        return _row_to_scheduled_alert(row) if row else None
+
+
+def insert_scheduled_alert(record: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    now = _utc_now_iso()
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO scheduled_alerts (
+                id, owner_member_id, owner_name, mode, time, window_start, window_end,
+                interval_mins, subject, body, with_email, email_to, webhook_url,
+                date_mode, date, date_start, date_end, enabled, last_fired_slot,
+                source_kind, source_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record["id"],
+                record["owner_member_id"],
+                record["owner_name"],
+                record.get("mode", "ONCE"),
+                record.get("time", "08:00"),
+                record.get("window_start", "08:00"),
+                record.get("window_end", "17:00"),
+                int(record.get("interval_mins", 30)),
+                record["subject"],
+                record.get("body", ""),
+                1 if record.get("with_email") else 0,
+                record.get("email_to", ""),
+                record.get("webhook_url", ""),
+                record.get("date_mode", "EVERY_DAY"),
+                record.get("date"),
+                record.get("date_start"),
+                record.get("date_end"),
+                1 if record.get("enabled", True) else 0,
+                record.get("last_fired_slot"),
+                record.get("source_kind", "CUSTOM"),
+                record.get("source_id", ""),
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM scheduled_alerts WHERE id = ?", (record["id"],)).fetchone()
+        return _row_to_scheduled_alert(row)
+
+
+def update_scheduled_alert(alert_id: str, updates: Dict[str, Any], db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    allowed = {"enabled", "last_fired_slot", "webhook_url", "email_to", "with_email"}
+    fields: Dict[str, Any] = {}
+    for k, v in updates.items():
+        if k not in allowed or v is None:
+            continue
+        fields[k] = (1 if v else 0) if k in {"enabled", "with_email"} else v
+    if not fields:
+        return get_scheduled_alert(alert_id, db_path=db_path)
+    set_clause = ", ".join(f"{k} = ?" for k in fields)
+    values = list(fields.values()) + [alert_id]
+    with get_conn(db_path) as conn:
+        conn.execute(f"UPDATE scheduled_alerts SET {set_clause} WHERE id = ?", values)
+        row = conn.execute("SELECT * FROM scheduled_alerts WHERE id = ?", (alert_id,)).fetchone()
+        return _row_to_scheduled_alert(row) if row else None
+
+
+def delete_scheduled_alert(alert_id: str, db_path: Optional[Path] = None) -> bool:
+    with get_conn(db_path) as conn:
+        cur = conn.execute("DELETE FROM scheduled_alerts WHERE id = ?", (alert_id,))
+        return cur.rowcount > 0

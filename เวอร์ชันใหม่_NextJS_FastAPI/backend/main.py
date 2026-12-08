@@ -73,6 +73,12 @@ from backend.schemas import (
     QuickNoteCreate,
     QuickNoteResponse,
     QuickNoteUpdate,
+    LogSubNoteCreate,
+    LogSubNoteResponse,
+    ScheduledAlertCreate,
+    ScheduledAlertResponse,
+    ScheduledAlertUpdate,
+    WebhookAlertDispatchRequest,
     ProfileApprovalRequest,
     ProfileUpdateRequest,
     RiceMarketUpdateRequest,
@@ -3031,3 +3037,229 @@ def export_calendar_ics():
         media_type="text/calendar; charset=utf-8",
         headers={"Content-Disposition": 'inline; filename="thunglom-calendar.ics"'},
     )
+
+
+# =============================================================================
+# Activity Log Sub-Notes (Synced across devices with 3-tier privacy)
+# =============================================================================
+
+@app.get(
+    "/api/v1/log-subnotes",
+    response_model=List[LogSubNoteResponse],
+    tags=["Activity Logs & Privacy"],
+)
+def list_log_subnotes_endpoint(
+    log_id: Optional[str] = Query(default=None),
+    actor: ActorContext = Depends(get_actor_context),
+) -> List[dict]:
+    items = storage.list_log_subnotes(log_id=log_id)
+    plots_by_id = {p["id"]: p for p in storage.list_plots(include_archived=True)}
+    logs_by_id = {l["id"]: l for l in storage.list_activity_logs()}
+    visible: List[dict] = []
+    for item in items:
+        vis = item.get("visibility_mode", "GROUP_ONLY")
+        if vis == "PUBLIC":
+            visible.append(item)
+        elif vis == "GROUP_ONLY":
+            if actor.role_tier != "public":
+                visible.append(item)
+        else:
+            if actor.role_tier == "admin" or (actor.member_code and item.get("author_id") == actor.member_code):
+                visible.append(item)
+            else:
+                parent_log = logs_by_id.get(item.get("log_id", ""))
+                parent_plot = plots_by_id.get(parent_log.get("plot_id", "")) if parent_log else None
+                if parent_plot and actor.member_code and parent_plot.get("member_id") == actor.member_code:
+                    visible.append(item)
+    return visible
+
+
+@app.post(
+    "/api/v1/logs/{log_id}/subnotes",
+    response_model=LogSubNoteResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Activity Logs & Privacy"],
+)
+def create_log_subnote_endpoint(
+    log_id: str,
+    payload: LogSubNoteCreate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนเพิ่มโน้ตใต้บันทึก")
+    record = {
+        "id": _new_id("SN"),
+        "log_id": log_id,
+        "author_id": actor.member_code or actor.user_id or "member",
+        "author_name": actor.name.split(" (")[0],
+        "content": payload.content.strip(),
+        "visibility_mode": payload.visibility_mode,
+    }
+    return storage.insert_log_subnote(record)
+
+
+@app.delete(
+    "/api/v1/log-subnotes/{subnote_id}",
+    tags=["Activity Logs & Privacy"],
+)
+def delete_log_subnote_endpoint(
+    subnote_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    existing = storage.get_log_subnote(subnote_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="ไม่พบโน้ตใต้บันทึกนี้")
+    if actor.role_tier != "admin" and existing.get("author_id") != actor.member_code:
+        logs_by_id = {l["id"]: l for l in storage.list_activity_logs()}
+        plots_by_id = {p["id"]: p for p in storage.list_plots(include_archived=True)}
+        parent_log = logs_by_id.get(existing.get("log_id", ""))
+        parent_plot = plots_by_id.get(parent_log.get("plot_id", "")) if parent_log else None
+        if not (parent_plot and actor.member_code and parent_plot.get("member_id") == actor.member_code):
+            raise HTTPException(status_code=403, detail="ไม่มีสิทธิ์ลบโน้ตใต้บันทึกนี้")
+    storage.delete_log_subnote(subnote_id)
+    return {"deleted": True, "id": subnote_id}
+
+
+# =============================================================================
+# Scheduled Alerts & External Webhook Dispatch (Synced across devices)
+# =============================================================================
+
+@app.get(
+    "/api/v1/scheduled-alerts",
+    response_model=List[ScheduledAlertResponse],
+    tags=["Notifications"],
+)
+def list_scheduled_alerts_endpoint(
+    actor: ActorContext = Depends(get_actor_context),
+) -> List[dict]:
+    if actor.role_tier == "public":
+        return []
+    if actor.role_tier == "admin":
+        return storage.list_scheduled_alerts()
+    return storage.list_scheduled_alerts(owner_member_id=actor.member_code or actor.user_id)
+
+
+@app.post(
+    "/api/v1/scheduled-alerts",
+    response_model=ScheduledAlertResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Notifications"],
+)
+def create_scheduled_alert_endpoint(
+    payload: ScheduledAlertCreate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนตั้งเวลาแจ้งเตือน")
+    record = {
+        "id": _new_id("ALT"),
+        "owner_member_id": actor.member_code or actor.user_id or "member",
+        "owner_name": actor.name.split(" (")[0],
+        "mode": payload.mode,
+        "time": payload.time,
+        "window_start": payload.window_start,
+        "window_end": payload.window_end,
+        "interval_mins": payload.interval_mins,
+        "subject": payload.subject.strip(),
+        "body": (payload.body or "").strip(),
+        "with_email": payload.with_email,
+        "email_to": (payload.email_to or "").strip(),
+        "webhook_url": (payload.webhook_url or "").strip(),
+        "date_mode": payload.date_mode,
+        "date": payload.date,
+        "date_start": payload.date_start,
+        "date_end": payload.date_end,
+        "enabled": payload.enabled,
+        "source_kind": payload.source_kind,
+        "source_id": (payload.source_id or "").strip(),
+    }
+    return storage.insert_scheduled_alert(record)
+
+
+@app.patch(
+    "/api/v1/scheduled-alerts/{alert_id}",
+    response_model=ScheduledAlertResponse,
+    tags=["Notifications"],
+)
+def update_scheduled_alert_endpoint(
+    alert_id: str,
+    payload: ScheduledAlertUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    existing = storage.get_scheduled_alert(alert_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="ไม่พบรายการแจ้งเตือนนี้")
+    if actor.role_tier != "admin" and existing.get("owner_member_id") != (actor.member_code or actor.user_id):
+        raise HTTPException(status_code=403, detail="ไม่มีสิทธิ์แก้ไขรายการแจ้งเตือนนี้")
+    updated = storage.update_scheduled_alert(alert_id, payload.model_dump(exclude_none=True))
+    return updated or existing
+
+
+@app.delete(
+    "/api/v1/scheduled-alerts/{alert_id}",
+    tags=["Notifications"],
+)
+def delete_scheduled_alert_endpoint(
+    alert_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    existing = storage.get_scheduled_alert(alert_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="ไม่พบรายการแจ้งเตือนนี้")
+    if actor.role_tier != "admin" and existing.get("owner_member_id") != (actor.member_code or actor.user_id):
+        raise HTTPException(status_code=403, detail="ไม่มีสิทธิ์ลบรายการแจ้งเตือนนี้")
+    storage.delete_scheduled_alert(alert_id)
+    return {"deleted": True, "id": alert_id}
+
+
+@app.post(
+    "/api/v1/alerts/webhook",
+    tags=["Notifications"],
+)
+def dispatch_webhook_alert_endpoint(
+    payload: WebhookAlertDispatchRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนส่ง Webhook แจ้งเตือน")
+    target_url = (payload.webhook_url or "").strip() or os.environ.get("ALERT_WEBHOOK_URL", "").strip()
+    if not target_url:
+        return {
+            "sent": False,
+            "configured": False,
+            "detail": "ยังไม่ได้ระบุ Webhook URL (Discord / n8n / Make / LINE Gateway)",
+        }
+    if not (target_url.startswith("https://") or target_url.startswith("http://")):
+        raise HTTPException(status_code=400, detail="Webhook URL ต้องขึ้นต้นด้วย http:// หรือ https://")
+
+    import urllib.request as _urlreq
+
+    body_text = (payload.body or "").strip()
+    content_msg = f"🔔 **[ทุ่งล้อม ม.9] {payload.subject.strip()}**\n{body_text}".strip()
+    data = json.dumps(
+        {
+            "event": "thunglom_alert",
+            "subject": payload.subject.strip(),
+            "body": body_text,
+            "content": content_msg,
+            "text": content_msg,
+            "sent_by": actor.name.split(" (")[0],
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req = _urlreq.Request(
+        target_url,
+        data=data,
+        headers={"Content-Type": "application/json", "User-Agent": "ThungLom-GIS-Alert/1.0"},
+        method="POST",
+    )
+    try:
+        with _urlreq.urlopen(req, timeout=8) as resp:
+            return {
+                "sent": 200 <= resp.status < 300,
+                "configured": True,
+                "status_code": resp.status,
+                "detail": "ส่งแจ้งเตือนผ่าน Webhook ออกนอกเว็บเรียบร้อยแล้ว",
+            }
+    except Exception as exc:
+        return {"sent": False, "configured": True, "detail": f"ส่ง Webhook ไม่สำเร็จ: {exc}"}

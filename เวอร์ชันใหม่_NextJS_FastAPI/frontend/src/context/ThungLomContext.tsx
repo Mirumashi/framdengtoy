@@ -2260,6 +2260,9 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
           dateStart?: string;
           dateEnd?: string;
           repeatDaily?: boolean;
+          withEmail?: boolean;
+          toEmail?: string;
+          webhookUrl?: string;
           enabled?: boolean;
           lastFiredSlot?: string;
         }>;
@@ -2306,6 +2309,12 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
                   isDue = true;
                   changed = true;
                   setStatusBanner(`🔔 ถึงเวลาแจ้งเตือนช่วง (${item.windowStart}–${item.windowEnd} น.): ${item.subject}`);
+                  if (item.webhookUrl) {
+                    void apiClient.dispatchWebhookAlert(
+                      { webhookUrl: item.webhookUrl, subject: item.subject, body: item.body || item.subject },
+                      activeActor
+                    );
+                  }
                   if ('Notification' in window && Notification.permission === 'granted') {
                     try {
                       const notif = new Notification(item.subject, {
@@ -2329,6 +2338,12 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
           if (!isDue) return item;
           changed = true;
           setStatusBanner(`🔔 ถึงเวลาแจ้งเตือน (${hhmm} น.): ${item.subject}`);
+          if (item.webhookUrl) {
+            void apiClient.dispatchWebhookAlert(
+              { webhookUrl: item.webhookUrl, subject: item.subject, body: item.body || item.subject },
+              activeActor
+            );
+          }
           if ('Notification' in window && Notification.permission === 'granted') {
             try {
               const notif = new Notification(item.subject, {

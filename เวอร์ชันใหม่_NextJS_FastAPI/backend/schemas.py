@@ -627,3 +627,77 @@ class PlotSizeRequestResponse(BaseModel):
     reviewed_at: Optional[str] = None
     rejection_reason: str = ""
     created_at: str
+
+
+class LogSubNoteCreate(BaseModel):
+    content: str = Field(..., min_length=1, max_length=1000)
+    visibility_mode: Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"] = "GROUP_ONLY"
+
+
+class LogSubNoteResponse(BaseModel):
+    id: str
+    log_id: str
+    author_id: str
+    author_name: str
+    content: str
+    visibility_mode: Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"]
+    created_at: str
+
+
+class ScheduledAlertCreate(BaseModel):
+    mode: Literal["ONCE", "WINDOW"] = "ONCE"
+    time: str = Field(default="08:00", max_length=10)
+    window_start: str = Field(default="08:00", max_length=10)
+    window_end: str = Field(default="17:00", max_length=10)
+    interval_mins: int = Field(default=30, ge=5, le=720)
+    subject: str = Field(..., min_length=1, max_length=200)
+    body: Optional[str] = Field(default="", max_length=2000)
+    with_email: bool = False
+    email_to: Optional[str] = Field(default="", max_length=150)
+    webhook_url: Optional[str] = Field(default="", max_length=500)
+    date_mode: Literal["EVERY_DAY", "SINGLE_DATE", "DATE_RANGE"] = "EVERY_DAY"
+    date: Optional[str] = Field(default=None, max_length=20)
+    date_start: Optional[str] = Field(default=None, max_length=20)
+    date_end: Optional[str] = Field(default=None, max_length=20)
+    enabled: bool = True
+    source_kind: Literal["CUSTOM", "NOTE", "LOG"] = "CUSTOM"
+    source_id: Optional[str] = Field(default="", max_length=80)
+
+
+class ScheduledAlertUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    last_fired_slot: Optional[str] = Field(default=None, max_length=40)
+    webhook_url: Optional[str] = Field(default=None, max_length=500)
+    email_to: Optional[str] = Field(default=None, max_length=150)
+    with_email: Optional[bool] = None
+
+
+class ScheduledAlertResponse(BaseModel):
+    id: str
+    owner_member_id: str
+    owner_name: str
+    mode: Literal["ONCE", "WINDOW"]
+    time: str
+    window_start: str
+    window_end: str
+    interval_mins: int
+    subject: str
+    body: str
+    with_email: bool
+    email_to: str = ""
+    webhook_url: str = ""
+    date_mode: Literal["EVERY_DAY", "SINGLE_DATE", "DATE_RANGE"]
+    date: Optional[str] = None
+    date_start: Optional[str] = None
+    date_end: Optional[str] = None
+    enabled: bool
+    last_fired_slot: Optional[str] = None
+    source_kind: Literal["CUSTOM", "NOTE", "LOG"] = "CUSTOM"
+    source_id: str = ""
+    created_at: str
+
+
+class WebhookAlertDispatchRequest(BaseModel):
+    webhook_url: Optional[str] = Field(default="", max_length=500)
+    subject: str = Field(..., min_length=1, max_length=200)
+    body: Optional[str] = Field(default="", max_length=2000)

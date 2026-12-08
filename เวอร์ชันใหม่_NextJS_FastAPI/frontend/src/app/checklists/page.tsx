@@ -86,6 +86,7 @@ interface ScheduledAlert {
   body: string;
   withEmail: boolean;
   toEmail?: string;
+  webhookUrl?: string;
   dateMode?: 'EVERY_DAY' | 'SINGLE_DATE' | 'DATE_RANGE';
   date?: string;
   dateStart?: string;
@@ -93,6 +94,8 @@ interface ScheduledAlert {
   repeatDaily?: boolean;
   enabled?: boolean;
   lastFiredSlot?: string;
+  sourceKind?: 'CUSTOM' | 'NOTE' | 'LOG';
+  sourceId?: string;
   createdAt?: string;
 }
 
@@ -515,6 +518,14 @@ export default function FarmingChecklistsPage() {
   const [alertSourceKind, setAlertSourceKind] = useState<'CUSTOM' | 'NOTE' | 'LOG'>('CUSTOM');
   const [alertSourceId, setAlertSourceId] = useState<string>('');
   const [alertEmailTo, setAlertEmailTo] = useState<string>('');
+  const [alertWebhookUrl, setAlertWebhookUrl] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      return window.localStorage.getItem('thunglom_alert_webhook_url_v1') || '';
+    } catch {
+      return '';
+    }
+  });
   const [alertSubject, setAlertSubject] = useState<string>('แจ้งเตือนงานทำนา กลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9');
   const [alertBody, setAlertBody] = useState<string>('');
   const [isSendingAlert, setIsSendingAlert] = useState<boolean>(false);
@@ -558,9 +569,11 @@ export default function FarmingChecklistsPage() {
       } catch {
         // ignore localStorage read errors
       }
-      const [fldRes, noteRes] = await Promise.all([
+      const [fldRes, noteRes, subRes, alertRes] = await Promise.all([
         apiClient.listNoteFolders(activeActor),
         apiClient.listQuickNotes(activeActor),
+        apiClient.listLogSubNotes(activeActor),
+        apiClient.listScheduledAlerts(activeActor),
       ]);
       if (!active) return;
       const apiFolders = fldRes.ok && fldRes.data ? fldRes.data : [];
@@ -576,6 +589,49 @@ export default function FarmingChecklistsPage() {
         ...localNotes.filter((ln) => !apiNotes.some((an) => an.id === ln.id)),
       ];
       setQuickNotes(mergedNotes);
+
+      if (subRes.ok && subRes.data) {
+        setLogSubNotes((prev) => {
+          const grouped: Record<string, LogSubNote[]> = { ...prev };
+          subRes.data!.forEach((sn) => {
+            const list = grouped[sn.logId] ?? [];
+            if (!list.some((item) => item.id === sn.id)) {
+              grouped[sn.logId] = [...list, sn];
+            }
+          });
+          return grouped;
+        });
+      }
+
+      if (alertRes.ok && alertRes.data) {
+        const mapped: ScheduledAlert[] = alertRes.data.map((r) => ({
+          id: String(r.id ?? ''),
+          mode: (String(r.mode ?? 'ONCE') as 'ONCE' | 'WINDOW'),
+          time: String(r.time ?? '08:00'),
+          windowStart: String(r.window_start ?? '08:00'),
+          windowEnd: String(r.window_end ?? '17:00'),
+          intervalMins: Number(r.interval_mins ?? 30),
+          subject: String(r.subject ?? ''),
+          body: String(r.body ?? ''),
+          withEmail: Boolean(r.with_email),
+          toEmail: r.email_to ? String(r.email_to) : undefined,
+          webhookUrl: r.webhook_url ? String(r.webhook_url) : undefined,
+          dateMode: (String(r.date_mode ?? 'EVERY_DAY') as 'EVERY_DAY' | 'SINGLE_DATE' | 'DATE_RANGE'),
+          date: r.date ? String(r.date) : undefined,
+          dateStart: r.date_start ? String(r.date_start) : undefined,
+          dateEnd: r.date_end ? String(r.date_end) : undefined,
+          repeatDaily: String(r.date_mode ?? 'EVERY_DAY') === 'EVERY_DAY',
+          enabled: r.enabled !== false,
+          lastFiredSlot: r.last_fired_slot ? String(r.last_fired_slot) : undefined,
+          sourceKind: (String(r.source_kind ?? 'CUSTOM') as 'CUSTOM' | 'NOTE' | 'LOG'),
+          sourceId: r.source_id ? String(r.source_id) : undefined,
+          createdAt: String(r.created_at ?? ''),
+        }));
+        setScheduledAlerts((prev) => [
+          ...mapped,
+          ...prev.filter((la) => !mapped.some((ma) => ma.id === la.id)),
+        ]);
+      }
     })();
     return () => {
       active = false;
@@ -953,15 +1009,19 @@ export default function FarmingChecklistsPage() {
   }, [scheduledAlerts, activeActor, setStatusBanner]);
 
   const handleToggleScheduledAlert = (alertId: string) => {
+    const target = scheduledAlerts.find((item) => item.id === alertId);
+    const nextEnabled = target ? target.enabled === false : true;
     setScheduledAlerts((prev) =>
       prev.map((item) =>
-        item.id === alertId ? { ...item, enabled: item.enabled === false } : item
+        item.id === alertId ? { ...item, enabled: nextEnabled } : item
       )
     );
+    void apiClient.updateScheduledAlert(alertId, { enabled: nextEnabled }, activeActor);
   };
 
   const handleDeleteScheduledAlert = (alertId: string) => {
     setScheduledAlerts((prev) => prev.filter((item) => item.id !== alertId));
+    void apiClient.deleteScheduledAlert(alertId, activeActor);
     setStatusBanner('ลบรายการแจ้งเตือนที่ตั้งเวลาไว้แล้ว');
   };
 
@@ -985,26 +1045,62 @@ export default function FarmingChecklistsPage() {
         if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
           await Notification.requestPermission();
         }
+        if (alertWebhookUrl.trim()) {
+          try {
+            window.localStorage.setItem('thunglom_alert_webhook_url_v1', alertWebhookUrl.trim());
+          } catch {
+            // ignore
+          }
+        }
+        const subjectText = alertSubject.trim() || 'แจ้งเตือนงานทำนา กลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9';
+        const apiRes = await apiClient.createScheduledAlert(
+          {
+            mode: alertScheduleMode,
+            time: alertTime,
+            window_start: alertWindowStart,
+            window_end: alertWindowEnd,
+            interval_mins: alertIntervalMins,
+            subject: subjectText,
+            body: alertBody.trim(),
+            with_email: withEmail,
+            email_to: alertEmailTo.trim(),
+            webhook_url: alertWebhookUrl.trim(),
+            date_mode: alertDateMode,
+            date: alertDateMode === 'SINGLE_DATE' ? alertDate : null,
+            date_start: alertDateMode === 'DATE_RANGE' ? alertDateStart : null,
+            date_end: alertDateMode === 'DATE_RANGE' ? alertDateEnd : null,
+            enabled: true,
+            source_kind: alertSourceKind,
+            source_id: alertSourceId,
+          },
+          activeActor
+        );
+        const createdId =
+          apiRes.ok && apiRes.data?.id
+            ? String(apiRes.data.id)
+            : typeof crypto !== 'undefined' && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `sched-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         const newScheduled: ScheduledAlert = {
-          id:
-            typeof crypto !== 'undefined' && crypto.randomUUID
-              ? crypto.randomUUID()
-              : `sched-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          id: createdId,
           mode: alertScheduleMode,
           time: alertTime,
           windowStart: alertWindowStart,
           windowEnd: alertWindowEnd,
           intervalMins: alertIntervalMins,
-          subject: alertSubject.trim() || 'แจ้งเตือนงานทำนา กลุ่มเมล็ดพันธุ์ข้าวทุ่งล้อม ม.9',
+          subject: subjectText,
           body: alertBody.trim(),
           withEmail,
           toEmail: alertEmailTo.trim() || undefined,
+          webhookUrl: alertWebhookUrl.trim() || undefined,
           dateMode: alertDateMode,
           date: alertDateMode === 'SINGLE_DATE' ? alertDate : undefined,
           dateStart: alertDateMode === 'DATE_RANGE' ? alertDateStart : undefined,
           dateEnd: alertDateMode === 'DATE_RANGE' ? alertDateEnd : undefined,
           repeatDaily: alertDateMode === 'EVERY_DAY',
           enabled: true,
+          sourceKind: alertSourceKind,
+          sourceId: alertSourceId || undefined,
           createdAt: new Date().toISOString(),
         };
         setScheduledAlerts((prev) => [newScheduled, ...prev]);
@@ -1018,6 +1114,12 @@ export default function FarmingChecklistsPage() {
 
       const notifSent = await triggerDeviceNotification(alertSubject, alertBody || 'แจ้งเตือนรายการบันทึกการทำนา');
       playReminderChime();
+      if (alertWebhookUrl.trim()) {
+        void apiClient.dispatchWebhookAlert(
+          { webhookUrl: alertWebhookUrl.trim(), subject: alertSubject, body: alertBody || alertSubject },
+          activeActor
+        );
+      }
       setActiveReminderToast({
         subject: alertSubject.trim() || 'แจ้งเตือนรายการบันทึกการทำนา',
         body: alertBody.trim() || 'แจ้งเตือนรายการบันทึกการทำนา',
@@ -4749,12 +4851,13 @@ export default function FarmingChecklistsPage() {
                                             <button
                                               type="button"
                                               aria-label="ลบโน้ตใต้บันทึก"
-                                              onClick={() =>
+                                              onClick={() => {
                                                 setLogSubNotes((prev) => ({
                                                   ...prev,
                                                   [log.id]: (prev[log.id] ?? []).filter((item) => item.id !== sn.id),
-                                                }))
-                                              }
+                                                }));
+                                                void apiClient.deleteLogSubNote(sn.id, activeActor);
+                                              }}
                                               className="shrink-0 rounded p-1 text-stone-400 hover:bg-rose-50 hover:text-rose-700"
                                             >
                                               <X className="h-3 w-3" />
@@ -4806,17 +4909,26 @@ export default function FarmingChecklistsPage() {
                                             type="button"
                                             size="sm"
                                             disabled={!subNoteText.trim()}
-                                            onClick={() => {
+                                            onClick={async () => {
                                               if (!subNoteText.trim()) return;
-                                              const entry: LogSubNote = {
-                                                id: `sn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                                                logId: log.id,
-                                                authorId: activeActor.memberId || 'guest',
-                                                authorName: activeActor.name || 'สมาชิก',
-                                                content: subNoteText.trim(),
-                                                visibilityMode: subNoteVisibility,
-                                                createdAt: new Date().toISOString(),
-                                              };
+                                              const content = subNoteText.trim();
+                                              const res = await apiClient.createLogSubNote(
+                                                log.id,
+                                                { content, visibilityMode: subNoteVisibility },
+                                                activeActor
+                                              );
+                                              const entry: LogSubNote =
+                                                res.ok && res.data
+                                                  ? res.data
+                                                  : {
+                                                      id: `sn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                                      logId: log.id,
+                                                      authorId: activeActor.memberId || 'guest',
+                                                      authorName: activeActor.name || 'สมาชิก',
+                                                      content,
+                                                      visibilityMode: subNoteVisibility,
+                                                      createdAt: new Date().toISOString(),
+                                                    };
                                               setLogSubNotes((prev) => ({
                                                 ...prev,
                                                 [log.id]: [...(prev[log.id] ?? []), entry],
@@ -6000,6 +6112,42 @@ export default function FarmingChecklistsPage() {
                   onChange={(e) => setAlertBody(e.target.value)}
                   placeholder="เช่น พรุ่งนี้ถึงกำหนดใส่ปุ๋ยแปลงทุ่งล้อมใต้..."
                 />
+              </div>
+              <div>
+                <FieldLabel>ส่งออกนอกเว็บผ่าน Webhook (ไม่บังคับ — Discord / n8n / LINE Gateway)</FieldLabel>
+                <div className="mt-1 flex gap-1.5">
+                  <Input
+                    type="url"
+                    value={alertWebhookUrl}
+                    onChange={(e) => setAlertWebhookUrl(e.target.value)}
+                    placeholder="https://discord.com/api/webhooks/..."
+                    className="h-8 text-xs"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!alertWebhookUrl.trim()}
+                    onClick={async () => {
+                      const res = await apiClient.dispatchWebhookAlert(
+                        {
+                          webhookUrl: alertWebhookUrl.trim(),
+                          subject: alertSubject || 'ทดสอบ Webhook ทุ่งล้อม ม.9',
+                          body: alertBody || 'ทดสอบเชื่อมต่อแจ้งเตือนออกนอกเว็บสำเร็จ',
+                        },
+                        activeActor
+                      );
+                      setStatusBanner(
+                        res.ok && res.data?.detail
+                          ? res.data.detail
+                          : res.errorMessage || 'ไม่สามารถส่ง Webhook ได้'
+                      );
+                    }}
+                    className="h-8 shrink-0 px-2.5 text-[11px]"
+                  >
+                    ส่งทดสอบ
+                  </Button>
+                </div>
               </div>
               <div className="flex flex-wrap justify-between items-center gap-2 pt-2">
                 <Button

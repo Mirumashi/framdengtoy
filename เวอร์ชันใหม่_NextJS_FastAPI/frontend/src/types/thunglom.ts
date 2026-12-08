@@ -2989,4 +2989,135 @@ export class ThungLomApiClient {
       },
     };
   }
+
+  async listLogSubNotes(actor: ActorContextLike): Promise<
+    ApiResult<
+      Array<{
+        id: string;
+        logId: string;
+        authorId: string;
+        authorName: string;
+        content: string;
+        visibilityMode: 'PRIVATE' | 'GROUP_ONLY' | 'PUBLIC';
+        createdAt: string;
+      }>
+    >
+  > {
+    const res = await this.requestJson<Record<string, unknown>[]>('/api/v1/log-subnotes', {
+      headers: buildActorHeaders(actor),
+    });
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    return {
+      ...res,
+      data: res.data.map((r) => ({
+        id: String(r.id ?? ''),
+        logId: String(r.log_id ?? ''),
+        authorId: String(r.author_id ?? ''),
+        authorName: String(r.author_name ?? ''),
+        content: String(r.content ?? ''),
+        visibilityMode: normalizeVisibilityMode(String(r.visibility_mode ?? 'GROUP_ONLY')),
+        createdAt: String(r.created_at ?? ''),
+      })),
+    };
+  }
+
+  async createLogSubNote(
+    logId: string,
+    payload: { content: string; visibilityMode: 'PRIVATE' | 'GROUP_ONLY' | 'PUBLIC' },
+    actor: ActorContextLike
+  ): Promise<
+    ApiResult<{
+      id: string;
+      logId: string;
+      authorId: string;
+      authorName: string;
+      content: string;
+      visibilityMode: 'PRIVATE' | 'GROUP_ONLY' | 'PUBLIC';
+      createdAt: string;
+    }>
+  > {
+    const res = await this.requestJson<Record<string, unknown>>(
+      `/api/v1/logs/${encodeURIComponent(logId)}/subnotes`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+        body: JSON.stringify({
+          content: payload.content,
+          visibility_mode: payload.visibilityMode,
+        }),
+      }
+    );
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    const r = res.data;
+    return {
+      ...res,
+      data: {
+        id: String(r.id ?? ''),
+        logId: String(r.log_id ?? ''),
+        authorId: String(r.author_id ?? ''),
+        authorName: String(r.author_name ?? ''),
+        content: String(r.content ?? ''),
+        visibilityMode: normalizeVisibilityMode(String(r.visibility_mode ?? 'GROUP_ONLY')),
+        createdAt: String(r.created_at ?? ''),
+      },
+    };
+  }
+
+  async deleteLogSubNote(subnoteId: string, actor: ActorContextLike): Promise<ApiResult<{ deleted: boolean }>> {
+    return this.requestJson(`/api/v1/log-subnotes/${encodeURIComponent(subnoteId)}`, {
+      method: 'DELETE',
+      headers: buildActorHeaders(actor),
+    });
+  }
+
+  async listScheduledAlerts(actor: ActorContextLike): Promise<ApiResult<Record<string, unknown>[]>> {
+    return this.requestJson<Record<string, unknown>[]>('/api/v1/scheduled-alerts', {
+      headers: buildActorHeaders(actor),
+    });
+  }
+
+  async createScheduledAlert(
+    payload: Record<string, unknown>,
+    actor: ActorContextLike
+  ): Promise<ApiResult<Record<string, unknown>>> {
+    return this.requestJson<Record<string, unknown>>('/api/v1/scheduled-alerts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateScheduledAlert(
+    alertId: string,
+    payload: Record<string, unknown>,
+    actor: ActorContextLike
+  ): Promise<ApiResult<Record<string, unknown>>> {
+    return this.requestJson<Record<string, unknown>>(`/api/v1/scheduled-alerts/${encodeURIComponent(alertId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteScheduledAlert(alertId: string, actor: ActorContextLike): Promise<ApiResult<{ deleted: boolean }>> {
+    return this.requestJson(`/api/v1/scheduled-alerts/${encodeURIComponent(alertId)}`, {
+      method: 'DELETE',
+      headers: buildActorHeaders(actor),
+    });
+  }
+
+  async dispatchWebhookAlert(
+    payload: { webhookUrl?: string; subject: string; body?: string },
+    actor: ActorContextLike
+  ): Promise<ApiResult<{ sent: boolean; configured: boolean; detail: string }>> {
+    return this.requestJson('/api/v1/alerts/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+      body: JSON.stringify({
+        webhook_url: payload.webhookUrl ?? '',
+        subject: payload.subject,
+        body: payload.body ?? '',
+      }),
+    });
+  }
 }
