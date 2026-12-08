@@ -4677,26 +4677,32 @@ export default function FarmingChecklistsPage() {
                               </span>
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <div className="inline-flex rounded-lg border border-stone-200 bg-white p-0.5 text-[11px] font-bold">
-                                  {(
-                                    [
-                                      ['TIME_DESC', '↕ ใหม่→เก่า'],
-                                      ['TIME_ASC', '↕ เก่า→ใหม่'],
-                                      ['CUSTOM', 'ลากเรียงเอง'],
-                                    ] as const
-                                  ).map(([m, lbl]) => (
-                                    <button
-                                      key={m}
-                                      type="button"
-                                      onClick={() => setLogSortMode(m)}
-                                      className={`rounded-md px-2 py-1 transition ${
-                                        logSortMode === m
-                                          ? 'bg-emerald-800 text-white'
-                                          : 'text-stone-600 hover:bg-stone-100'
-                                      }`}
-                                    >
-                                      {lbl}
-                                    </button>
-                                  ))}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setLogSortMode((prev) =>
+                                        prev === 'TIME_DESC' ? 'TIME_ASC' : 'TIME_DESC'
+                                      )
+                                    }
+                                    className={`min-h-9 sm:min-h-8 rounded-md px-2.5 py-1 transition ${
+                                      logSortMode !== 'CUSTOM'
+                                        ? 'bg-emerald-800 text-white'
+                                        : 'text-stone-600 hover:bg-stone-100'
+                                    }`}
+                                  >
+                                    เรียงตามเวลา ↕ ({logSortMode === 'TIME_ASC' ? 'เก่า→ใหม่' : 'ใหม่→เก่า'})
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setLogSortMode('CUSTOM')}
+                                    className={`min-h-9 sm:min-h-8 rounded-md px-2.5 py-1 transition ${
+                                      logSortMode === 'CUSTOM'
+                                        ? 'bg-emerald-800 text-white'
+                                        : 'text-stone-600 hover:bg-stone-100'
+                                    }`}
+                                  >
+                                    จัดเรียงเอง
+                                  </button>
                                 </div>
                               <Button
                                 type="button"
@@ -4776,6 +4782,14 @@ export default function FarmingChecklistsPage() {
                             >
                               <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                                 <div className="flex min-w-0 flex-1 items-start gap-2">
+                                  {isPlotOwnerOrAdmin && logSortMode === 'CUSTOM' && (
+                                    <span
+                                      title="ลากเพื่อจัดลำดับบันทึก"
+                                      className="inline-flex min-h-9 min-w-8 shrink-0 cursor-grab items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-stone-400 hover:text-emerald-700 active:cursor-grabbing"
+                                    >
+                                      <GripVertical className="h-4 w-4" />
+                                    </span>
+                                  )}
                                   {isPlotOwnerOrAdmin && deleteModePlotId === plot.id && (
                                     <label className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-stone-100">
                                       <input

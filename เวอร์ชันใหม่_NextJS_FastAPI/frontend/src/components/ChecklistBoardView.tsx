@@ -1139,34 +1139,30 @@ export default function ChecklistBoardView({
         <span className="hidden md:inline"> • กด <kbd className="rounded border border-stone-300 bg-stone-100 px-1 py-0.5 text-[10px] font-semibold">Ctrl+V</kbd> เพื่อวางรูปจากคลิปบอร์ด</span>
       </p>
 
-      {/* พื้นที่กระดาน Dotted Canvas */}
-      <div
-        ref={boardViewportRef}
-        tabIndex={0}
-        onPaste={handleBoardPaste}
-        className={`relative w-full overflow-auto rounded-2xl border border-stone-300 bg-[#fafaf8] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] shadow-inner outline-none focus:ring-2 focus:ring-emerald-600/30 dark:border-stone-700 dark:bg-[#0f1512] dark:bg-[radial-gradient(#334155_1px,transparent_1px)] ${
-          isBoardFullscreen ? 'flex-1 min-h-0' : 'h-[640px]'
-        }`}
-      >
-        {/* แท็บลอยพับได้มุมขวาบนสำหรับสร้างโน้ต/บันทึก/แฟ้ม/แจ้งเตือนบนกระดานโดยตรง */}
+      {/* พื้นที่กระดาน Dotted Canvas พร้อมลิ้นชักลอย (Desktop มุมขวาบน / มือถือ Bottom Sheet) */}
+      <div className={`relative w-full ${isBoardFullscreen ? 'flex-1 min-h-0 flex flex-col' : ''}`}>
+        {/* แท็บลอยพับได้: มือถืออยู่ขอบล่าง, Desktop อยู่มุมขวาบน */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onWheel={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className="sticky top-3 z-40 ml-auto mr-3 h-0 w-fit max-w-[calc(100%-1.5rem)] overflow-visible"
+          className="absolute inset-x-2 bottom-2 z-40 pb-[env(safe-area-inset-bottom)] sm:inset-x-auto sm:bottom-auto sm:right-3 sm:top-3"
         >
           {!isDrawerOpen ? (
             <button
               type="button"
               onClick={() => setIsDrawerOpen(true)}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-emerald-700/40 bg-white/95 px-3 py-1.5 text-xs font-bold text-emerald-900 shadow-lg backdrop-blur-xs hover:bg-emerald-50 dark:border-emerald-500/40 dark:bg-[#141e18]/95 dark:text-emerald-200"
+              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-emerald-700/40 bg-white/95 px-3.5 py-2 text-xs font-bold text-emerald-900 shadow-lg backdrop-blur-xs hover:bg-emerald-50 sm:min-h-10 sm:w-auto sm:justify-start dark:border-emerald-500/40 dark:bg-[#141e18]/95 dark:text-emerald-200"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>สร้าง & แจ้งเตือน</span>
-              <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+              <span className="inline-flex items-center gap-1.5">
+                <Plus className="h-3.5 w-3.5" />
+                <span>สร้าง & แจ้งเตือน</span>
+              </span>
+              <ChevronUp className="h-3.5 w-3.5 opacity-70 sm:hidden" />
+              <ChevronDown className="hidden h-3.5 w-3.5 opacity-70 sm:inline" />
             </button>
           ) : (
-            <div className="w-[min(20rem,calc(100vw-2.5rem))] rounded-2xl border border-stone-300 bg-white/95 p-3 text-xs shadow-xl backdrop-blur-xs space-y-2.5 dark:border-stone-700 dark:bg-[#141e18]/95">
+            <div className="w-full max-h-[58vh] overflow-y-auto rounded-2xl border border-stone-300 bg-white/95 p-3 text-xs shadow-xl backdrop-blur-xs space-y-2.5 sm:w-[310px] sm:max-h-[calc(100%-1.5rem)] dark:border-stone-700 dark:bg-[#141e18]/95">
               <div className="flex items-center justify-between gap-2 border-b border-stone-200 pb-2 dark:border-stone-700">
                 <span className="font-bold text-stone-900 dark:text-stone-100">
                   เครื่องมือกระดาน ({visibleNodes.length} การ์ด)
@@ -1376,6 +1372,14 @@ export default function ChecklistBoardView({
             </div>
           )}
         </div>
+        <div
+          ref={boardViewportRef}
+          tabIndex={0}
+          onPaste={handleBoardPaste}
+          className={`relative w-full overflow-auto rounded-2xl border border-stone-300 bg-[#fafaf8] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] shadow-inner outline-none focus:ring-2 focus:ring-emerald-600/30 dark:border-stone-700 dark:bg-[#0f1512] dark:bg-[radial-gradient(#334155_1px,transparent_1px)] ${
+            isBoardFullscreen ? 'flex-1 min-h-0' : 'h-[640px]'
+          }`}
+        >
         {selectedConnection && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
@@ -1956,6 +1960,7 @@ export default function ChecklistBoardView({
             })}
           </div>
         </div>
+      </div>
       </div>
 
       {/* Modal แปะรูปภาพบนกระดาน */}
