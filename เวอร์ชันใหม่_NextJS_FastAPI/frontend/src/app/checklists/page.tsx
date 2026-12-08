@@ -4301,8 +4301,9 @@ export default function FarmingChecklistsPage() {
                           {plotFolderNotes.map((note) => (
                               <div
                                 key={note.id}
-                                draggable={isPlotOwnerOrAdmin}
+                                draggable
                                 onDragStart={(e) => {
+                                  e.stopPropagation();
                                   setDraggedNoteId(note.id);
                                   e.dataTransfer.setData('text/plain', `reorder-note:${note.id}`);
                                 }}
