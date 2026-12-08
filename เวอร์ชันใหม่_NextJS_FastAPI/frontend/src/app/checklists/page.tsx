@@ -414,6 +414,8 @@ export default function FarmingChecklistsPage() {
   const [logOrderIds, setLogOrderIds] = useState<string[]>([]);
   const logOrderLoadedRef = useRef<boolean>(false);
   const [draggedLogId, setDraggedLogId] = useState<string | null>(null);
+  const [draggedSubNoteId, setDraggedSubNoteId] = useState<string | null>(null);
+  const [subNoteOrderIds, setSubNoteOrderIds] = useState<string[]>([]);
   const [alertFilterFolderId, setAlertFilterFolderId] = useState<string>('ALL');
 
   useEffect(() => {
@@ -4604,9 +4606,9 @@ export default function FarmingChecklistsPage() {
                       )}
 
                       {/* รายการเช็กลิสต์ของแปลงนี้ */}
-                      {isPlotOwnerOrAdmin && displayedLogs.length > 0 && (
+                      {displayedLogs.length > 0 && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
-                          {deleteModePlotId === plot.id ? (
+                          {isPlotOwnerOrAdmin && deleteModePlotId === plot.id ? (
                             <>
                               <label className="inline-flex items-center gap-2 font-bold text-stone-800 cursor-pointer">
                                 <input
@@ -4704,6 +4706,7 @@ export default function FarmingChecklistsPage() {
                                     จัดเรียงเอง
                                   </button>
                                 </div>
+                              {isPlotOwnerOrAdmin && (
                               <Button
                                 type="button"
                                 variant="outline"
@@ -4716,6 +4719,7 @@ export default function FarmingChecklistsPage() {
                                 <Trash2 className="h-3.5 w-3.5" />
                                 <span>เลือกลบบันทึก</span>
                               </Button>
+                              )}
                               </div>
                             </div>
                           )}
@@ -4734,7 +4738,7 @@ export default function FarmingChecklistsPage() {
                             return (
                             <div
                               key={log.id}
-                              draggable={isPlotOwnerOrAdmin}
+                              draggable
                               onDragStart={(e) => {
                                 e.stopPropagation();
                                 setDraggedLogId(log.id);
@@ -4742,12 +4746,11 @@ export default function FarmingChecklistsPage() {
                               }}
                               onDragEnd={() => setDraggedLogId(null)}
                               onDragOver={(e) => {
-                                if (isPlotOwnerOrAdmin && draggedLogId && draggedLogId !== log.id) {
+                                if (draggedLogId && draggedLogId !== log.id) {
                                   e.preventDefault();
                                 }
                               }}
                               onDrop={(e) => {
-                                if (!isPlotOwnerOrAdmin) return;
                                 const raw = e.dataTransfer.getData('text/plain');
                                 const srcId = raw.startsWith('reorder-log:')
                                   ? raw.slice('reorder-log:'.length)
@@ -4782,7 +4785,7 @@ export default function FarmingChecklistsPage() {
                             >
                               <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                                 <div className="flex min-w-0 flex-1 items-start gap-2">
-                                  {isPlotOwnerOrAdmin && logSortMode === 'CUSTOM' && (
+                                  {logSortMode === 'CUSTOM' && (
                                     <span
                                       title="ลากเพื่อจัดลำดับบันทึก"
                                       className="inline-flex min-h-9 min-w-8 shrink-0 cursor-grab items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-stone-400 hover:text-emerald-700 active:cursor-grabbing"
@@ -5019,7 +5022,7 @@ export default function FarmingChecklistsPage() {
                                 const isFormOpen = openSubNoteFormLogId === log.id;
                                 return (
                                   <div className="mt-2 border-t border-stone-200/70 pt-2 space-y-1.5">
-                                    {visibleSubNotes.map((sn) => {
+                                    {sortByOrderIds(visibleSubNotes, subNoteOrderIds).map((sn) => {
                                       const canDeleteSn =
                                         activeActor.role === 'ADMIN' ||
                                         sn.authorId === activeActor.memberId ||
@@ -5033,7 +5036,33 @@ export default function FarmingChecklistsPage() {
                                       return (
                                         <div
                                           key={sn.id}
-                                          className="flex items-start justify-between gap-2 rounded-lg border border-stone-200/80 bg-stone-50/70 px-2.5 py-1.5 text-[11px]"
+                                          draggable
+                                          onDragStart={(e) => {
+                                            e.stopPropagation();
+                                            setDraggedSubNoteId(sn.id);
+                                            e.dataTransfer.setData('text/plain', `reorder-subnote:${sn.id}`);
+                                          }}
+                                          onDragEnd={() => setDraggedSubNoteId(null)}
+                                          onDragOver={(e) => {
+                                            if (draggedSubNoteId && draggedSubNoteId !== sn.id) {
+                                              e.preventDefault();
+                                            }
+                                          }}
+                                          onDrop={(e) => {
+                                            const raw = e.dataTransfer.getData('text/plain');
+                                            const srcId = raw.startsWith('reorder-subnote:')
+                                              ? raw.slice('reorder-subnote:'.length)
+                                              : draggedSubNoteId;
+                                            setDraggedSubNoteId(null);
+                                            if (srcId && srcId !== sn.id && visibleSubNotes.some((s) => s.id === srcId)) {
+                                              e.preventDefault();
+                                              e.stopPropagation();
+                                              setSubNoteOrderIds((prev) =>
+                                                reorderIds(prev, visibleSubNotes.map((s) => s.id), srcId, sn.id)
+                                              );
+                                            }
+                                          }}
+                                          className="flex cursor-grab items-start justify-between gap-2 rounded-lg border border-stone-200/80 bg-stone-50/70 px-2.5 py-1.5 text-[11px] active:cursor-grabbing"
                                         >
                                           <div className="min-w-0 flex-1 space-y-0.5">
                                             <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold text-stone-600">
