@@ -53,6 +53,7 @@ interface BoardConnection {
   label?: string;
   bendX?: number;
   bendY?: number;
+  isAutoFolderLink?: boolean;
 }
 
 interface BoardPhotoCard {
@@ -172,6 +173,7 @@ export default function ChecklistBoardView({
   const bendDragRef = useRef<{ connId: string } | null>(null);
 
   const [zoom, setZoom] = useState<number>(1);
+  const [showAutoFolderLinks, setShowAutoFolderLinks] = useState<boolean>(true);
   const [isBoardFullscreen, setIsBoardFullscreen] = useState<boolean>(false);
   const [boardSearch, setBoardSearch] = useState<string>('');
   const [boardScope, setBoardScope] = useState<'MINE' | 'SHARED' | 'ALL'>(() =>
@@ -874,8 +876,52 @@ export default function ChecklistBoardView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isBoardFullscreen]);
 
+  const autoFolderConnections = useMemo<BoardConnection[]>(() => {
+    if (!showAutoFolderLinks) return [];
+    const manualPairs = new Set<string>();
+    connections.forEach((c) => {
+      manualPairs.add(`${c.fromId}->${c.toId}`);
+      manualPairs.add(`${c.toId}->${c.fromId}`);
+    });
+    const autoList: BoardConnection[] = [];
+    visibleNodes.forEach((node) => {
+      if (!node.folderId) return;
+      if (node.kind === 'LOG') {
+        const parentId = `pfolder:${node.folderId}`;
+        if (!visibleNodeIds.has(parentId)) return;
+        if (manualPairs.has(`${parentId}->${node.id}`)) return;
+        autoList.push({
+          id: `auto:${parentId}->${node.id}`,
+          fromId: parentId,
+          toId: node.id,
+          color: '#16a34a',
+          dashed: true,
+          isAutoFolderLink: true,
+        });
+      } else if (node.kind === 'NOTE') {
+        const customParentId = `cfolder:${node.folderId}`;
+        const plotParentId = `pfolder:${node.folderId}`;
+        const parentId = visibleNodeIds.has(customParentId)
+          ? customParentId
+          : visibleNodeIds.has(plotParentId)
+          ? plotParentId
+          : '';
+        if (!parentId || manualPairs.has(`${parentId}->${node.id}`)) return;
+        autoList.push({
+          id: `auto:${parentId}->${node.id}`,
+          fromId: parentId,
+          toId: node.id,
+          color: '#d97706',
+          dashed: true,
+          isAutoFolderLink: true,
+        });
+      }
+    });
+    return autoList;
+  }, [connections, showAutoFolderLinks, visibleNodeIds, visibleNodes]);
+
   const renderedConnections = useMemo(() => {
-    return connections
+    return [...connections, ...autoFolderConnections]
       .map((conn) => {
         if (!visibleNodeIds.has(conn.fromId) || !visibleNodeIds.has(conn.toId)) return null;
         const p1 = resolvedPositions[conn.fromId];
@@ -918,7 +964,7 @@ export default function ChecklistBoardView({
         return { conn, pathD, mx, my };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [connections, visibleNodeIds, resolvedPositions]);
+  }, [autoFolderConnections, connections, visibleNodeIds, resolvedPositions]);
 
   return (
     <div
@@ -1059,6 +1105,17 @@ export default function ChecklistBoardView({
           <Button type="button" size="sm" variant="outline" onClick={handleAutoArrange} className="min-h-9 rounded-lg text-xs">
             <LayoutGrid className="h-3.5 w-3.5 mr-1" />
             <span>จัดเรียง</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={showAutoFolderLinks ? 'default' : 'outline'}
+            onClick={() => setShowAutoFolderLinks((prev) => !prev)}
+            title="แสดง/ซ่อนเส้นโยงอัตโนมัติระหว่างแฟ้มกับบันทึกและโน้ต"
+            className="min-h-9 rounded-lg text-xs"
+          >
+            <Link2 className="h-3.5 w-3.5 mr-1" />
+            <span>โยงตามแฟ้ม</span>
           </Button>
           <Button
             type="button"
@@ -1554,10 +1611,12 @@ export default function ChecklistBoardView({
                 return (
                   <g
                     key={conn.id}
-                    className="group/conn cursor-pointer pointer-events-auto"
+                    className={`group/conn pointer-events-auto ${conn.isAutoFolderLink ? 'cursor-default' : 'cursor-pointer'}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setSelectedConnectionId(conn.id);
+                      if (!conn.isAutoFolderLink) {
+                        setSelectedConnectionId(conn.id);
+                      }
                     }}
                   >
                     <path d={pathD} fill="none" stroke="transparent" strokeWidth={16} />
