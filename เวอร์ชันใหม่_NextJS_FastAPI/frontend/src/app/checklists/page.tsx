@@ -412,6 +412,27 @@ export default function FarmingChecklistsPage() {
   const [activitySearchQuery, setActivitySearchQuery] = useState<string>('');
   const [statusTab, setStatusTab] = useState<ChecklistStatusTab>('ALL');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
+  const [logSortMode, setLogSortMode] = useState<'TIME_DESC' | 'TIME_ASC' | 'CUSTOM'>('TIME_DESC');
+  const [logOrderIds, setLogOrderIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem('thunglom_log_order_ids_v1');
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [draggedLogId, setDraggedLogId] = useState<string | null>(null);
+  const [alertFilterFolderId, setAlertFilterFolderId] = useState<string>('ALL');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem('thunglom_log_order_ids_v1', JSON.stringify(logOrderIds));
+    } catch {
+      // ignore
+    }
+  }, [logOrderIds]);
   const [selectedLogIds, setSelectedLogIds] = useState<string[]>([]);
   const [deleteModePlotId, setDeleteModePlotId] = useState<string | null>(null);
   const [photoUploadError, setPhotoUploadError] = useState<string>('');
@@ -1702,21 +1723,39 @@ export default function FarmingChecklistsPage() {
     return map;
   }, [riceVarieties]);
 
+  const { totalTodoCount, totalDoneCount } = useMemo(() => {
+    let todo = 0;
+    let done = 0;
+    visibleMemberPlots.forEach((plot) => {
+      if (hiddenPlotIds.includes(plot.id)) return;
+      activityLogs.forEach((log) => {
+        if (log.plotId !== plot.id) return;
+        if (!canViewActivityLog(activeActor, plot, log)) return;
+        if (log.done) done += 1;
+        else todo += 1;
+      });
+    });
+    return { totalTodoCount: todo, totalDoneCount: done };
+  }, [activeActor, activityLogs, hiddenPlotIds, visibleMemberPlots]);
+
   const searchablePlots = useMemo(() => {
     const query = activitySearchQuery.trim().toLowerCase();
     const filtered = visibleMemberPlots.filter((plot) => {
       if (hiddenPlotIds.includes(plot.id)) return false;
       if (starredOnly && !starredPlotIds.includes(plot.id)) return false;
       const visibilityMode = normalizeVisibilityMode(plot.historyVisibility ?? plot.visibilityMode);
+      const lockedByPrivacy = visibilityMode === 'GROUP_ONLY' &&
+        !['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT', 'MEMBER'].includes(activeActor.role);
+      const plotLogs = lockedByPrivacy
+        ? []
+        : activityLogs.filter((log) => log.plotId === plot.id && canViewActivityLog(activeActor, plot, log));
+      if (statusTab === 'TODO' && !plotLogs.some((l) => !l.done)) return false;
+      if (statusTab === 'DONE' && !plotLogs.some((l) => l.done)) return false;
       const variety = varietyNameMap[plot.riceVariety.toUpperCase()] ?? plot.riceVariety;
       const plotText = `${plot.name} ${plot.ownerName} ${plot.memberId} ${plot.ownerRole} ${variety}`.toLowerCase();
       if (!query || plotText.includes(query)) return true;
-      const lockedByPrivacy = visibilityMode === 'GROUP_ONLY' &&
-        !['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT', 'MEMBER'].includes(activeActor.role);
       if (lockedByPrivacy) return false;
-      return activityLogs.some((log) =>
-        log.plotId === plot.id &&
-        canViewActivityLog(activeActor, plot, log) &&
+      return plotLogs.some((log) =>
         `${log.title} ${log.note} ${log.stage}`.toLowerCase().includes(query)
       );
     });
@@ -1724,7 +1763,7 @@ export default function FarmingChecklistsPage() {
       (a, b) => Number(starredPlotIds.includes(b.id)) - Number(starredPlotIds.includes(a.id))
     );
     return sortByOrderIds(baseSorted, folderOrderIds);
-  }, [activeActor, activityLogs, activitySearchQuery, folderOrderIds, hiddenPlotIds, starredOnly, starredPlotIds, varietyNameMap, visibleMemberPlots]);
+  }, [activeActor, activityLogs, activitySearchQuery, folderOrderIds, hiddenPlotIds, starredOnly, starredPlotIds, statusTab, varietyNameMap, visibleMemberPlots]);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -2191,8 +2230,8 @@ export default function FarmingChecklistsPage() {
                 <div className="inline-flex flex-wrap rounded-lg border border-stone-300 bg-white p-1 text-sm font-bold" role="group" aria-label="กรองตามสถานะ">
                   {([
                     ['ALL', 'ทั้งหมด'],
-                    ['TODO', 'ยังไม่เสร็จ'],
-                    ['DONE', 'ทำเสร็จแล้ว'],
+                    ['TODO', `ยังไม่เสร็จ (${totalTodoCount})`],
+                    ['DONE', `ทำเสร็จแล้ว (${totalDoneCount})`],
                   ] as const).map(([status, label]) => (
                     <button
                       key={status}
@@ -2330,6 +2369,37 @@ export default function FarmingChecklistsPage() {
               setAlertSubject(`แจ้งเตือน: ${title}`);
               setAlertBody(body);
               setAlertModalOpen(true);
+            }}
+            onCreateQuickNote={async ({ title, note, folderId, visibilityMode }) => {
+              const res = await apiClient.createQuickNote(
+                {
+                  folderId: folderId ?? '',
+                  title,
+                  note: note ?? '',
+                  stage: 'บันทึกทั่วไป',
+                  date: new Date().toISOString().slice(0, 10),
+                  visibilityMode: visibilityMode ?? 'PRIVATE',
+                },
+                activeActor
+              );
+              if (res.ok && res.data) {
+                setQuickNotes((prev) => [res.data!, ...prev]);
+                setStatusBanner(`แปะโน้ต "${res.data.title}" ลงกระดานแล้ว`);
+              } else {
+                setStatusBanner(res.errorMessage || 'ไม่สามารถสร้างโน้ตบนกระดานได้');
+              }
+            }}
+            onAddPlotLogQuick={async ({ plotId, title, stage, note }) => {
+              await handleAddActivityLog({
+                plotId,
+                stage: stage || 'บันทึกทั่วไป',
+                date: new Date().toISOString().slice(0, 10),
+                title,
+                note: note || '',
+                done: false,
+                isPublic: true,
+              });
+              setStatusBanner(`เพิ่มบันทึก "${title}" ลงกระดานแล้ว`);
             }}
           />
         ) : (
@@ -2854,8 +2924,25 @@ export default function FarmingChecklistsPage() {
               return (
                 <div key={folder.id} className="group">
                   <div className="flex items-center justify-between px-1">
-                    <div className="inline-flex items-center gap-1.5 rounded-t-xl border border-b-0 border-stone-200 bg-stone-100/90 px-3 py-1 text-xs font-bold text-stone-700">
+                    <div className="inline-flex flex-wrap items-center gap-1.5 rounded-t-xl border border-b-0 border-stone-200 bg-stone-100/90 px-3 py-1 text-xs font-bold text-stone-700">
                       <span>แฟ้ม #{searchablePlots.length + fIdx + 1}</span>
+                      {isOwnerOrAdmin ? (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                          ของฉัน
+                        </span>
+                      ) : normalizeVisibilityMode(folder.visibilityMode) === 'GROUP_ONLY' ? (
+                        <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-900">
+                          แชร์กับฉัน
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-700">
+                          เปิดเผยจากสมาชิก
+                        </span>
+                      )}
+                      <span className="text-[11px] font-semibold text-stone-500">
+                        • โน้ต {folderNotes.length}
+                        {linkedPlotLogs.length > 0 ? ` • บันทึก ${linkedPlotLogs.length}` : ''}
+                      </span>
                       {folderLinkedPlots.length > 0 && (
                         <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-bold text-sky-900">
                           <Link2 className="h-3 w-3" />
@@ -3706,7 +3793,7 @@ export default function FarmingChecklistsPage() {
                 `${plot.name} ${plot.ownerName} ${plot.memberId} ${plot.ownerRole} ${varietyLabel}`
                   .toLowerCase()
                   .includes(searchQuery);
-              const displayedLogs = visiblePlotLogs.filter((log) => {
+              const rawFilteredLogs = visiblePlotLogs.filter((log) => {
                 if (statusTab === 'TODO' && log.done) return false;
                 if (statusTab === 'DONE' && !log.done) return false;
                 if (stageFilter !== 'ALL' && log.stage !== stageFilter) return false;
@@ -3717,6 +3804,17 @@ export default function FarmingChecklistsPage() {
                 ) return false;
                 return true;
               });
+              const displayedLogs =
+                logSortMode === 'CUSTOM'
+                  ? sortByOrderIds(rawFilteredLogs, logOrderIds)
+                  : [...rawFilteredLogs].sort((a, b) =>
+                      logSortMode === 'TIME_ASC'
+                        ? a.date.localeCompare(b.date)
+                        : b.date.localeCompare(a.date)
+                    );
+              const isMinePlot = Boolean(activeActor.memberId) && plot.memberId === activeActor.memberId;
+              const isSharedPlot = !isMinePlot && sharedPlotIdSet.has(plot.id);
+              const plotNotesCount = quickNotes.filter((n) => n.folderId === plot.id).length;
               const isAddOpenForThisPlot = openAddPlotId === plot.id;
               const effectivePlotName = plotFolderOverrides[plot.id]?.name ?? plot.name;
               const effectivePlotColor = plotFolderOverrides[plot.id]?.color ?? plot.color;
@@ -3733,8 +3831,25 @@ export default function FarmingChecklistsPage() {
                 >
                   {/* หูแฟ้มเอกสารด้านบน (Folder Tab) */}
                   <div className="flex items-center justify-between px-1">
-                    <div className="inline-flex items-center gap-1.5 rounded-t-xl border border-b-0 border-stone-200 bg-stone-100/90 px-3 py-1 text-xs font-bold text-stone-700">
+                    <div className="inline-flex flex-wrap items-center gap-1.5 rounded-t-xl border border-b-0 border-stone-200 bg-stone-100/90 px-3 py-1 text-xs font-bold text-stone-700">
                       <span>แฟ้ม #{idx + 1}</span>
+                      {isMinePlot ? (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                          ของฉัน
+                        </span>
+                      ) : isSharedPlot ? (
+                        <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-900">
+                          แชร์กับฉัน
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-700">
+                          เปิดเผยจากสมาชิก
+                        </span>
+                      )}
+                      <span className="text-[11px] font-semibold text-stone-500">
+                        • บันทึก {visiblePlotLogs.length}
+                        {plotNotesCount > 0 ? ` • โน้ต ${plotNotesCount}` : ''}
+                      </span>
                       {linkedPlots.length > 0 && (
                         <span className="ml-1 inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-bold text-sky-900">
                           <Link2 className="h-3 w-3" />
@@ -4115,7 +4230,7 @@ export default function FarmingChecklistsPage() {
                         }
                         className="overflow-hidden"
                       >
-                        <div className="p-2 sm:p-3 space-y-2 sm:space-y-3">
+                        <div className="p-2 sm:p-3 flex flex-col gap-2 sm:gap-3">
 
                   {/* กรณีถูกจำกัดสิทธิ์ตามระดับ PRIVATE / GROUP_ONLY */}
                   {isPlotLockedByPrivacy ? (
@@ -4140,7 +4255,7 @@ export default function FarmingChecklistsPage() {
                         );
                         if (plotFolderNotes.length === 0) return null;
                         return (
-                        <div className="space-y-2 rounded-xl border border-amber-200/80 bg-amber-50/40 p-3">
+                        <div className="order-2 space-y-2 rounded-xl border border-amber-200/80 bg-amber-50/40 p-3">
                           <div className="text-[11px] font-bold text-amber-950 flex items-center gap-1.5">
                             <StickyNote className="h-3.5 w-3.5 text-amber-700" />
                             <span>โน้ตที่ย้ายเข้ามาในแฟ้มนี้ ({plotFolderNotes.length})</span>
@@ -4541,10 +4656,33 @@ export default function FarmingChecklistsPage() {
                               </div>
                             </>
                           ) : (
-                            <div className="flex w-full items-center justify-between gap-2">
+                            <div className="flex w-full flex-wrap items-center justify-between gap-2">
                               <span className="font-semibold text-stone-600">
                                 รายการบันทึก ({displayedLogs.length} รายการ)
                               </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <div className="inline-flex rounded-lg border border-stone-200 bg-white p-0.5 text-[11px] font-bold">
+                                  {(
+                                    [
+                                      ['TIME_DESC', '↕ ใหม่→เก่า'],
+                                      ['TIME_ASC', '↕ เก่า→ใหม่'],
+                                      ['CUSTOM', 'ลากเรียงเอง'],
+                                    ] as const
+                                  ).map(([m, lbl]) => (
+                                    <button
+                                      key={m}
+                                      type="button"
+                                      onClick={() => setLogSortMode(m)}
+                                      className={`rounded-md px-2 py-1 transition ${
+                                        logSortMode === m
+                                          ? 'bg-emerald-800 text-white'
+                                          : 'text-stone-600 hover:bg-stone-100'
+                                      }`}
+                                    >
+                                      {lbl}
+                                    </button>
+                                  ))}
+                                </div>
                               <Button
                                 type="button"
                                 variant="outline"
@@ -4557,11 +4695,12 @@ export default function FarmingChecklistsPage() {
                                 <Trash2 className="h-3.5 w-3.5" />
                                 <span>เลือกลบบันทึก</span>
                               </Button>
+                              </div>
                             </div>
                           )}
                         </div>
                       )}
-                      <div className="space-y-2.5">
+                      <div className="order-1 space-y-2.5">
                         {displayedLogs.length === 0 ? (
                           <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-6 text-center text-sm text-stone-600">
                             ไม่พบรายการบันทึกในหมวดที่เลือกสำหรับแปลงนี้
@@ -4574,6 +4713,34 @@ export default function FarmingChecklistsPage() {
                             return (
                             <div
                               key={log.id}
+                              draggable={isPlotOwnerOrAdmin}
+                              onDragStart={(e) => {
+                                e.stopPropagation();
+                                setDraggedLogId(log.id);
+                                e.dataTransfer.setData('text/plain', `reorder-log:${log.id}`);
+                              }}
+                              onDragEnd={() => setDraggedLogId(null)}
+                              onDragOver={(e) => {
+                                if (isPlotOwnerOrAdmin && draggedLogId && draggedLogId !== log.id) {
+                                  e.preventDefault();
+                                }
+                              }}
+                              onDrop={(e) => {
+                                if (!isPlotOwnerOrAdmin) return;
+                                const raw = e.dataTransfer.getData('text/plain');
+                                const srcId = raw.startsWith('reorder-log:')
+                                  ? raw.slice('reorder-log:'.length)
+                                  : draggedLogId;
+                                setDraggedLogId(null);
+                                if (srcId && srcId !== log.id && displayedLogs.some((l) => l.id === srcId)) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setLogSortMode('CUSTOM');
+                                  setLogOrderIds((prev) =>
+                                    reorderIds(prev, displayedLogs.map((l) => l.id), srcId, log.id)
+                                  );
+                                }
+                              }}
                               style={
                                 customLogColor
                                   ? {
@@ -5920,6 +6087,22 @@ export default function FarmingChecklistsPage() {
                   ];
                   setAlertBody(lines.join('\n'));
                 };
+                const myOwnPlots = plots.filter(
+                  (p) => Boolean(activeActor.memberId) && p.memberId === activeActor.memberId && !p.archived
+                );
+                const myOwnCustomFolders = noteFolders.filter(
+                  (f) => Boolean(activeActor.memberId) && f.ownerMemberId === activeActor.memberId
+                );
+                const filteredAlertNotes =
+                  alertFilterFolderId === 'ALL'
+                    ? myAlertNotes
+                    : alertFilterFolderId === 'UNFILED'
+                    ? myAlertNotes.filter((n) => !n.folderId)
+                    : myAlertNotes.filter((n) => n.folderId === alertFilterFolderId);
+                const filteredAlertLogs =
+                  alertFilterFolderId === 'ALL'
+                    ? myAlertLogs
+                    : myAlertLogs.filter((l) => l.plotId === alertFilterFolderId);
                 const totalPicked = selectedAlertNoteIds.length + selectedAlertLogIds.length;
                 return (
               <div className="rounded-xl border border-stone-200 bg-stone-50 p-2.5 space-y-2">
@@ -5939,12 +6122,50 @@ export default function FarmingChecklistsPage() {
                     </button>
                   )}
                 </div>
+                {(myOwnPlots.length > 0 || myOwnCustomFolders.length > 0) && alertSourceKind !== 'CUSTOM' && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      value={alertFilterFolderId}
+                      aria-label="กรองตามแฟ้มหรือแปลงของฉัน"
+                      onChange={(e) => setAlertFilterFolderId(e.target.value)}
+                      className="h-8 min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-semibold text-stone-800"
+                    >
+                      <option value="ALL">ทุกแฟ้ม/แปลงของฉัน</option>
+                      {myOwnPlots.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          แฟ้มแปลง: {p.name}
+                        </option>
+                      ))}
+                      {myOwnCustomFolders.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          แฟ้มสร้างเอง: {f.name}
+                        </option>
+                      ))}
+                      <option value="UNFILED">โน้ตนอกแฟ้ม</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const addNoteIds = filteredAlertNotes.map((n) => n.id);
+                        const addLogIds = filteredAlertLogs.map((l) => l.id);
+                        const nextNotes = Array.from(new Set([...selectedAlertNoteIds, ...addNoteIds]));
+                        const nextLogs = Array.from(new Set([...selectedAlertLogIds, ...addLogIds]));
+                        setSelectedAlertNoteIds(nextNotes);
+                        setSelectedAlertLogIds(nextLogs);
+                        syncAlertFromSelection(nextNotes, nextLogs);
+                      }}
+                      className="h-8 shrink-0 rounded-lg border border-emerald-700/40 bg-emerald-50 px-2.5 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100"
+                    >
+                      เลือกทั้งหมดในแฟ้มนี้
+                    </button>
+                  </div>
+                )}
                 <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-stone-200/70 p-1">
                   {(
                     [
                       ['CUSTOM', 'กำหนดเอง'],
-                      ['NOTE', `โน้ตของฉัน (${myAlertNotes.length})`],
-                      ['LOG', `บันทึกของฉัน (${myAlertLogs.length})`],
+                      ['NOTE', `โน้ตของฉัน (${filteredAlertNotes.length})`],
+                      ['LOG', `บันทึกของฉัน (${filteredAlertLogs.length})`],
                     ] as const
                   ).map(([kind, label]) => (
                     <button
@@ -5963,10 +6184,12 @@ export default function FarmingChecklistsPage() {
                 </div>
                 {alertSourceKind === 'NOTE' && (
                   <div className="max-h-36 overflow-y-auto space-y-1 rounded-lg border border-stone-200 bg-white p-1.5">
-                    {myAlertNotes.length === 0 ? (
-                      <p className="px-2 py-1.5 text-[11px] text-stone-500">ยังไม่มีโน้ตของคุณ</p>
+                    {filteredAlertNotes.length === 0 ? (
+                      <p className="px-2 py-1.5 text-[11px] text-stone-500">
+                        ยังไม่มีโน้ตในแฟ้ม/บัญชีนี้ (กด &ldquo;+ จดบันทึกใหม่&rdquo; เพื่อสร้าง)
+                      </p>
                     ) : (
-                      myAlertNotes.map((n) => {
+                      filteredAlertNotes.map((n) => {
                         const checked = selectedAlertNoteIds.includes(n.id);
                         return (
                           <label
@@ -5996,10 +6219,12 @@ export default function FarmingChecklistsPage() {
                 )}
                 {alertSourceKind === 'LOG' && (
                   <div className="max-h-36 overflow-y-auto space-y-1 rounded-lg border border-stone-200 bg-white p-1.5">
-                    {myAlertLogs.length === 0 ? (
-                      <p className="px-2 py-1.5 text-[11px] text-stone-500">ยังไม่มีบันทึกในแปลงของคุณ</p>
+                    {filteredAlertLogs.length === 0 ? (
+                      <p className="px-2 py-1.5 text-[11px] text-stone-500">
+                        ยังไม่มีบันทึกในแปลง/บัญชีนี้
+                      </p>
                     ) : (
-                      myAlertLogs.map((l) => {
+                      filteredAlertLogs.map((l) => {
                         const plot = plots.find((p) => p.id === l.plotId);
                         const checked = selectedAlertLogIds.includes(l.id);
                         return (

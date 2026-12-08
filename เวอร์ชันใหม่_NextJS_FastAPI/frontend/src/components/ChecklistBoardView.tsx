@@ -98,6 +98,18 @@ export interface ChecklistBoardViewProps {
   onAttachPhotoToLog?: (logId: string, photoUrl: string) => void;
   notePhotos?: Record<string, string>;
   onAttachPhotoToNote?: (noteId: string, photoUrl: string) => void;
+  onCreateQuickNote?: (payload: {
+    title: string;
+    note?: string;
+    folderId?: string;
+    visibilityMode?: CanonicalVisibilityMode;
+  }) => Promise<void> | void;
+  onAddPlotLogQuick?: (payload: {
+    plotId: string;
+    title: string;
+    stage?: string;
+    note?: string;
+  }) => Promise<void> | void;
 }
 
 const CARD_WIDTH = 248;
@@ -140,6 +152,8 @@ export default function ChecklistBoardView({
   onAttachPhotoToLog,
   notePhotos,
   onAttachPhotoToNote,
+  onCreateQuickNote,
+  onAddPlotLogQuick,
 }: ChecklistBoardViewProps) {
   const actorKey = activeActor.memberId || activeActor.userId || 'guest';
   const layoutStorageKey = `thunglom_miro_layout_v1_${actorKey}`;
@@ -182,6 +196,16 @@ export default function ChecklistBoardView({
   const [photoTargetNodeId, setPhotoTargetNodeId] = useState<string>('');
   const [showPhotoModal, setShowPhotoModal] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
+  const [drawerTab, setDrawerTab] = useState<'NOTE' | 'LOG'>('NOTE');
+  const [quickStickyTitle, setQuickStickyTitle] = useState('');
+  const [quickStickyNote, setQuickStickyNote] = useState('');
+  const [quickStickyFolderId, setQuickStickyFolderId] = useState('');
+  const [quickStickyVis, setQuickStickyVis] = useState<CanonicalVisibilityMode>('PRIVATE');
+  const [quickLogPlotId, setQuickLogPlotId] = useState('');
+  const [quickLogTitle, setQuickLogTitle] = useState('');
+  const [quickLogStage, setQuickLogStage] = useState('บันทึกทั่วไป');
+  const [isDrawerSubmitting, setIsDrawerSubmitting] = useState(false);
 
   useEffect(() => {
     try {
@@ -1124,6 +1148,233 @@ export default function ChecklistBoardView({
           isBoardFullscreen ? 'flex-1 min-h-0' : 'h-[640px]'
         }`}
       >
+        {/* แท็บลอยพับได้มุมขวาบนสำหรับสร้างโน้ต/บันทึก/แฟ้ม/แจ้งเตือนบนกระดานโดยตรง */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="sticky top-3 z-30 ml-auto mr-3 w-fit max-w-[calc(100%-1.5rem)]"
+        >
+          {!isDrawerOpen ? (
+            <button
+              type="button"
+              onClick={() => setIsDrawerOpen(true)}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-emerald-700/40 bg-white/95 px-3 py-1.5 text-xs font-bold text-emerald-900 shadow-lg backdrop-blur-xs hover:bg-emerald-50 dark:border-emerald-500/40 dark:bg-[#141e18]/95 dark:text-emerald-200"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>สร้าง & แจ้งเตือน</span>
+              <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+            </button>
+          ) : (
+            <div className="w-[min(20rem,calc(100vw-2.5rem))] rounded-2xl border border-stone-300 bg-white/95 p-3 text-xs shadow-xl backdrop-blur-xs space-y-2.5 dark:border-stone-700 dark:bg-[#141e18]/95">
+              <div className="flex items-center justify-between gap-2 border-b border-stone-200 pb-2 dark:border-stone-700">
+                <span className="font-bold text-stone-900 dark:text-stone-100">
+                  เครื่องมือกระดาน ({visibleNodes.length} การ์ด)
+                </span>
+                <button
+                  type="button"
+                  aria-label="พับแท็บลอย"
+                  onClick={() => setIsDrawerOpen(false)}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800"
+                >
+                  <ChevronUp className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={onOpenCreateFolder}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-stone-300 bg-stone-50 px-2 py-1.5 text-[11px] font-bold text-stone-800 hover:bg-stone-100 dark:border-stone-700 dark:bg-[#1a2620] dark:text-stone-200"
+                >
+                  <FolderPlus className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                  <span>แฟ้ม</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRemindNode?.('แจ้งเตือนงานทำนา', '')}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-stone-300 bg-stone-50 px-2 py-1.5 text-[11px] font-bold text-stone-800 hover:bg-stone-100 dark:border-stone-700 dark:bg-[#1a2620] dark:text-stone-200"
+                >
+                  <Bell className="h-3.5 w-3.5 text-amber-600" />
+                  <span>แจ้งเตือน</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingPhotoDataUrl(null);
+                    setPhotoTargetNodeId((prev) =>
+                      prev && attachableTargets.some((t) => t.id === prev)
+                        ? prev
+                        : attachableTargets[0]?.id ?? ''
+                    );
+                    setShowPhotoModal(true);
+                  }}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-stone-300 bg-stone-50 px-2 py-1.5 text-[11px] font-bold text-stone-800 hover:bg-stone-100 dark:border-stone-700 dark:bg-[#1a2620] dark:text-stone-200"
+                >
+                  <Camera className="h-3.5 w-3.5 text-sky-600" />
+                  <span>รูปภาพ</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-stone-100 p-0.5 dark:bg-stone-800/80">
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab('NOTE')}
+                  className={`rounded-md py-1 text-[11px] font-bold transition ${
+                    drawerTab === 'NOTE'
+                      ? 'bg-white text-emerald-900 shadow-2xs dark:bg-[#16201a] dark:text-emerald-200'
+                      : 'text-stone-600 dark:text-stone-300'
+                  }`}
+                >
+                  + โน้ตด่วน
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab('LOG')}
+                  className={`rounded-md py-1 text-[11px] font-bold transition ${
+                    drawerTab === 'LOG'
+                      ? 'bg-white text-emerald-900 shadow-2xs dark:bg-[#16201a] dark:text-emerald-200'
+                      : 'text-stone-600 dark:text-stone-300'
+                  }`}
+                >
+                  + บันทึกแปลง
+                </button>
+              </div>
+              {drawerTab === 'NOTE' ? (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!quickStickyTitle.trim()) return;
+                    if (!onCreateQuickNote) {
+                      onOpenCreateNote();
+                      return;
+                    }
+                    setIsDrawerSubmitting(true);
+                    try {
+                      await onCreateQuickNote({
+                        title: quickStickyTitle.trim(),
+                        note: quickStickyNote.trim(),
+                        folderId: quickStickyFolderId,
+                        visibilityMode: quickStickyVis,
+                      });
+                      setQuickStickyTitle('');
+                      setQuickStickyNote('');
+                    } finally {
+                      setIsDrawerSubmitting(false);
+                    }
+                  }}
+                  className="space-y-2"
+                >
+                  <Input
+                    required
+                    value={quickStickyTitle}
+                    onChange={(e) => setQuickStickyTitle(e.target.value)}
+                    placeholder="หัวข้อโน้ตด่วน (แปะลงกระดานทันที)..."
+                    className="h-8 text-xs"
+                  />
+                  <Input
+                    value={quickStickyNote}
+                    onChange={(e) => setQuickStickyNote(e.target.value)}
+                    placeholder="รายละเอียดเพิ่มเติม (ไม่บังคับ)..."
+                    className="h-8 text-xs"
+                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      value={quickStickyFolderId}
+                      onChange={(e) => setQuickStickyFolderId(e.target.value)}
+                      className="h-8 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-semibold text-stone-800 dark:border-stone-700 dark:bg-[#16201a] dark:text-stone-200"
+                    >
+                      <option value="">นอกแฟ้ม</option>
+                      {noteFolders.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name}
+                        </option>
+                      ))}
+                      {plots.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={quickStickyVis}
+                      onChange={(e) => setQuickStickyVis(e.target.value as CanonicalVisibilityMode)}
+                      className="h-8 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-semibold text-stone-800 dark:border-stone-700 dark:bg-[#16201a] dark:text-stone-200"
+                    >
+                      <option value="PRIVATE">🔒 ส่วนตัว</option>
+                      <option value="GROUP_ONLY">👥 เฉพาะกลุ่ม</option>
+                      <option value="PUBLIC">🌐 สาธารณะ</option>
+                    </select>
+                  </div>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={isDrawerSubmitting || !quickStickyTitle.trim()}
+                    className="h-8 w-full text-xs"
+                  >
+                    {isDrawerSubmitting ? 'กำลังแปะ...' : 'แปะโน้ตลงกระดาน'}
+                  </Button>
+                </form>
+              ) : (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const targetPlotId = quickLogPlotId || plots[0]?.id;
+                    if (!targetPlotId || !quickLogTitle.trim() || !onAddPlotLogQuick) return;
+                    setIsDrawerSubmitting(true);
+                    try {
+                      await onAddPlotLogQuick({
+                        plotId: targetPlotId,
+                        title: quickLogTitle.trim(),
+                        stage: quickLogStage,
+                      });
+                      setQuickLogTitle('');
+                    } finally {
+                      setIsDrawerSubmitting(false);
+                    }
+                  }}
+                  className="space-y-2"
+                >
+                  <select
+                    value={quickLogPlotId || plots[0]?.id || ''}
+                    onChange={(e) => setQuickLogPlotId(e.target.value)}
+                    className="h-8 w-full rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-semibold text-stone-800 dark:border-stone-700 dark:bg-[#16201a] dark:text-stone-200"
+                  >
+                    {plots.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <Input
+                    required
+                    value={quickLogTitle}
+                    onChange={(e) => setQuickLogTitle(e.target.value)}
+                    placeholder="ชื่อกิจกรรมในแปลง..."
+                    className="h-8 text-xs"
+                  />
+                  <select
+                    value={quickLogStage}
+                    onChange={(e) => setQuickLogStage(e.target.value)}
+                    className="h-8 w-full rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-semibold text-stone-800 dark:border-stone-700 dark:bg-[#16201a] dark:text-stone-200"
+                  >
+                    <option value="บันทึกทั่วไป">บันทึกทั่วไป</option>
+                    <option value="ระยะเตรียมดินและเพาะกล้า">ระยะเตรียมดินและเพาะกล้า</option>
+                    <option value="ระยะปักดำ">ระยะปักดำ</option>
+                    <option value="ระยะแตกกอ">ระยะแตกกอ</option>
+                    <option value="ระยะตั้งท้องและออกรวง">ระยะตั้งท้องและออกรวง</option>
+                    <option value="ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์">ระยะเก็บเกี่ยวและคัดเมล็ดพันธุ์</option>
+                  </select>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={isDrawerSubmitting || !quickLogTitle.trim() || !onAddPlotLogQuick}
+                    className="h-8 w-full text-xs"
+                  >
+                    {isDrawerSubmitting ? 'กำลังบันทึก...' : 'เพิ่มบันทึกเข้าแปลง'}
+                  </Button>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
         {selectedConnection && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
