@@ -3634,7 +3634,7 @@ export default function FarmingChecklistsPage() {
                             </div>
                           ) : (
                             <div className="space-y-2">
-                              {linkedPlotLogs.map((log) => {
+                              {sortByOrderIds(linkedPlotLogs, logOrderIds).map((log) => {
                                 const lp = folderLinkedPlots.find((p) => p.id === log.plotId);
                                 if (!lp) return null;
                                 const canManageThisPlot = canManagePlot(activeActor, lp);
@@ -3644,6 +3644,34 @@ export default function FarmingChecklistsPage() {
                                 return (
                                   <div
                                     key={log.id}
+                                    draggable
+                                    onDragStart={(e) => {
+                                      e.stopPropagation();
+                                      setDraggedLogId(log.id);
+                                      e.dataTransfer.effectAllowed = 'move';
+                                      e.dataTransfer.setData('text/plain', `reorder-log:${log.id}`);
+                                    }}
+                                    onDragEnd={() => setDraggedLogId(null)}
+                                    onDragOver={(e) => {
+                                      if (draggedLogId && draggedLogId !== log.id) {
+                                        e.preventDefault();
+                                      }
+                                    }}
+                                    onDrop={(e) => {
+                                      const raw = e.dataTransfer.getData('text/plain');
+                                      const srcId = raw.startsWith('reorder-log:')
+                                        ? raw.slice('reorder-log:'.length)
+                                        : draggedLogId;
+                                      setDraggedLogId(null);
+                                      if (srcId && srcId !== log.id && linkedPlotLogs.some((l) => l.id === srcId)) {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        setLogSortMode('CUSTOM');
+                                        setLogOrderIds((prev) =>
+                                          reorderIds(prev, linkedPlotLogs.map((l) => l.id), srcId, log.id)
+                                        );
+                                      }
+                                    }}
                                     style={
                                       logColor
                                         ? {
@@ -3654,7 +3682,9 @@ export default function FarmingChecklistsPage() {
                                           }
                                         : undefined
                                     }
-                                    className={`rounded-lg border p-3 text-xs ${
+                                    className={`rounded-lg border p-3 text-xs select-none ${
+                                      draggedLogId === log.id ? 'opacity-60 ring-2 ring-emerald-500 ' : ''
+                                    }${
                                       logColor
                                         ? ''
                                         : log.done
@@ -3664,6 +3694,12 @@ export default function FarmingChecklistsPage() {
                                   >
                                     <div className="flex flex-wrap items-start justify-between gap-2">
                                       <div className="flex min-w-0 flex-1 items-start gap-2">
+                                        <span
+                                          title="ลากเพื่อจัดลำดับบันทึก"
+                                          className="mt-0.5 inline-flex h-7 w-6 shrink-0 cursor-grab items-center justify-center rounded border border-stone-200 bg-stone-50 text-stone-400 hover:text-emerald-700 active:cursor-grabbing"
+                                        >
+                                          <GripVertical className="h-3.5 w-3.5" />
+                                        </span>
                                         <button
                                           type="button"
                                           disabled={!canManageThisPlot}
@@ -4305,6 +4341,7 @@ export default function FarmingChecklistsPage() {
                                 onDragStart={(e) => {
                                   e.stopPropagation();
                                   setDraggedNoteId(note.id);
+                                  e.dataTransfer.effectAllowed = 'move';
                                   e.dataTransfer.setData('text/plain', `reorder-note:${note.id}`);
                                 }}
                                 onDragEnd={() => {
@@ -4764,6 +4801,7 @@ export default function FarmingChecklistsPage() {
                               onDragStart={(e) => {
                                 e.stopPropagation();
                                 setDraggedLogId(log.id);
+                                e.dataTransfer.effectAllowed = 'move';
                                 e.dataTransfer.setData('text/plain', `reorder-log:${log.id}`);
                               }}
                               onDragEnd={() => setDraggedLogId(null)}
@@ -4797,7 +4835,9 @@ export default function FarmingChecklistsPage() {
                                     }
                                   : undefined
                               }
-                              className={`rounded-xl border p-3.5 transition ${
+                              className={`rounded-xl border p-3.5 transition select-none ${
+                                draggedLogId === log.id ? 'opacity-60 ring-2 ring-emerald-500 ' : ''
+                              }${
                                 customLogColor
                                   ? ''
                                   : log.done
@@ -4807,14 +4847,12 @@ export default function FarmingChecklistsPage() {
                             >
                               <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                                 <div className="flex min-w-0 flex-1 items-start gap-2">
-                                  {logSortMode === 'CUSTOM' && (
-                                    <span
-                                      title="ลากเพื่อจัดลำดับบันทึก"
-                                      className="inline-flex min-h-9 min-w-8 shrink-0 cursor-grab items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-stone-400 hover:text-emerald-700 active:cursor-grabbing"
-                                    >
-                                      <GripVertical className="h-4 w-4" />
-                                    </span>
-                                  )}
+                                  <span
+                                    title="ลากเพื่อจัดลำดับบันทึก"
+                                    className="inline-flex min-h-9 min-w-8 shrink-0 cursor-grab items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-stone-400 hover:text-emerald-700 active:cursor-grabbing"
+                                  >
+                                    <GripVertical className="h-4 w-4" />
+                                  </span>
                                   {isPlotOwnerOrAdmin && deleteModePlotId === plot.id && (
                                     <label className="inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-stone-100">
                                       <input
@@ -5062,6 +5100,7 @@ export default function FarmingChecklistsPage() {
                                           onDragStart={(e) => {
                                             e.stopPropagation();
                                             setDraggedSubNoteId(sn.id);
+                                            e.dataTransfer.effectAllowed = 'move';
                                             e.dataTransfer.setData('text/plain', `reorder-subnote:${sn.id}`);
                                           }}
                                           onDragEnd={() => setDraggedSubNoteId(null)}
