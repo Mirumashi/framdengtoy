@@ -29,6 +29,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import AppShell from '../components/AppShell';
+import WorkflowStepList from '../components/WorkflowStepList';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '../components/ui/dialog';
 import {
@@ -45,6 +46,7 @@ import {
   PIN_APPROVAL_STATUS_LABEL,
   PIN_CATEGORY_META,
   PinCategory,
+  PlotLiveStatus,
   PlotSizeRequest,
   VillageServicePin,
   buildGoogleMapsDirectionsUrl,
@@ -125,6 +127,7 @@ export default function HomeVillageGisPage() {
     handleUpdateServicePin,
     handleDeleteServicePin,
     handleSubmitIssueReport,
+    handleUpdatePlotLiveStatus,
   } = useThungLom();
 
   // โหมดการทำงานของแผนที่: วัดพื้นที่แปลงนา (ค่าเริ่มต้น) vs ปักหมุดบริการ
@@ -151,6 +154,7 @@ export default function HomeVillageGisPage() {
   const [isResolvingMapLink, setIsResolvingMapLink] = useState<boolean>(false);
   const [isResolvingPlotLink, setIsResolvingPlotLink] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
+  const [varietyFilter, setVarietyFilter] = useState<string>('ALL');
   const [requireApprovalBeforePublish, setRequireApprovalBeforePublish] = useState<boolean>(true);
   const [pendingSizeRequests, setPendingSizeRequests] = useState<PlotSizeRequest[]>([]);
 
@@ -1062,6 +1066,26 @@ export default function HomeVillageGisPage() {
                   </button>
                 )}
 
+                <select
+                  aria-label="กรองตามพันธุ์ข้าว"
+                  value={varietyFilter}
+                  onChange={(e) => setVarietyFilter(e.target.value)}
+                  className="hidden sm:block min-h-[38px] max-w-[190px] rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 px-2.5 py-1.5 text-xs font-bold text-stone-800 dark:text-stone-200 focus:border-emerald-700 focus:outline-none"
+                >
+                  <option value="ALL">ทุกพันธุ์ข้าว ({plots.length})</option>
+                  {riceVarieties.map((v) => {
+                    const count = plots.filter(
+                      (p) => p.riceVariety.toUpperCase() === v.code.toUpperCase()
+                    ).length;
+                    if (count === 0) return null;
+                    return (
+                      <option key={v.code} value={v.code}>
+                        {v.nameTh} ({count})
+                      </option>
+                    );
+                  })}
+                </select>
+
                 <button
                   type="button"
                   aria-expanded={mobileFiltersOpen}
@@ -1151,6 +1175,7 @@ export default function HomeVillageGisPage() {
                 mode={mapMode}
                 plotViewMode={plotViewMode}
                 pinCategoryFilter={pinCategoryFilter}
+                highlightedVariety={varietyFilter}
                 plots={filteredMapPlots}
                 selectedPlot={selectedPlot}
                 servicePins={filteredMapPins}
@@ -1605,6 +1630,76 @@ export default function HomeVillageGisPage() {
                                 {varietyNameMap[selectedPlot.riceVariety.toUpperCase()] ??
                                   selectedPlot.riceVariety}
                               </strong>
+                            </div>
+                            <div className="py-2 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[var(--ink-muted)]">สถานะแปลงสด</span>
+                                {hasEditPermission ? (
+                                  <select
+                                    aria-label="อัปเดตสถานะแปลงสด"
+                                    value={selectedPlot.liveStatus ?? 'IDLE'}
+                                    onChange={(e) =>
+                                      void handleUpdatePlotLiveStatus(selectedPlot.id, {
+                                        liveStatus: e.target.value as PlotLiveStatus,
+                                        liveStatusNote: selectedPlot.liveStatusNote,
+                                        liveSteps: selectedPlot.liveSteps,
+                                      })
+                                    }
+                                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-bold text-[var(--ink-primary)]"
+                                  >
+                                    <option value="IDLE">ปกติ / ว่าง</option>
+                                    <option value="WORKING">🟢 กำลังทำงาน</option>
+                                    <option value="CONSULTING">🔵 กำลังปรึกษา</option>
+                                    <option value="MEETING">🟡 กำลังประชุม</option>
+                                    <option value="BUSY">🔴 ไม่ว่าง</option>
+                                  </select>
+                                ) : (
+                                  <strong className="text-[var(--ink-primary)]">
+                                    {selectedPlot.liveStatus === 'WORKING'
+                                      ? '🟢 กำลังทำงาน'
+                                      : selectedPlot.liveStatus === 'CONSULTING'
+                                      ? '🔵 กำลังปรึกษา'
+                                      : selectedPlot.liveStatus === 'MEETING'
+                                      ? '🟡 กำลังประชุม'
+                                      : selectedPlot.liveStatus === 'BUSY'
+                                      ? '🔴 ไม่ว่าง'
+                                      : 'ปกติ'}
+                                  </strong>
+                                )}
+                              </div>
+                              <WorkflowStepList
+                                steps={selectedPlot.liveSteps ?? []}
+                                canEdit={hasEditPermission}
+                                compact
+                                onAddStep={async (title, reason) => {
+                                  const nextSteps = [
+                                    ...(selectedPlot.liveSteps ?? []),
+                                    {
+                                      id: `STP-${Date.now().toString().slice(-6)}`,
+                                      title,
+                                      reason,
+                                      status: 'IN_PROGRESS' as const,
+                                      createdBy: activeActor.name.split(' (')[0],
+                                      createdAt: new Date().toISOString(),
+                                    },
+                                  ];
+                                  await handleUpdatePlotLiveStatus(selectedPlot.id, {
+                                    liveStatus: selectedPlot.liveStatus ?? 'WORKING',
+                                    liveStatusNote: selectedPlot.liveStatusNote,
+                                    liveSteps: nextSteps,
+                                  });
+                                }}
+                                onToggleStepStatus={async (stepId, nextStatus) => {
+                                  const nextSteps = (selectedPlot.liveSteps ?? []).map((s) =>
+                                    s.id === stepId ? { ...s, status: nextStatus } : s
+                                  );
+                                  await handleUpdatePlotLiveStatus(selectedPlot.id, {
+                                    liveStatus: selectedPlot.liveStatus ?? 'WORKING',
+                                    liveStatusNote: selectedPlot.liveStatusNote,
+                                    liveSteps: nextSteps,
+                                  });
+                                }}
+                              />
                             </div>
                           </div>
                           <button

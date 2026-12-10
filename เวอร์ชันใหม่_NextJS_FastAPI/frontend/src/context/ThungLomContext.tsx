@@ -27,10 +27,12 @@ import {
   PIN_CATEGORY_META,
   PinApprovalStatus,
   PlotEditHistoryEntry,
+  PlotLiveStatus,
   RiceVariety,
   RiceVarietyRequest,
   ThungLomApiClient,
   VillageServicePin,
+  WorkflowCustomStep,
   canApproveRiceVarietyRequest,
   canApproveServicePins,
   canDeleteServicePin,
@@ -370,7 +372,21 @@ interface ThungLomContextValue {
       mapAlertVisibility?: MapAlertVisibility;
     }
   ) => void;
-  handleAddIssueReply: (issueId: string, message: string) => void;
+  handleAddIssueReply: (
+    issueId: string,
+    message: string,
+    options?: { kind?: 'QUESTION' | 'ANSWER' | 'COMMENT'; photoUrl?: string; pinned?: boolean }
+  ) => void;
+  handleAddIssueCustomStep: (issueId: string, title: string, reason?: string) => Promise<void>;
+  handleUpdateIssueCustomStep: (
+    issueId: string,
+    stepId: string,
+    statusVal: WorkflowCustomStep['status']
+  ) => Promise<void>;
+  handleUpdatePlotLiveStatus: (
+    plotId: string,
+    payload: { liveStatus: PlotLiveStatus; liveStatusNote?: string; liveSteps?: WorkflowCustomStep[] }
+  ) => Promise<void>;
   handleEscalateIssueToPresident: (
     issueId: string,
     options?: { forwardToExecutives?: boolean; escalationMode?: EscalationMode }
@@ -1982,7 +1998,11 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     setStatusBanner('บันทึกการแก้ไขรายละเอียดคำร้องเรียบร้อยแล้ว');
   };
 
-  const handleAddIssueReply = (issueId: string, message: string) => {
+  const handleAddIssueReply = (
+    issueId: string,
+    message: string,
+    options?: { kind?: 'QUESTION' | 'ANSWER' | 'COMMENT'; photoUrl?: string; pinned?: boolean }
+  ) => {
     const trimmed = message.trim();
     if (!trimmed) return;
     const actorDisplay = activeActor.name.split(' (')[0];
@@ -1995,6 +2015,9 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
       authorName: actorDisplay,
       authorRoleLabel: activeActor.roleLabel,
       message: trimmed,
+      kind: options?.kind ?? 'COMMENT',
+      photoUrl: options?.photoUrl ?? '',
+      pinned: Boolean(options?.pinned),
       createdAt: nowDisplay,
     };
     setIssueReports((prev) =>
@@ -2013,10 +2036,92 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
         authorName: actorDisplay,
         authorRoleLabel: activeActor.roleLabel,
         message: trimmed,
+        kind: options?.kind ?? 'COMMENT',
+        photoUrl: options?.photoUrl ?? '',
+        pinned: Boolean(options?.pinned),
       },
       activeActor
     );
-    setStatusBanner(`ส่งข้อความตอบกลับในแฟ้มปัญหาเรียบร้อยแล้ว`);
+    setStatusBanner(`ส่งข้อความในห้องถาม-ตอบเรียบร้อยแล้ว`);
+  };
+
+  const handleAddIssueCustomStep = async (issueId: string, title: string, reason?: string) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    const actorDisplay = activeActor.name.split(' (')[0];
+    const optimisticStep: WorkflowCustomStep = {
+      id: `STP-${Date.now().toString().slice(-6)}`,
+      title: trimmed,
+      reason: (reason ?? '').trim(),
+      afterStage: 'IN_PROGRESS',
+      status: 'IN_PROGRESS',
+      createdBy: actorDisplay,
+      createdAt: new Date().toISOString(),
+    };
+    setIssueReports((prev) =>
+      prev.map((item) =>
+        item.id === issueId
+          ? { ...item, customSteps: [...(item.customSteps ?? []), optimisticStep] }
+          : item
+      )
+    );
+    const res = await apiClient.addIssueCustomStep(
+      issueId,
+      { title: trimmed, reason },
+      activeActor
+    );
+    if (res.ok && res.data) {
+      setIssueReports((prev) => prev.map((item) => (item.id === issueId ? res.data! : item)));
+    }
+    setStatusBanner(`เพิ่มขั้นตอน "${trimmed}" แล้ว`);
+  };
+
+  const handleUpdateIssueCustomStep = async (
+    issueId: string,
+    stepId: string,
+    statusVal: WorkflowCustomStep['status']
+  ) => {
+    setIssueReports((prev) =>
+      prev.map((item) =>
+        item.id === issueId
+          ? {
+              ...item,
+              customSteps: (item.customSteps ?? []).map((s) =>
+                s.id === stepId ? { ...s, status: statusVal } : s
+              ),
+            }
+          : item
+      )
+    );
+    const res = await apiClient.updateIssueCustomStep(issueId, stepId, statusVal, activeActor);
+    if (res.ok && res.data) {
+      setIssueReports((prev) => prev.map((item) => (item.id === issueId ? res.data! : item)));
+    }
+  };
+
+  const handleUpdatePlotLiveStatus = async (
+    plotId: string,
+    payload: { liveStatus: PlotLiveStatus; liveStatusNote?: string; liveSteps?: WorkflowCustomStep[] }
+  ) => {
+    const nowIso = new Date().toISOString();
+    setPlots((prev) =>
+      prev.map((p) =>
+        p.id === plotId
+          ? {
+              ...p,
+              liveStatus: payload.liveStatus,
+              liveStatusNote: payload.liveStatusNote ?? p.liveStatusNote ?? '',
+              liveStatusUpdatedAt: nowIso,
+              liveSteps: payload.liveSteps ?? p.liveSteps ?? [],
+            }
+          : p
+      )
+    );
+    const res = await apiClient.updatePlotLiveStatus(plotId, payload, activeActor);
+    if (res.ok && res.data) {
+      setPlots((prev) => prev.map((p) => (p.id === plotId ? res.data! : p)));
+    }
+    setStatusBanner('อัปเดตสถานะและขั้นตอนแปลงนาเรียบร้อยแล้ว');
   };
 
   // --- R3 Rice Variety Dual-Approval Handlers ---
@@ -2431,6 +2536,9 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     handleUpdateIssueStatus,
     handleEditIssueDetails,
     handleAddIssueReply,
+    handleAddIssueCustomStep,
+    handleUpdateIssueCustomStep,
+    handleUpdatePlotLiveStatus,
     handleEscalateIssueToPresident,
     handleRequestRiceVariety,
     handleApproveRiceVarietyRequest,

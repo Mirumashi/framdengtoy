@@ -68,6 +68,7 @@ interface UnifiedVillageGisMapProps {
   mode: UnifiedMapMode;
   plotViewMode: PlotViewMode;
   pinCategoryFilter: 'ALL' | PinCategory;
+  highlightedVariety?: string;
   plots: FarmPlot[];
   selectedPlot: FarmPlot;
   servicePins: VillageServicePin[];
@@ -149,6 +150,7 @@ export default function UnifiedVillageGisMap({
   mode,
   plotViewMode,
   pinCategoryFilter,
+  highlightedVariety = 'ALL',
   plots,
   selectedPlot,
   servicePins,
@@ -733,15 +735,26 @@ export default function UnifiedVillageGisMap({
         .filter((log) => log.plotId === plot.id && canViewActivityLog(activeActor, plot, log))
         .slice(0, 3);
 
+      const isVarietyFiltered = Boolean(highlightedVariety && highlightedVariety !== 'ALL');
+      const matchesVariety =
+        !isVarietyFiltered ||
+        plot.riceVariety.toUpperCase() === highlightedVariety.toUpperCase();
+
       const polygon = L.polygon(plot.points as L.LatLngExpression[], {
         color: isSelected
           ? '#ffffff'
           : hasActiveAlert
           ? '#dc2626'
           : plot.strokeColor || plot.color || '#1b5e20',
-        weight: isSelected ? 3.5 : hasActiveAlert ? 3 : 2,
+        weight: isSelected || (isVarietyFiltered && matchesVariety) ? 3.5 : hasActiveAlert ? 3 : 2,
+        opacity: isVarietyFiltered && !matchesVariety ? 0.25 : 1,
         fillColor: plot.color || '#1b5e20',
-        fillOpacity: isSelected ? 0.42 : 0.26,
+        fillOpacity:
+          isVarietyFiltered && !matchesVariety
+            ? 0.08
+            : isSelected || (isVarietyFiltered && matchesVariety)
+            ? 0.44
+            : 0.26,
         dashArray: isSelected ? undefined : '4 3',
         interactive: !isDrawNewPlotMode,
       });
@@ -809,16 +822,33 @@ export default function UnifiedVillageGisMap({
         ? `<span title="มีแจ้งปัญหา/ขอความช่วยเหลือ" style="position:absolute;top:-3px;right:-3px;width:14px;height:14px;border-radius:999px;background:#ef4444;border:2.5px solid #ffffff;box-shadow:0 0 0 4px rgba(239,68,68,0.42);"></span>`
         : '';
 
+      const liveMetaMap: Record<string, { label: string; color: string; pulse: boolean }> = {
+        WORKING: { label: 'กำลังทำงาน', color: '#22c55e', pulse: true },
+        CONSULTING: { label: 'กำลังปรึกษา', color: '#38bdf8', pulse: true },
+        MEETING: { label: 'กำลังประชุม', color: '#fbbf24', pulse: true },
+        BUSY: { label: 'ไม่ว่าง', color: '#f43f5e', pulse: false },
+      };
+      const liveInfo = !hasActiveAlert && plot.liveStatus && plot.liveStatus !== 'IDLE'
+        ? liveMetaMap[plot.liveStatus]
+        : null;
+      const liveDotHtml = liveInfo
+        ? `<span title="${liveInfo.label}" style="position:absolute;top:-2px;right:-2px;width:10px;height:10px;border-radius:999px;background:${liveInfo.color};border:2px solid #ffffff;${liveInfo.pulse ? 'animation:pulse 2.4s cubic-bezier(0.4,0,0.6,1) infinite;' : ''}"></span>`
+        : '';
+      const liveLabelHtml =
+        liveInfo && (currentZoom >= 15 || isSelected)
+          ? `<div style="margin-top:2px;background:rgba(15,23,18,0.88);color:#f8fafc;border:1px solid ${liveInfo.color};border-radius:999px;padding:0 6px;font-size:9px;font-weight:700;white-space:nowrap;">${liveInfo.label}</div>`
+          : '';
+
       const profileIcon = L.divIcon({
         className: 'thunglom-plot-profile-pin',
-        html: `<div style="width:92px;height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;">
+        html: `<div style="width:96px;height:70px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;${isVarietyFiltered && !matchesVariety ? 'opacity:0.35;' : ''}">
           <div style="position:relative;width:36px;height:36px;">
             <div style="width:36px;height:36px;border-radius:999px;overflow:hidden;border:2.5px solid ${
               hasActiveAlert ? '#ef4444' : isSelected ? '#fde047' : '#ffffff'
             };box-shadow:0 3px 10px rgba(0,0,0,0.42);background:${plot.color || '#1b5e20'};">
               <img src="${avatarSrc}" alt="${shortName}" style="width:100%;height:100%;object-fit:cover;display:block;" />
             </div>
-            ${redAlertDotHtml}
+            ${redAlertDotHtml || liveDotHtml}
           </div>
           <div style="margin-top:2px;background:${
             hasActiveAlert ? '#991b1b' : isMine ? '#14532d' : 'rgba(255,255,255,0.95)'
@@ -829,9 +859,10 @@ export default function UnifiedVillageGisMap({
           };border-radius:999px;padding:1px 7px;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,0.28);">
             ${hasActiveAlert ? '🔴 ' : ''}${shortName} • ${plot.rai} ไร่
           </div>
+          ${liveLabelHtml}
         </div>`,
-        iconSize: [92, 56],
-        iconAnchor: [46, 28],
+        iconSize: [96, 70],
+        iconAnchor: [48, 35],
       });
 
       const avatarMarker = L.marker(center, {
@@ -921,6 +952,7 @@ export default function UnifiedVillageGisMap({
     visiblePlots,
     visibleServicePins,
     currentZoom,
+    highlightedVariety,
     selectedPlot.id,
     activeActor,
     issueReports,

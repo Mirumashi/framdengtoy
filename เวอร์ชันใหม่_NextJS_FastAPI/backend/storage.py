@@ -754,6 +754,10 @@ def _row_to_plot(row: sqlite3.Row) -> Dict[str, Any]:
         "history_visibility": normalize_visibility_mode_str(row["history_visibility"]),
         "profile_photo": row["profile_photo"] or "",
         "archived": bool(row["archived"]) if "archived" in row.keys() else False,
+        "live_status": row["live_status"] if "live_status" in row.keys() and row["live_status"] else "IDLE",
+        "live_status_note": row["live_status_note"] if "live_status_note" in row.keys() and row["live_status_note"] else "",
+        "live_status_updated_at": row["live_status_updated_at"] if "live_status_updated_at" in row.keys() else None,
+        "live_steps": json.loads(row["live_steps_json"] or "[]") if "live_steps_json" in row.keys() else [],
     }
 
 
@@ -808,6 +812,7 @@ def _row_to_issue(row: sqlite3.Row) -> Dict[str, Any]:
         "likes": int(row["likes"]),
         "liked_by": json.loads(row["liked_by_json"] or "[]"),
         "replies": json.loads(row["replies_json"] or "[]") if "replies_json" in row.keys() else [],
+        "custom_steps": json.loads(row["custom_steps_json"] or "[]") if "custom_steps_json" in row.keys() else [],
     }
 
 
@@ -1071,10 +1076,22 @@ def init_db(db_path: Optional[Path] = None) -> Path:
             conn.execute(
                 "ALTER TABLE issue_reports ADD COLUMN replies_json TEXT NOT NULL DEFAULT '[]'"
             )
+        if "custom_steps_json" not in cols:
+            conn.execute(
+                "ALTER TABLE issue_reports ADD COLUMN custom_steps_json TEXT NOT NULL DEFAULT '[]'"
+            )
 
         plot_cols = {r["name"] for r in conn.execute("PRAGMA table_info(plots)").fetchall()}
         if "archived" not in plot_cols:
             conn.execute("ALTER TABLE plots ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+        if "live_status" not in plot_cols:
+            conn.execute("ALTER TABLE plots ADD COLUMN live_status TEXT NOT NULL DEFAULT 'IDLE'")
+        if "live_status_note" not in plot_cols:
+            conn.execute("ALTER TABLE plots ADD COLUMN live_status_note TEXT NOT NULL DEFAULT ''")
+        if "live_status_updated_at" not in plot_cols:
+            conn.execute("ALTER TABLE plots ADD COLUMN live_status_updated_at TEXT DEFAULT NULL")
+        if "live_steps_json" not in plot_cols:
+            conn.execute("ALTER TABLE plots ADD COLUMN live_steps_json TEXT NOT NULL DEFAULT '[]'")
 
         user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_accounts)").fetchall()}
         if "account_status" not in user_cols:
@@ -1662,6 +1679,8 @@ def update_plot(plot_id: str, fields: Dict[str, Any], db_path: Optional[Path] = 
             mapped[k] = normalize_visibility_mode_str(v)
         elif k == "archived":
             mapped[k] = 1 if v else 0
+        elif k == "live_steps":
+            mapped["live_steps_json"] = json.dumps(v or [], ensure_ascii=False)
         else:
             mapped[k] = v
 
@@ -1815,6 +1834,8 @@ def update_activity_log(
             mapped["liked_by_json"] = json.dumps(v, ensure_ascii=False)
         elif k == "replies":
             mapped["replies_json"] = json.dumps(v, ensure_ascii=False)
+        elif k == "custom_steps":
+            mapped["custom_steps_json"] = json.dumps(v or [], ensure_ascii=False)
         else:
             mapped[k] = v
 
@@ -1957,6 +1978,8 @@ def update_issue_report(
             mapped["liked_by_json"] = json.dumps(v, ensure_ascii=False)
         elif k == "replies":
             mapped["replies_json"] = json.dumps(v, ensure_ascii=False)
+        elif k == "custom_steps":
+            mapped["custom_steps_json"] = json.dumps(v or [], ensure_ascii=False)
         else:
             mapped[k] = v
     set_clause = ", ".join(f"{col} = ?" for col in mapped.keys())
@@ -2967,6 +2990,19 @@ def insert_log_subnote(record: Dict[str, Any], db_path: Optional[Path] = None) -
         )
         row = conn.execute("SELECT * FROM log_subnotes WHERE id = ?", (record["id"],)).fetchone()
         return _row_to_log_subnote(row)
+
+
+def update_log_subnote(subnote_id: str, updates: Dict[str, Any], db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    allowed = {"content", "visibility_mode", "log_id"}
+    fields = {k: v for k, v in updates.items() if k in allowed and v is not None}
+    if not fields:
+        return get_log_subnote(subnote_id, db_path=db_path)
+    set_clause = ", ".join(f"{k} = ?" for k in fields)
+    values = list(fields.values()) + [subnote_id]
+    with get_conn(db_path) as conn:
+        conn.execute(f"UPDATE log_subnotes SET {set_clause} WHERE id = ?", values)
+        row = conn.execute("SELECT * FROM log_subnotes WHERE id = ?", (subnote_id,)).fetchone()
+        return _row_to_log_subnote(row) if row else None
 
 
 def delete_log_subnote(subnote_id: str, db_path: Optional[Path] = None) -> bool:

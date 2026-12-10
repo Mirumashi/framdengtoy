@@ -63,21 +63,33 @@ interface BoardPhotoCard {
   note: string;
 }
 
+export interface BoardLogSubNote {
+  id: string;
+  logId: string;
+  authorId: string;
+  authorName: string;
+  content: string;
+  visibilityMode: 'PRIVATE' | 'GROUP_ONLY' | 'PUBLIC';
+  createdAt: string;
+}
+
 interface BoardNode {
   id: string;
-  kind: 'NOTE' | 'LOG' | 'CUSTOM_FOLDER' | 'PLOT_FOLDER' | 'PHOTO';
+  kind: 'NOTE' | 'LOG' | 'CUSTOM_FOLDER' | 'PLOT_FOLDER' | 'PHOTO' | 'SUBNOTE';
   title: string;
   subtitle: string;
   done?: boolean;
   color: string;
   imageUrl?: string;
   folderId?: string;
+  parentLogId?: string;
   ownerMemberId?: string;
   rawNote?: QuickNote;
   rawLog?: FarmingActivityLog;
   rawFolder?: NoteFolder;
   rawPlot?: FarmPlot;
   rawPhoto?: BoardPhotoCard;
+  rawSubNote?: BoardLogSubNote;
 }
 
 export interface ChecklistBoardViewProps {
@@ -111,6 +123,8 @@ export interface ChecklistBoardViewProps {
     stage?: string;
     note?: string;
   }) => Promise<void> | void;
+  logSubNotes?: Record<string, BoardLogSubNote[]>;
+  onDetachSubNote?: (subnoteId: string, logId: string) => Promise<void> | void;
 }
 
 const CARD_WIDTH = 248;
@@ -155,6 +169,8 @@ export default function ChecklistBoardView({
   onAttachPhotoToNote,
   onCreateQuickNote,
   onAddPlotLogQuick,
+  logSubNotes,
+  onDetachSubNote,
 }: ChecklistBoardViewProps) {
   const actorKey = activeActor.memberId || activeActor.userId || 'guest';
   const layoutStorageKey = `thunglom_miro_layout_v1_${actorKey}`;
@@ -291,7 +307,7 @@ export default function ChecklistBoardView({
         rawFolder: f,
       });
     });
-    plots.slice(0, 6).forEach((p) => {
+    plots.forEach((p) => {
       list.push({
         id: `pfolder:${p.id}`,
         kind: 'PLOT_FOLDER',
@@ -302,7 +318,7 @@ export default function ChecklistBoardView({
         rawPlot: p,
       });
     });
-    activityLogs.slice(0, 10).forEach((l) => {
+    activityLogs.forEach((l) => {
       const plot = plots.find((p) => p.id === l.plotId);
       const plotName = plot?.name ?? 'แปลงนา';
       const endDate = logEndDates?.[l.id];
@@ -320,6 +336,24 @@ export default function ChecklistBoardView({
         rawLog: l,
       });
     });
+    if (logSubNotes) {
+      Object.values(logSubNotes).forEach((subList) => {
+        subList.forEach((sn) => {
+          const parentLog = activityLogs.find((l) => l.id === sn.logId);
+          list.push({
+            id: `subnote:${sn.id}`,
+            kind: 'SUBNOTE',
+            title: sn.content,
+            subtitle: `โน้ตใต้บันทึก • ${sn.authorName}`,
+            color: noteColors?.[sn.id] || localNoteColors[sn.id] || '#0d9488',
+            folderId: parentLog?.plotId,
+            parentLogId: sn.logId,
+            ownerMemberId: sn.authorId,
+            rawSubNote: sn,
+          });
+        });
+      });
+    }
     photoCards.forEach((ph) => {
       list.push({
         id: `photo:${ph.id}`,
@@ -332,7 +366,7 @@ export default function ChecklistBoardView({
       });
     });
     return list;
-  }, [quickNotes, noteFolders, plots, activityLogs, photoCards, noteColors, localNoteColors, logEndDates, notePhotos]);
+  }, [quickNotes, noteFolders, plots, activityLogs, logSubNotes, photoCards, noteColors, localNoteColors, logEndDates, notePhotos]);
 
   const childCountByFolderId = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -359,7 +393,7 @@ export default function ChecklistBoardView({
   const visibleNodes = useMemo(() => {
     const q = boardSearch.trim().toLowerCase();
     return nodes.filter((node) => {
-      if ((node.kind === 'NOTE' || node.kind === 'LOG') && node.folderId && collapsedFolders[node.folderId]) {
+      if ((node.kind === 'NOTE' || node.kind === 'LOG' || node.kind === 'SUBNOTE') && node.folderId && collapsedFolders[node.folderId]) {
         return false;
       }
       if (boardScope === 'MINE' && activeActor.memberId) {
@@ -374,6 +408,7 @@ export default function ChecklistBoardView({
         const vis =
           node.rawFolder?.visibilityMode ??
           node.rawNote?.visibilityMode ??
+          node.rawSubNote?.visibilityMode ??
           node.rawPlot?.historyVisibility ??
           node.rawPlot?.visibilityMode;
         if (vis === 'PRIVATE') return false;
@@ -424,6 +459,7 @@ export default function ChecklistBoardView({
       PLOT_FOLDER: 0,
       LOG: 0,
       PHOTO: 0,
+      SUBNOTE: 0,
     };
     const colX: Record<BoardNode['kind'], number> = {
       NOTE: noteX,
@@ -431,6 +467,7 @@ export default function ChecklistBoardView({
       PLOT_FOLDER: folderX,
       LOG: logX,
       PHOTO: photoX,
+      SUBNOTE: photoX,
     };
     let narrowRow = 0;
     nodes.forEach((node) => {
@@ -665,6 +702,12 @@ export default function ChecklistBoardView({
               ? targetFolder.id.replace('cfolder:', '')
               : targetFolder.id.replace('pfolder:', '');
           void onMoveQuickNote(noteId, targetId);
+        } else {
+          const draggedNode = visibleNodes.find((n) => n.id === ds.id);
+          const movedDist = Math.hypot(dx, dy);
+          if (draggedNode?.folderId && movedDist >= 32) {
+            void onMoveQuickNote(noteId, '');
+          }
         }
       }
     };
@@ -912,6 +955,17 @@ export default function ChecklistBoardView({
           fromId: parentId,
           toId: node.id,
           color: '#d97706',
+          dashed: true,
+          isAutoFolderLink: true,
+        });
+      } else if (node.kind === 'SUBNOTE' && node.parentLogId) {
+        const parentLogNodeId = `log:${node.parentLogId}`;
+        if (!visibleNodeIds.has(parentLogNodeId) || manualPairs.has(`${parentLogNodeId}->${node.id}`)) return;
+        autoList.push({
+          id: `auto:${parentLogNodeId}->${node.id}`,
+          fromId: parentLogNodeId,
+          toId: node.id,
+          color: '#0d9488',
           dashed: true,
           isAutoFolderLink: true,
         });
@@ -1825,6 +1879,8 @@ export default function ChecklistBoardView({
                         <Folder className="mt-0.5 h-4 w-4 shrink-0 text-emerald-800" />
                       ) : node.kind === 'NOTE' ? (
                         <StickyNote className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                      ) : node.kind === 'SUBNOTE' ? (
+                        <StickyNote className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" />
                       ) : node.kind === 'PHOTO' ? (
                         <Camera className="mt-0.5 h-4 w-4 shrink-0 text-violet-700" />
                       ) : (
@@ -2008,9 +2064,37 @@ export default function ChecklistBoardView({
                         <span>{node.done ? 'ทำเสร็จแล้ว' : 'ติ๊กเสร็จ'}</span>
                       </button>
                       {node.kind === 'NOTE' && node.folderId && (
-                        <span className="truncate max-w-[120px] rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-700">
-                          ในแฟ้ม
-                        </span>
+                        canManageBoardNode(node) && node.rawNote ? (
+                          <button
+                            type="button"
+                            onClick={() => void onMoveQuickNote(node.rawNote!.id, '')}
+                            className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-100"
+                            title="แยกโน้ตออกจากแฟ้มมาเป็นโน้ตอิสระ"
+                          >
+                            แยกอิสระ
+                          </button>
+                        ) : (
+                          <span className="truncate max-w-[120px] rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-700">
+                            ในแฟ้ม
+                          </span>
+                        )
+                      )}
+                    </div>
+                  )}
+                  {node.kind === 'SUBNOTE' && node.rawSubNote && (
+                    <div className="mt-2 flex items-center justify-between border-t border-stone-100 pt-1.5 dark:border-stone-800">
+                      <span className="text-[10px] font-semibold text-teal-700 dark:text-teal-300">
+                        เชื่อมใต้บันทึก
+                      </span>
+                      {canManageBoardNode(node) && onDetachSubNote && (
+                        <button
+                          type="button"
+                          onClick={() => void onDetachSubNote(node.rawSubNote!.id, node.rawSubNote!.logId)}
+                          className="rounded border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-900 hover:bg-teal-100"
+                          title="แยกโน้ตใต้บันทึกออกมาเป็นโน้ตอิสระ"
+                        >
+                          แยกอิสระ
+                        </button>
                       )}
                     </div>
                   )}

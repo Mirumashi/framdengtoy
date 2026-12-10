@@ -14,8 +14,10 @@ import {
   Folder,
   FolderOpen,
   Forward,
+  HelpCircle,
   MapPin,
   MessageSquare,
+  Pin,
   Send,
   ShieldAlert,
   ShieldCheck,
@@ -23,7 +25,9 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { motion, useReducedMotion } from 'framer-motion';
 import AppShell from '../../components/AppShell';
+import WorkflowStepList from '../../components/WorkflowStepList';
 import { useThungLom } from '../../context/ThungLomContext';
 import {
   EscalationMode,
@@ -116,9 +120,12 @@ export default function IssueReportsPage() {
     handleUpdateIssueStatus,
     handleEditIssueDetails,
     handleAddIssueReply,
+    handleAddIssueCustomStep,
+    handleUpdateIssueCustomStep,
     handleEscalateIssueToPresident,
     handleDeleteIssueReport,
   } = useThungLom();
+  const prefersReducedMotion = useReducedMotion();
 
   const [issueAudience, setIssueAudience] = useState<IssueTargetAudience>('GROUP_ORG');
   const [issuePlotId, setIssuePlotId] = useState<string>(selectedPlot.id);
@@ -150,6 +157,8 @@ export default function IssueReportsPage() {
   const [manualConfirmByIssue, setManualConfirmByIssue] = useState<Record<string, boolean>>({});
   const [solutionDraftByIssue, setSolutionDraftByIssue] = useState<Record<string, string>>({});
   const [replyDraftByIssue, setReplyDraftByIssue] = useState<Record<string, string>>({});
+  const [replyKindByIssue, setReplyKindByIssue] = useState<Record<string, 'QUESTION' | 'ANSWER' | 'COMMENT'>>({});
+  const [replyPinnedByIssue, setReplyPinnedByIssue] = useState<Record<string, boolean>>({});
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [selectedIssueIds, setSelectedIssueIds] = useState<string[]>([]);
@@ -1059,13 +1068,28 @@ export default function IssueReportsPage() {
                             )}
                           </div>
 
-                          {/* 5-Stage Visual Progress Stepper */}
-                          <div className="rounded-xl border border-stone-200 bg-white p-3 space-y-2">
-                            <div className="flex items-center justify-between text-xs font-bold text-stone-800">
+                          {/* 5-Stage Visual Progress Stepper + Custom Workflow Steps */}
+                          <div className="rounded-xl border border-stone-200 bg-white p-3 space-y-2.5 dark:border-stone-700 dark:bg-[#141c17]">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-stone-800 dark:text-stone-100">
                               <span>ขั้นตอนการดำเนินงานแก้ไขปัญหา 5 ขั้นตอน:</span>
-                              <span className="text-emerald-800">
+                              <span className="inline-flex items-center gap-1.5 text-emerald-800 dark:text-emerald-300">
+                                {workflowStage !== 'RESOLVED' && !prefersReducedMotion && (
+                                  <span className="inline-block h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
+                                )}
                                 ขั้นที่ {currentStepNum}: {currentStageObj.label}
                               </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-100 dark:bg-stone-800">
+                              <motion.div
+                                initial={false}
+                                animate={{
+                                  width: `${workflowStage === 'RESOLVED' ? 100 : Math.max(12, (currentStepNum / 5) * 100)}%`,
+                                }}
+                                transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.45, ease: 'easeOut' }}
+                                className={`h-full rounded-full ${
+                                  workflowStage === 'RESOLVED' ? 'bg-emerald-600' : 'bg-amber-500'
+                                }`}
+                              />
                             </div>
                             <ol className="grid grid-cols-1 gap-1.5 sm:grid-cols-5 text-[11px]">
                               {ISSUE_WORKFLOW_STAGES.map((stage) => {
@@ -1074,26 +1098,43 @@ export default function IssueReportsPage() {
                                 const isCurrentStep =
                                   stage.step === currentStepNum && workflowStage !== 'RESOLVED';
                                 return (
-                                  <li
+                                  <motion.li
                                     key={stage.key}
+                                    layout={!prefersReducedMotion}
                                     className={`rounded-lg border px-2.5 py-2 font-semibold transition ${
                                       isDoneStep
-                                        ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                                        ? 'border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200'
                                         : isCurrentStep
-                                        ? 'border-amber-400 bg-amber-50 text-amber-950 ring-1 ring-amber-300'
-                                        : 'border-stone-200 bg-stone-50 text-stone-500'
+                                        ? 'border-amber-400 bg-amber-50 text-amber-950 ring-1 ring-amber-300 dark:border-amber-600 dark:bg-amber-950/40 dark:text-amber-200'
+                                        : 'border-stone-200 bg-stone-50 text-stone-500 dark:border-stone-800 dark:bg-stone-900/40 dark:text-stone-400'
                                     }`}
                                   >
-                                    <div className="font-bold">
-                                      ขั้นที่ {stage.step}: {stage.shortLabel}
+                                    <div className="flex items-center justify-between gap-1 font-bold">
+                                      <span>ขั้นที่ {stage.step}: {stage.shortLabel}</span>
+                                      {isDoneStep && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />}
                                     </div>
                                     <div className="mt-0.5 text-[10px] leading-snug">
                                       {stage.label}
                                     </div>
-                                  </li>
+                                  </motion.li>
                                 );
                               })}
                             </ol>
+                            <div className="border-t border-stone-100 pt-2 dark:border-stone-800">
+                              <div className="mb-1.5 text-[11px] font-bold text-stone-700 dark:text-stone-300">
+                                ขั้นตอนย่อย / งานติดตามต่อเนื่อง:
+                              </div>
+                              <WorkflowStepList
+                                steps={item.customSteps ?? []}
+                                canEdit={canExecUpdate || canReviewIssueAsMember(activeActor)}
+                                onAddStep={(title, reason) =>
+                                  handleAddIssueCustomStep(item.id, title, reason)
+                                }
+                                onToggleStepStatus={(stepId, nextStatus) =>
+                                  handleUpdateIssueCustomStep(item.id, stepId, nextStatus)
+                                }
+                              />
+                            </div>
                           </div>
 
                           {/* โหมดแก้ไขข้อมูลแฟ้ม (มีปุ่มบันทึก + ยกเลิก) */}
@@ -1585,38 +1626,70 @@ export default function IssueReportsPage() {
                             </div>
                           )}
 
-                          {/* กล่องตอบกลับและสื่อสารภายในแฟ้มปัญหา */}
-                          <div className="rounded-xl border border-stone-200 bg-white p-3.5 space-y-2.5 text-xs">
-                            <div className="flex items-center gap-1.5 font-bold text-stone-900">
-                              <MessageSquare className="h-4 w-4 text-emerald-800" />
-                              <span>บันทึกการตอบกลับและสื่อสารในแฟ้มปัญหานี้</span>
+                          {/* กล่องถาม-ตอบและสื่อสารภายในแฟ้มปัญหา (Q&A) */}
+                          <div className="rounded-xl border border-stone-200 bg-white p-3.5 space-y-2.5 text-xs dark:border-stone-700 dark:bg-[#141c17]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 font-bold text-stone-900 dark:text-stone-100">
+                                <MessageSquare className="h-4 w-4 text-emerald-800 dark:text-emerald-400" />
+                                <span>กระดานถาม-ตอบและสื่อสารในแฟ้มปัญหานี้</span>
+                              </div>
+                              <span className="text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+                                {(item.replies ?? []).length} ข้อความ
+                              </span>
                             </div>
 
                             {(item.replies ?? []).length === 0 ? (
-                              <div className="text-stone-500">
-                                ยังไม่มีข้อความตอบกลับในแฟ้มนี้ — พิมพ์ข้อความด้านล่างเพื่อสอบถามหรือแจ้งความคืบหน้าได้ทันที
+                              <div className="text-stone-500 dark:text-stone-400">
+                                ยังไม่มีข้อความถาม-ตอบในแฟ้มนี้ — เลือกประเภทข้อความด้านล่างเพื่อถามคำถาม ตอบแนวทางแก้ หรือแจ้งความคืบหน้าได้ทันที
                               </div>
                             ) : (
                               <div className="space-y-2">
-                                {(item.replies ?? []).map((rep) => (
-                                  <div
-                                    key={rep.id}
-                                    className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 space-y-0.5"
-                                  >
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <span className="font-bold text-emerald-950">
-                                        {rep.authorName}{' '}
-                                        <span className="font-semibold text-stone-600">
-                                          • {rep.authorRoleLabel}
-                                        </span>
-                                      </span>
-                                      <span className="text-[11px] text-stone-500">
-                                        {rep.createdAt}
-                                      </span>
-                                    </div>
-                                    <p className="text-stone-800 leading-relaxed">{rep.message}</p>
-                                  </div>
-                                ))}
+                                {[...(item.replies ?? [])]
+                                  .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
+                                  .map((rep) => {
+                                    const kind = rep.kind ?? 'COMMENT';
+                                    const kindBadge =
+                                      kind === 'QUESTION'
+                                        ? { label: 'คำถาม', cls: 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200' }
+                                        : kind === 'ANSWER'
+                                        ? { label: 'คำตอบ / แนวทาง', cls: 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200' }
+                                        : { label: 'ความคืบหน้า', cls: 'border-stone-200 bg-stone-100 text-stone-700 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300' };
+                                    return (
+                                      <div
+                                        key={rep.id}
+                                        className={`rounded-lg border px-3 py-2 space-y-1 ${
+                                          rep.pinned
+                                            ? 'border-amber-300 bg-amber-50/70 dark:border-amber-700/70 dark:bg-amber-950/30'
+                                            : 'border-stone-200 bg-stone-50 dark:border-stone-800 dark:bg-stone-900/40'
+                                        }`}
+                                      >
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold ${kindBadge.cls}`}>
+                                              {kind === 'QUESTION' && <HelpCircle className="h-3 w-3" />}
+                                              {kindBadge.label}
+                                            </span>
+                                            {rep.pinned && (
+                                              <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-950">
+                                                <Pin className="h-3 w-3" />
+                                                ปักหมุดสรุป
+                                              </span>
+                                            )}
+                                            <span className="font-bold text-emerald-950 dark:text-emerald-200">
+                                              {rep.authorName}{' '}
+                                              <span className="font-semibold text-stone-600 dark:text-stone-400">
+                                                • {rep.authorRoleLabel}
+                                              </span>
+                                            </span>
+                                          </div>
+                                          <span className="text-[11px] text-stone-500 dark:text-stone-400">
+                                            {rep.createdAt}
+                                          </span>
+                                        </div>
+                                        <p className="text-stone-800 dark:text-stone-200 leading-relaxed">{rep.message}</p>
+                                      </div>
+                                    );
+                                  })}
                               </div>
                             )}
 
@@ -1625,42 +1698,96 @@ export default function IssueReportsPage() {
                                 e.preventDefault();
                                 const draft = (replyDraftByIssue[item.id] ?? '').trim();
                                 if (!draft) return;
-                                handleAddIssueReply(item.id, draft);
+                                const selectedKind = replyKindByIssue[item.id] ?? 'COMMENT';
+                                const isPinned = Boolean(replyPinnedByIssue[item.id]);
+                                handleAddIssueReply(item.id, draft, {
+                                  kind: selectedKind,
+                                  pinned: isPinned,
+                                });
                                 setReplyDraftByIssue((prev) => ({ ...prev, [item.id]: '' }));
+                                setReplyPinnedByIssue((prev) => ({ ...prev, [item.id]: false }));
                               }}
-                              className="flex flex-wrap items-center gap-2 pt-1"
+                              className="space-y-2 pt-1"
                             >
-                              <Input
-                                type="text"
-                                value={replyDraftByIssue[item.id] ?? ''}
-                                onChange={(e) =>
-                                  setReplyDraftByIssue((prev) => ({
-                                    ...prev,
-                                    [item.id]: e.target.value,
-                                  }))
-                                }
-                                placeholder="พิมพ์ข้อความตอบกลับปัญหา สอบถาม หรือแจ้งความคืบหน้า..."
-                                className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-stone-50 px-3 py-2 text-xs text-stone-900 focus:bg-white"
-                              />
-                              {(replyDraftByIssue[item.id] ?? '').trim().length > 0 && (
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="inline-flex rounded-lg border border-stone-200 bg-stone-50 p-0.5 dark:border-stone-700 dark:bg-stone-900">
+                                  {(
+                                    [
+                                      { key: 'COMMENT', label: 'แจ้งความคืบหน้า' },
+                                      { key: 'QUESTION', label: 'ถามคำถาม' },
+                                      { key: 'ANSWER', label: 'ตอบแนวทางแก้' },
+                                    ] as const
+                                  ).map((opt) => {
+                                    const activeKind = (replyKindByIssue[item.id] ?? 'COMMENT') === opt.key;
+                                    return (
+                                      <button
+                                        key={opt.key}
+                                        type="button"
+                                        onClick={() =>
+                                          setReplyKindByIssue((prev) => ({ ...prev, [item.id]: opt.key }))
+                                        }
+                                        className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition ${
+                                          activeKind
+                                            ? 'bg-emerald-800 text-white'
+                                            : 'text-stone-600 hover:text-stone-900 dark:text-stone-300'
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                {canExecUpdate && (
+                                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-amber-900 dark:text-amber-300">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(replyPinnedByIssue[item.id])}
+                                      onChange={(e) =>
+                                        setReplyPinnedByIssue((prev) => ({
+                                          ...prev,
+                                          [item.id]: e.target.checked,
+                                        }))
+                                      }
+                                      className="rounded border-amber-400 text-amber-700"
+                                    />
+                                    <Pin className="h-3 w-3" />
+                                    <span>ปักหมุดคำตอบสรุป</span>
+                                  </label>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Input
+                                  type="text"
+                                  value={replyDraftByIssue[item.id] ?? ''}
+                                  onChange={(e) =>
+                                    setReplyDraftByIssue((prev) => ({
+                                      ...prev,
+                                      [item.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder="พิมพ์คำถาม คำตอบ หรือแจ้งความคืบหน้า..."
+                                  className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-stone-50 px-3 py-2 text-xs text-stone-900 focus:bg-white dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100"
+                                />
+                                {(replyDraftByIssue[item.id] ?? '').trim().length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReplyDraftByIssue((prev) => ({ ...prev, [item.id]: '' }));
+                                      setStatusBanner('ยกเลิกการพิมพ์ข้อความตอบกลับแล้ว');
+                                    }}
+                                    className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-700 hover:bg-stone-100"
+                                  >
+                                    ยกเลิก
+                                  </button>
+                                )}
                                 <button
-                                  type="button"
-                                  onClick={() => {
-                                    setReplyDraftByIssue((prev) => ({ ...prev, [item.id]: '' }));
-                                    setStatusBanner('ยกเลิกการพิมพ์ข้อความตอบกลับแล้ว');
-                                  }}
-                                  className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-700 hover:bg-stone-100"
+                                  type="submit"
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-900"
                                 >
-                                  ยกเลิก
+                                  <Send className="h-3.5 w-3.5" />
+                                  <span>ส่งข้อความ</span>
                                 </button>
-                              )}
-                              <button
-                                type="submit"
-                                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-900"
-                              >
-                                <Send className="h-3.5 w-3.5" />
-                                <span>ส่งตอบกลับ</span>
-                              </button>
+                              </div>
                             </form>
                           </div>
 

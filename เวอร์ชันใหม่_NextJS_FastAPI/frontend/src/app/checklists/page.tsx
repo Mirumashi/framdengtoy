@@ -2439,6 +2439,20 @@ export default function FarmingChecklistsPage() {
               });
               setStatusBanner(`เพิ่มบันทึก "${title}" ลงกระดานแล้ว`);
             }}
+            logSubNotes={logSubNotes}
+            onDetachSubNote={async (subnoteId, logId) => {
+              const res = await apiClient.detachLogSubNote(subnoteId, activeActor);
+              if (res.ok && res.data) {
+                setLogSubNotes((prev) => ({
+                  ...prev,
+                  [logId]: (prev[logId] ?? []).filter((sn) => sn.id !== subnoteId),
+                }));
+                setQuickNotes((prev) => [res.data!, ...prev]);
+                setStatusBanner(`แยกโน้ต "${res.data.title}" ออกมาเป็นโน้ตอิสระแล้ว`);
+              } else {
+                setStatusBanner(res.errorMessage || 'ไม่สามารถแยกโน้ตใต้บันทึกได้');
+              }
+            }}
           />
         ) : (
         <div className={incomingShareRequests.length > 0 ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 items-start' : 'space-y-4'}>

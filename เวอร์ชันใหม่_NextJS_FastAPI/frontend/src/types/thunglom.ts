@@ -193,6 +193,23 @@ export interface FarmPlot {
   approvedAt?: string | null;
   pendingEditReason?: string;
   archived?: boolean;
+  liveStatus?: PlotLiveStatus;
+  liveStatusNote?: string;
+  liveStatusUpdatedAt?: string | null;
+  liveSteps?: WorkflowCustomStep[];
+}
+
+export type PlotLiveStatus = 'IDLE' | 'WORKING' | 'CONSULTING' | 'MEETING' | 'BUSY';
+
+export interface WorkflowCustomStep {
+  id: string;
+  title: string;
+  reason?: string;
+  afterStage?: string;
+  status: 'PENDING' | 'IN_PROGRESS' | 'DONE';
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface ActivityLogShareRequest {
@@ -303,6 +320,9 @@ export interface IssueReplyComment {
   authorName: string;
   authorRoleLabel: string;
   message: string;
+  kind?: 'QUESTION' | 'ANSWER' | 'COMMENT';
+  photoUrl?: string;
+  pinned?: boolean;
   createdAt: string;
 }
 
@@ -340,6 +360,7 @@ export interface IssueOrSystemFeedbackReport {
   likes: number;
   likedBy: string[];
   replies?: IssueReplyComment[];
+  customSteps?: WorkflowCustomStep[];
 }
 
 export interface RiceVariety {
@@ -1460,6 +1481,14 @@ export function mapFarmPlotFromApi(raw: Record<string, unknown>): FarmPlot {
     visibilityMode: canonical,
     profilePhoto: String(raw.profile_photo ?? raw.profilePhoto ?? ''),
     archived: Boolean(raw.archived ?? false),
+    liveStatus: ((raw.live_status ?? raw.liveStatus ?? 'IDLE') as PlotLiveStatus),
+    liveStatusNote: String(raw.live_status_note ?? raw.liveStatusNote ?? ''),
+    liveStatusUpdatedAt: (raw.live_status_updated_at ?? raw.liveStatusUpdatedAt ?? null) as string | null,
+    liveSteps: Array.isArray(raw.live_steps)
+      ? (raw.live_steps as WorkflowCustomStep[])
+      : Array.isArray(raw.liveSteps)
+      ? (raw.liveSteps as WorkflowCustomStep[])
+      : [],
   };
 }
 
@@ -1536,6 +1565,12 @@ export function mapIssueReportFromApi(raw: Record<string, unknown>): IssueOrSyst
     solution: String(raw.solution ?? ''),
     likes: Number(raw.likes ?? 0),
     likedBy: Array.isArray(raw.liked_by) ? (raw.liked_by as string[]) : [],
+    replies: Array.isArray(raw.replies) ? (raw.replies as IssueReplyComment[]) : [],
+    customSteps: Array.isArray(raw.custom_steps)
+      ? (raw.custom_steps as WorkflowCustomStep[])
+      : Array.isArray(raw.customSteps)
+      ? (raw.customSteps as WorkflowCustomStep[])
+      : [],
   };
   mapped.workflowStage = normalizeIssueWorkflowStage(mapped);
   return mapped;
@@ -2497,9 +2532,16 @@ export class ThungLomApiClient {
 
   async addIssueReply(
     issueId: string,
-    payload: { authorName: string; authorRoleLabel: string; message: string },
+    payload: {
+      authorName: string;
+      authorRoleLabel: string;
+      message: string;
+      kind?: 'QUESTION' | 'ANSWER' | 'COMMENT';
+      photoUrl?: string;
+      pinned?: boolean;
+    },
     actor: ActorContextLike
-  ): Promise<{ syncedWithBackend: boolean; statusCode?: number; errorMessage?: string }> {
+  ): Promise<{ syncedWithBackend: boolean; data?: IssueOrSystemFeedbackReport; statusCode?: number; errorMessage?: string }> {
     const res = await this.requestJson<Record<string, unknown>>(
       `/api/v1/issues/${encodeURIComponent(issueId)}/replies`,
       {
@@ -2512,11 +2554,15 @@ export class ThungLomApiClient {
           author_name: payload.authorName,
           author_role_label: payload.authorRoleLabel,
           message: payload.message,
+          kind: payload.kind ?? 'COMMENT',
+          photo_url: payload.photoUrl ?? '',
+          pinned: Boolean(payload.pinned),
         }),
       }
     );
     return {
       syncedWithBackend: res.ok,
+      data: res.ok && res.data ? mapIssueReportFromApi(res.data) : undefined,
       statusCode: res.statusCode,
       errorMessage: res.errorMessage,
     };
@@ -3119,5 +3165,110 @@ export class ThungLomApiClient {
         body: payload.body ?? '',
       }),
     });
+  }
+
+  async updatePlotLiveStatus(
+    plotId: string,
+    payload: { liveStatus: PlotLiveStatus; liveStatusNote?: string; liveSteps?: WorkflowCustomStep[] },
+    actor: ActorContextLike
+  ): Promise<ApiResult<FarmPlot>> {
+    const res = await this.requestJson<Record<string, unknown>>(
+      `/api/v1/plots/${encodeURIComponent(plotId)}/live-status`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+        body: JSON.stringify({
+          live_status: payload.liveStatus,
+          live_status_note: payload.liveStatusNote ?? '',
+          live_steps: payload.liveSteps,
+        }),
+      }
+    );
+    return res.ok && res.data ? { ...res, data: mapFarmPlotFromApi(res.data) } : { ...res, data: undefined };
+  }
+
+  async updateLogSubNote(
+    subnoteId: string,
+    payload: { content?: string; visibilityMode?: 'PRIVATE' | 'GROUP_ONLY' | 'PUBLIC'; logId?: string },
+    actor: ActorContextLike
+  ): Promise<ApiResult<Record<string, unknown>>> {
+    return this.requestJson(`/api/v1/log-subnotes/${encodeURIComponent(subnoteId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+      body: JSON.stringify({
+        content: payload.content,
+        visibility_mode: payload.visibilityMode,
+        log_id: payload.logId,
+      }),
+    });
+  }
+
+  async detachLogSubNote(
+    subnoteId: string,
+    actor: ActorContextLike
+  ): Promise<ApiResult<QuickNote>> {
+    const res = await this.requestJson<Record<string, unknown>>(
+      `/api/v1/log-subnotes/${encodeURIComponent(subnoteId)}/detach`,
+      {
+        method: 'POST',
+        headers: buildActorHeaders(actor),
+      }
+    );
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    const r = res.data;
+    return {
+      ...res,
+      data: {
+        id: String(r.id ?? ''),
+        folderId: String(r.folder_id ?? ''),
+        title: String(r.title ?? ''),
+        note: String(r.note ?? ''),
+        stage: String(r.stage ?? 'บันทึกทั่วไป'),
+        date: String(r.date ?? ''),
+        visibilityMode: normalizeVisibilityMode(String(r.visibility_mode ?? 'PRIVATE')),
+        isDone: Boolean(r.is_done),
+        ownerMemberId: String(r.owner_member_id ?? ''),
+        ownerName: String(r.owner_name ?? ''),
+        createdAt: String(r.created_at ?? ''),
+        updatedAt: String(r.updated_at ?? ''),
+      },
+    };
+  }
+
+  async addIssueCustomStep(
+    issueId: string,
+    payload: { title: string; reason?: string; afterStage?: string },
+    actor: ActorContextLike
+  ): Promise<ApiResult<IssueOrSystemFeedbackReport>> {
+    const res = await this.requestJson<Record<string, unknown>>(
+      `/api/v1/issues/${encodeURIComponent(issueId)}/custom-steps`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+        body: JSON.stringify({
+          title: payload.title,
+          reason: payload.reason ?? '',
+          after_stage: payload.afterStage ?? 'IN_PROGRESS',
+        }),
+      }
+    );
+    return res.ok && res.data ? { ...res, data: mapIssueReportFromApi(res.data) } : { ...res, data: undefined };
+  }
+
+  async updateIssueCustomStep(
+    issueId: string,
+    stepId: string,
+    statusVal: 'PENDING' | 'IN_PROGRESS' | 'DONE',
+    actor: ActorContextLike
+  ): Promise<ApiResult<IssueOrSystemFeedbackReport>> {
+    const res = await this.requestJson<Record<string, unknown>>(
+      `/api/v1/issues/${encodeURIComponent(issueId)}/custom-steps/${encodeURIComponent(stepId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+        body: JSON.stringify({ status: statusVal }),
+      }
+    );
+    return res.ok && res.data ? { ...res, data: mapIssueReportFromApi(res.data) } : { ...res, data: undefined };
   }
 }

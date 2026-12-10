@@ -70,6 +70,10 @@ from backend.schemas import (
     PlotSizeRequestCreate,
     PlotSizeRequestDecision,
     PlotSizeRequestResponse,
+    PlotLiveStatusUpdate,
+    IssueCustomStepCreate,
+    IssueCustomStepUpdate,
+    LogSubNoteUpdate,
     QuickNoteCreate,
     QuickNoteResponse,
     QuickNoteUpdate,
@@ -1083,10 +1087,99 @@ def add_issue_reply(
             "authorName": (payload.author_name or actor.name.split(" (")[0]).strip(),
             "authorRoleLabel": (payload.author_role_label or actor.role_label).strip(),
             "message": payload.message.strip(),
+            "kind": payload.kind,
+            "photoUrl": (payload.photo_url or "").strip(),
+            "pinned": bool(payload.pinned),
             "createdAt": _now_iso(),
         }
     )
     updated = storage.update_issue_report(issue_id, {"replies": replies})
+    assert updated is not None
+    return updated
+
+
+@app.post(
+    "/api/v1/issues/{issue_id}/custom-steps",
+    response_model=IssueReportResponse,
+    tags=["Issues & 5-Stage Approval Workflow"],
+)
+def add_issue_custom_step(
+    issue_id: str,
+    payload: IssueCustomStepCreate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนเพิ่มขั้นตอนดำเนินการ")
+    issue = storage.get_issue_report(issue_id)
+    if not issue:
+        raise HTTPException(status_code=404, detail="ไม่พบเรื่องร้องเรียนที่ระบุ")
+    steps = list(issue.get("custom_steps") or [])
+    steps.append(
+        {
+            "id": _new_id("STP"),
+            "title": payload.title.strip(),
+            "reason": (payload.reason or "").strip(),
+            "afterStage": payload.after_stage or "IN_PROGRESS",
+            "status": "IN_PROGRESS",
+            "createdBy": actor.name.split(" (")[0],
+            "createdAt": _now_iso(),
+        }
+    )
+    updated = storage.update_issue_report(issue_id, {"custom_steps": steps, "updated_by": actor.name.split(" (")[0], "updated_at": _now_iso()})
+    assert updated is not None
+    return updated
+
+
+@app.patch(
+    "/api/v1/issues/{issue_id}/custom-steps/{step_id}",
+    response_model=IssueReportResponse,
+    tags=["Issues & 5-Stage Approval Workflow"],
+)
+def update_issue_custom_step(
+    issue_id: str,
+    step_id: str,
+    payload: IssueCustomStepUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนอัปเดตขั้นตอน")
+    issue = storage.get_issue_report(issue_id)
+    if not issue:
+        raise HTTPException(status_code=404, detail="ไม่พบเรื่องร้องเรียนที่ระบุ")
+    steps = [
+        {**s, "status": payload.status, "updatedAt": _now_iso()} if s.get("id") == step_id else s
+        for s in (issue.get("custom_steps") or [])
+    ]
+    updated = storage.update_issue_report(issue_id, {"custom_steps": steps, "updated_by": actor.name.split(" (")[0], "updated_at": _now_iso()})
+    assert updated is not None
+    return updated
+
+
+@app.patch(
+    "/api/v1/plots/{plot_id}/live-status",
+    response_model=FarmPlotResponse,
+    tags=["Farm Plots (Multi-Plot & GIS)"],
+)
+def update_plot_live_status(
+    plot_id: str,
+    payload: PlotLiveStatusUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนอัปเดตสถานะแปลง")
+    plot = storage.get_plot(plot_id)
+    if not plot:
+        raise HTTPException(status_code=404, detail="ไม่พบแปลงนาที่ระบุ")
+    if actor.role_tier != "admin" and plot.get("member_id") != actor.member_code:
+        raise HTTPException(status_code=403, detail="เฉพาะเจ้าของแปลงหรือแอดมินเท่านั้นที่เปลี่ยนสถานะได้")
+    fields: dict = {
+        "live_status": payload.live_status,
+        "live_status_note": (payload.live_status_note or "").strip(),
+        "live_status_updated_at": _now_iso(),
+    }
+    if payload.live_steps is not None:
+        fields["live_steps"] = payload.live_steps
+    updated = storage.update_plot(plot_id, fields)
     assert updated is not None
     return updated
 
@@ -3096,6 +3189,58 @@ def create_log_subnote_endpoint(
         "visibility_mode": payload.visibility_mode,
     }
     return storage.insert_log_subnote(record)
+
+
+@app.patch(
+    "/api/v1/log-subnotes/{subnote_id}",
+    response_model=LogSubNoteResponse,
+    tags=["Activity Logs & Privacy"],
+)
+def update_log_subnote_endpoint(
+    subnote_id: str,
+    payload: LogSubNoteUpdate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    existing = storage.get_log_subnote(subnote_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="ไม่พบโน้ตใต้บันทึกนี้")
+    if actor.role_tier != "admin" and existing.get("author_id") != actor.member_code:
+        raise HTTPException(status_code=403, detail="ไม่มีสิทธิ์แก้ไขโน้ตใต้บันทึกนี้")
+    updated = storage.update_log_subnote(subnote_id, payload.model_dump(exclude_none=True))
+    return updated or existing
+
+
+@app.post(
+    "/api/v1/log-subnotes/{subnote_id}/detach",
+    response_model=QuickNoteResponse,
+    tags=["Activity Logs & Privacy"],
+)
+def detach_log_subnote_to_quick_note(
+    subnote_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    existing = storage.get_log_subnote(subnote_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="ไม่พบโน้ตใต้บันทึกนี้")
+    if actor.role_tier != "admin" and existing.get("author_id") != actor.member_code:
+        raise HTTPException(status_code=403, detail="ไม่มีสิทธิ์แยกโน้ตใต้บันทึกนี้")
+    content = str(existing.get("content") or "").strip()
+    title = (content[:60] + "...") if len(content) > 60 else (content or "โน้ตแยกอิสระ")
+    note_record = {
+        "id": _new_id("QNT"),
+        "folder_id": "",
+        "title": title,
+        "note": content,
+        "stage": "บันทึกทั่วไป",
+        "date": date.today().isoformat(),
+        "visibility_mode": existing.get("visibility_mode", "GROUP_ONLY"),
+        "is_done": False,
+        "owner_member_id": existing.get("author_id") or actor.member_code or "member",
+        "owner_name": existing.get("author_name") or actor.name.split(" (")[0],
+    }
+    created = storage.insert_quick_note(note_record)
+    storage.delete_log_subnote(subnote_id)
+    return created
 
 
 @app.delete(

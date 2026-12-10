@@ -125,9 +125,22 @@ class FarmPlotPrivacyUpdate(BaseModel):
         return normalize_visibility_mode(value)
 
 
+PlotLiveStatusType = Literal["IDLE", "WORKING", "CONSULTING", "MEETING", "BUSY"]
+
+
+class PlotLiveStatusUpdate(BaseModel):
+    live_status: PlotLiveStatusType = "IDLE"
+    live_status_note: Optional[str] = Field(default="", max_length=250)
+    live_steps: Optional[List[dict]] = None
+
+
 class FarmPlotResponse(FarmPlotBase):
     id: str
     archived: bool = False
+    live_status: PlotLiveStatusType = "IDLE"
+    live_status_note: str = ""
+    live_status_updated_at: Optional[str] = None
+    live_steps: List[dict] = Field(default_factory=list)
 
 
 class ActivityLogCreate(BaseModel):
@@ -164,12 +177,6 @@ class ActivityLogResponse(ActivityLogCreate):
     likes: int = 0
     liked_by: List[str] = Field(default_factory=list)
     replies: List[dict] = Field(default_factory=list)
-
-
-class IssueReplyCreate(BaseModel):
-    author_name: Optional[str] = None
-    author_role_label: Optional[str] = None
-    message: str = Field(..., min_length=1, max_length=2000)
 
 
 class ActivityLogDeleteResponse(BaseModel):
@@ -248,12 +255,26 @@ class IssueReportResponse(IssueReportCreate):
     likes: int = 0
     liked_by: List[str] = Field(default_factory=list)
     replies: List[dict] = Field(default_factory=list)
+    custom_steps: List[dict] = Field(default_factory=list)
+
+
+class IssueCustomStepCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    reason: Optional[str] = Field(default="", max_length=500)
+    after_stage: Optional[str] = Field(default="IN_PROGRESS", max_length=60)
+
+
+class IssueCustomStepUpdate(BaseModel):
+    status: Literal["PENDING", "IN_PROGRESS", "DONE"] = "DONE"
 
 
 class IssueReplyCreate(BaseModel):
     author_name: Optional[str] = None
     author_role_label: Optional[str] = None
     message: str = Field(..., min_length=1, max_length=2000)
+    kind: Literal["QUESTION", "ANSWER", "COMMENT"] = "COMMENT"
+    photo_url: Optional[str] = Field(default="", max_length=2000000)
+    pinned: bool = False
 
 
 class ExecutiveDashboardResponse(BaseModel):
@@ -632,6 +653,14 @@ class PlotSizeRequestResponse(BaseModel):
 class LogSubNoteCreate(BaseModel):
     content: str = Field(..., min_length=1, max_length=1000)
     visibility_mode: Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"] = "GROUP_ONLY"
+    photo_url: Optional[str] = Field(default="", max_length=2000000)
+
+
+class LogSubNoteUpdate(BaseModel):
+    content: Optional[str] = Field(default=None, min_length=1, max_length=1000)
+    visibility_mode: Optional[Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"]] = None
+    log_id: Optional[str] = Field(default=None, min_length=2, max_length=80)
+    photo_url: Optional[str] = Field(default=None, max_length=2000000)
 
 
 class LogSubNoteResponse(BaseModel):
@@ -641,6 +670,7 @@ class LogSubNoteResponse(BaseModel):
     author_name: str
     content: str
     visibility_mode: Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"]
+    photo_url: str = ""
     created_at: str
 
 
