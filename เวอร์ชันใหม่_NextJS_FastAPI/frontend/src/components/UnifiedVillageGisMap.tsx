@@ -1397,6 +1397,14 @@ export default function UnifiedVillageGisMap({
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest(
+          '.thunglom-draft-pin, .leaflet-marker-icon, .leaflet-control, .leaflet-popup, button, input, select, textarea, a'
+        )
+      ) {
+        return;
+      }
       isFreehandDrawingRef.current = true;
       const pt = toLatLngTuple(e.clientX, e.clientY);
       setDraftPlotPoints((prev) => [...prev, pt]);
@@ -1416,7 +1424,14 @@ export default function UnifiedVillageGisMap({
     };
 
     const stopDraw = () => {
+      if (!isFreehandDrawingRef.current) return;
       isFreehandDrawingRef.current = false;
+      setDraftPlotPoints((prev) => {
+        if (prev.length >= 3) {
+          setIsFreehandDraw(false);
+        }
+        return prev;
+      });
     };
 
     el.addEventListener('pointerdown', onPointerDown);
@@ -1968,6 +1983,7 @@ export default function UnifiedVillageGisMap({
                                 <button
                                   type="button"
                                   onClick={() => setIsFreehandDraw((p) => !p)}
+                                  title="กดเปิดแล้วลากเมาส์หรือนิ้ววนรอบแปลงนาเป็นเส้นต่อเนื่อง (ปล่อยเมาส์เพื่อขยับหมุดได้ทันที)"
                                   className={`inline-flex min-h-[30px] items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors ${
                                     isFreehandDraw
                                       ? 'border-[var(--accent-paddy)] bg-[var(--accent-paddy)] text-white'
@@ -1975,7 +1991,7 @@ export default function UnifiedVillageGisMap({
                                   }`}
                                 >
                                   <PenTool className="h-3 w-3" />
-                                  <span>{isFreehandDraw ? 'ลากอิสระ (เปิด)' : 'ลากตามลูกศร'}</span>
+                                  <span>{isFreehandDraw ? 'วาดเส้นอิสระ (กำลังเปิด)' : 'วาดเส้นอิสระ'}</span>
                                 </button>
                                 <button
                                   type="button"
