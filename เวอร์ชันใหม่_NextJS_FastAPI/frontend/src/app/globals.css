@@ -570,6 +570,77 @@ html.dark .leaflet-popup-tip {
   border-color: var(--tooltip-border) !important;
 }
 
+html.dark .leaflet-container a.leaflet-popup-close-button {
+  color: #cbd5e1 !important;
+}
+
+html.dark .leaflet-container a.leaflet-popup-close-button:hover {
+  color: #ffffff !important;
+}
+
+.thunglom-popup-green {
+  color: #1b5e20;
+}
+html.dark .thunglom-popup-green {
+  color: #86efac;
+}
+
+.thunglom-popup-danger {
+  color: #b91c1c;
+}
+html.dark .thunglom-popup-danger {
+  color: #fca5a5;
+}
+
+.thunglom-popup-alert-box {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #7f1d1d;
+}
+.thunglom-popup-alert-box .thunglom-popup-alert-title {
+  color: #991b1b;
+}
+html.dark .thunglom-popup-alert-box {
+  background: rgba(127, 29, 29, 0.35);
+  border-color: rgba(248, 113, 113, 0.4);
+  color: #fecaca;
+}
+html.dark .thunglom-popup-alert-box .thunglom-popup-alert-title {
+  color: #fca5a5;
+}
+
+.thunglom-popup-price {
+  color: var(--pin-accent, #1b5e20);
+}
+html.dark .thunglom-popup-price {
+  color: #e2ba88;
+}
+
+.thunglom-status-pending {
+  color: #b45309;
+}
+html.dark .thunglom-status-pending {
+  color: #fbbf24;
+}
+
+.thunglom-status-approved {
+  color: #15803d;
+}
+html.dark .thunglom-status-approved {
+  color: #4ade80;
+}
+
+.thunglom-popup-report-btn {
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fcd34d;
+}
+html.dark .thunglom-popup-report-btn {
+  background: rgba(180, 83, 9, 0.24);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+}
+
 .dark .leaflet-control-attribution {
   background-color: rgba(12, 18, 15, 0.88) !important;
   color: #dce7e0 !important;

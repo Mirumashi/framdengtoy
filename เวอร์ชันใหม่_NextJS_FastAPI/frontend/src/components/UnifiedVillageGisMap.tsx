@@ -760,16 +760,16 @@ export default function UnifiedVillageGisMap({
       });
 
       const alertTooltipHtml = hasActiveAlert
-        ? `<div style="margin-top:3px;color:#b91c1c;font-size:11px;font-weight:700;">🔴 แจ้งปัญหา/ขอความช่วยเหลือ (${plotActiveAlerts[0].status})</div>`
+        ? `<div class="thunglom-popup-danger" style="margin-top:3px;font-size:11px;font-weight:700;">🔴 แจ้งปัญหา/ขอความช่วยเหลือ (${plotActiveAlerts[0].status})</div>`
         : '';
 
       polygon.bindTooltip(
         `<div style="font-family:sans-serif;line-height:1.35;min-width:165px;">
-          <div style="font-weight:700;color:#1c241e;font-size:12px;">${plot.name}</div>
-          <div style="color:#1b5e20;font-size:11px;font-weight:600;">เจ้าของ: ${plot.ownerName}${
+          <div style="font-weight:700;color:var(--ink-primary);font-size:12px;">${plot.name}</div>
+          <div class="thunglom-popup-green" style="font-size:11px;font-weight:600;">เจ้าของ: ${plot.ownerName}${
             isMine ? ' • แปลงของท่าน' : ''
           }</div>
-          <div style="color:#4a554c;font-size:11px;">${plot.rai} ไร่ ${plot.ngan} งาน ${plot.wah} ตร.ว. • พันธุ์ ${plot.riceVariety}</div>
+          <div style="color:var(--ink-secondary);font-size:11px;">${plot.rai} ไร่ ${plot.ngan} งาน ${plot.wah} ตร.ว. • พันธุ์ ${plot.riceVariety}</div>
           ${alertTooltipHtml}
         </div>`,
         { sticky: true, direction: 'top', className: 'thunglom-plot-tooltip' }
@@ -872,13 +872,13 @@ export default function UnifiedVillageGisMap({
 
       const gpsUrl = buildGoogleMapsDirectionsUrl(center.lat, center.lng);
       const alertPopupSection = hasActiveAlert
-        ? `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;">
-            <div style="font-size:11px;font-weight:700;color:#991b1b;">🔴 แจ้งปัญหา/ขอความช่วยเหลือ</div>
+        ? `<div class="thunglom-popup-alert-box" style="margin-top:6px;padding:6px 8px;border-radius:8px;">
+            <div class="thunglom-popup-alert-title" style="font-size:11px;font-weight:700;">🔴 แจ้งปัญหา/ขอความช่วยเหลือ</div>
             ${plotActiveAlerts
               .slice(0, 2)
               .map(
                 (iss) =>
-                  `<div style="font-size:11px;color:#7f1d1d;margin-top:2px;">• ${iss.issueType} (${iss.status}) <span style="opacity:0.8;">[${
+                  `<div style="font-size:11px;margin-top:2px;">• ${iss.issueType} (${iss.status}) <span style="opacity:0.85;">[${
                     MAP_ALERT_VISIBILITY_META[iss.mapAlertVisibility ?? 'MEMBERS'].shortLabel
                   }]</span></div>`
               )
@@ -888,37 +888,38 @@ export default function UnifiedVillageGisMap({
 
       const logsPopupSection =
         plotLogs.length > 0
-          ? `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#f5f5f4;border:1px solid #e7e5e4;">
-              <div style="font-size:11px;font-weight:700;color:#1c1917;margin-bottom:2px;">บันทึกแปลงนาล่าสุด</div>
+          ? `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:var(--surface-subtle);border:1px solid var(--border-hairline);">
+              <div style="font-size:11px;font-weight:700;color:var(--ink-primary);margin-bottom:2px;">บันทึกแปลงนาล่าสุด</div>
               ${plotLogs
                 .map(
                   (lg) =>
-                    `<div style="font-size:11px;color:#44403c;">${lg.done ? '✅' : '⏳'} ${lg.title} <span style="color:#78716c;">(${lg.date})</span></div>`
+                    `<div style="font-size:11px;color:var(--ink-secondary);">${lg.done ? '✅' : '⏳'} ${lg.title} <span style="color:var(--ink-muted);">(${lg.date})</span></div>`
                 )
                 .join('')}
             </div>`
-          : `<div style="margin-top:6px;font-size:11px;color:#78716c;">ยังไม่มีบันทึกแปลงนาที่เปิดดูได้</div>`;
+          : `<div style="margin-top:6px;font-size:11px;color:var(--ink-secondary);">ยังไม่มีบันทึกแปลงนาที่เปิดดูได้</div>`;
 
       const plotPopupEl = document.createElement('div');
-      plotPopupEl.style.cssText = 'font-family:sans-serif;min-width:235px;max-width:280px;line-height:1.4;';
+      plotPopupEl.style.cssText = 'font-family:sans-serif;min-width:235px;max-width:280px;line-height:1.4;color:var(--ink-primary);';
       plotPopupEl.innerHTML = `
-        <div style="font-weight:800;font-size:13px;color:#14532d;">${plot.name}</div>
-        <div style="font-size:11px;color:#44403c;margin-top:2px;">เจ้าของ: <strong>${plot.ownerName}</strong></div>
-        <div style="font-size:11px;color:#44403c;">พันธุ์ข้าว: <strong>${plot.riceVariety}</strong> • ${plot.rai} ไร่ ${plot.ngan} งาน ${plot.wah} ตร.ว.</div>
-        <div style="font-size:10px;color:#78716c;">พิกัด: ${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}</div>
+        <div style="font-weight:800;font-size:13px;color:var(--ink-primary);">${plot.name}</div>
+        <div style="font-size:11px;color:var(--ink-secondary);margin-top:2px;">เจ้าของ: <strong style="color:var(--ink-primary);">${plot.ownerName}</strong></div>
+        <div style="font-size:11px;color:var(--ink-secondary);">พันธุ์ข้าว: <strong style="color:var(--ink-primary);">${plot.riceVariety}</strong> • ${plot.rai} ไร่ ${plot.ngan} งาน ${plot.wah} ตร.ว.</div>
+        <div style="font-size:10px;color:var(--ink-muted);margin-top:1px;">พิกัด: ${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}</div>
         ${alertPopupSection}
         ${logsPopupSection}
         <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">
           <a href="${gpsUrl}" target="_blank" rel="noopener noreferrer" style="flex:1;text-align:center;background:#1d4ed8;color:#ffffff;font-size:11px;font-weight:700;padding:6px 8px;border-radius:6px;text-decoration:none;">นำทาง GPS ไปแปลงนา</a>
-          <a href="/checklists?plotId=${plot.id}" style="flex:1;text-align:center;background:#14532d;color:#ffffff;font-size:11px;font-weight:700;padding:6px 8px;border-radius:6px;text-decoration:none;">เปิดบันทึกแปลง</a>
+          <a href="/checklists?plotId=${plot.id}" style="flex:1;text-align:center;background:#15803d;color:#ffffff;font-size:11px;font-weight:700;padding:6px 8px;border-radius:6px;text-decoration:none;">เปิดบันทึกแปลง</a>
         </div>
       `;
       if (stateRef.current.onReportPlot) {
         const reportPlotBtn = document.createElement('button');
         reportPlotBtn.type = 'button';
         reportPlotBtn.textContent = 'รายงานแปลงนา';
+        reportPlotBtn.className = 'thunglom-popup-report-btn';
         reportPlotBtn.style.cssText =
-          'margin-top:6px;width:100%;background:#fffbeb;color:#b45309;border:1px solid #fcd34d;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:700;cursor:pointer;';
+          'margin-top:6px;width:100%;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:700;cursor:pointer;';
         reportPlotBtn.onclick = (e) => {
           e.stopPropagation();
           avatarMarker.closePopup();
@@ -1073,27 +1074,27 @@ export default function UnifiedVillageGisMap({
         });
       }
       marker.bindTooltip(
-        `<div style="font-family:sans-serif;font-size:12px;min-width:185px;line-height:1.4;">
+        `<div style="font-family:sans-serif;font-size:12px;min-width:185px;line-height:1.4;--pin-accent:${meta.color};">
           <img src="${serviceImg}" alt="${pin.name}" style="width:100%;height:74px;object-fit:cover;border-radius:6px;margin-bottom:4px;display:block;" />
-          <div style="font-weight:700;color:#1c241e;">${pin.name}</div>
-          <div style="color:${meta.color};font-weight:700;">${pin.priceRate}</div>
-          <div style="color:#57534e;">โทร: ${pin.phone}</div>
-          <div style="margin-top:2px;font-weight:700;color:${isPending ? '#b45309' : '#15803d'};">${
+          <div style="font-weight:700;color:var(--ink-primary);">${pin.name}</div>
+          <div class="thunglom-popup-price" style="font-weight:700;">${pin.priceRate}</div>
+          <div style="color:var(--ink-secondary);">โทร: ${pin.phone}</div>
+          <div class="${isPending ? 'thunglom-status-pending' : 'thunglom-status-approved'}" style="margin-top:2px;font-weight:700;">${
             isPending ? 'สถานะ: รอตรวจสอบ (คลิกเพื่อดู/ยืนยัน)' : 'สถานะ: ยืนยันแล้ว'
           }</div>
         </div>`,
-        { direction: 'top', offset: [0, -Math.round(size / 2)] }
+        { direction: 'top', offset: [0, -Math.round(size / 2)], className: 'thunglom-plot-tooltip' }
       );
 
       // Popup เมื่อคลิกที่จุดวงๆ บนแผนที่ (แสดงรูปภาพ ข้อมูลผู้ปักหมุด/ผู้ให้บริการ นำทาง Google Maps รายงาน และลบหมุด)
       const popupEl = document.createElement('div');
-      popupEl.style.cssText = 'font-family:sans-serif;font-size:12px;min-width:220px;line-height:1.45;';
+      popupEl.style.cssText = `font-family:sans-serif;font-size:12px;min-width:220px;line-height:1.45;color:var(--ink-primary);--pin-accent:${meta.color};`;
       popupEl.innerHTML = `
-        <img src="${serviceImg}" alt="${pin.name}" style="width:100%;height:90px;object-fit:cover;border-radius:8px;margin-bottom:6px;display:block;border:1px solid #e7e5e4;" />
-        <div style="font-weight:800;font-size:13px;color:#1c241e;">${pin.name}</div>
-        <div style="color:${meta.color};font-weight:700;margin-top:2px;">${pin.priceRate}</div>
-        <div style="color:#44403c;font-size:11px;margin-top:3px;">ผู้ให้บริการ: <strong>${pin.ownerName}</strong> • โทร ${pin.phone}</div>
-        <div style="color:#57534e;font-size:11px;margin-top:1px;">ผู้ปักหมุด: <strong>${pin.createdBy || pin.ownerName}</strong></div>
+        <img src="${serviceImg}" alt="${pin.name}" style="width:100%;height:90px;object-fit:cover;border-radius:8px;margin-bottom:6px;display:block;border:1px solid var(--border-hairline);" />
+        <div style="font-weight:800;font-size:13px;color:var(--ink-primary);">${pin.name}</div>
+        <div class="thunglom-popup-price" style="font-weight:700;margin-top:2px;">${pin.priceRate}</div>
+        <div style="color:var(--ink-secondary);font-size:11px;margin-top:3px;">ผู้ให้บริการ: <strong style="color:var(--ink-primary);">${pin.ownerName}</strong> • โทร ${pin.phone}</div>
+        <div style="color:var(--ink-secondary);font-size:11px;margin-top:1px;">ผู้ปักหมุด: <strong style="color:var(--ink-primary);">${pin.createdBy || pin.ownerName}</strong></div>
         <div style="margin-top:5px;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:700;background:${
           isPending ? '#fef3c7' : '#dcfce7'
         };color:${isPending ? '#92400e' : '#166534'};">
