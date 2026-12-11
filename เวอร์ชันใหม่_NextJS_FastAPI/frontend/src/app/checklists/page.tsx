@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import UnifiedChecklistCreateModal, { UnifiedCreateKind } from '../../components/UnifiedChecklistCreateModal';
 import {
   AlertTriangle,
   Archive,
@@ -537,6 +538,16 @@ export default function FarmingChecklistsPage() {
   const [newFolderError, setNewFolderError] = useState<string | null>(null);
   const [isCreatingFolder, setIsCreatingFolder] = useState<boolean>(false);
   const [isInboxFormOpen, setIsInboxFormOpen] = useState<boolean>(false);
+  const [unifiedCreateOpen, setUnifiedCreateOpen] = useState<boolean>(false);
+  const [unifiedCreateKind, setUnifiedCreateKind] = useState<UnifiedCreateKind>('LOG');
+  const [unifiedCreateLockedFolderId, setUnifiedCreateLockedFolderId] = useState<string | undefined>(undefined);
+  const [unifiedCreateLockedLabel, setUnifiedCreateLockedLabel] = useState<string | undefined>(undefined);
+  const openUnifiedCreate = (kind: UnifiedCreateKind, folderId?: string, folderLabel?: string) => {
+    setUnifiedCreateKind(kind);
+    setUnifiedCreateLockedFolderId(folderId);
+    setUnifiedCreateLockedLabel(folderLabel);
+    setUnifiedCreateOpen(true);
+  };
   const [newNoteTitle, setNewNoteTitle] = useState<string>('');
   const [newNoteBody, setNewNoteBody] = useState<string>('');
   const [newNoteVisibility, setNewNoteVisibility] = useState<CanonicalVisibilityMode>('PRIVATE');
@@ -2009,24 +2020,11 @@ export default function FarmingChecklistsPage() {
                   <>
                     <Button
                       type="button"
-                      onClick={() => {
-                        setViewMode('FOLDERS');
-                        setNewNoteTargetFolderId('');
-                        setIsInboxFormOpen((prev) => !prev);
-                      }}
-                      className="min-h-10 whitespace-nowrap rounded-lg px-3.5 text-sm font-bold"
+                      onClick={() => openUnifiedCreate('LOG')}
+                      className="min-h-10 whitespace-nowrap rounded-lg px-4 text-sm font-bold"
                     >
                       <Plus className="h-4 w-4 sm:mr-1" />
-                      <span>จดบันทึกใหม่</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setIsCreateFolderOpen(true)}
-                      className="min-h-10 whitespace-nowrap rounded-lg px-3 text-sm"
-                    >
-                      <FolderPlus className="h-4 w-4 sm:mr-1" />
-                      <span>สร้างแฟ้ม</span>
+                      <span>สร้าง</span>
                     </Button>
                     <Button
                       type="button"
@@ -2503,14 +2501,11 @@ export default function FarmingChecklistsPage() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => {
-                        setNewNoteTargetFolderId('');
-                        setIsInboxFormOpen((prev) => !prev);
-                      }}
+                      onClick={() => openUnifiedCreate('NOTE', '', 'โน้ตด่วนนอกแฟ้ม')}
                       className="min-h-9 rounded-lg text-xs"
                     >
                       <Plus className="h-3.5 w-3.5 mr-1" />
-                      <span>{isInboxFormOpen ? 'ปิดฟอร์ม' : 'จดโน้ตเพิ่ม'}</span>
+                      <span>สร้างเพิ่ม</span>
                     </Button>
                   </div>
                 </div>
@@ -3217,36 +3212,18 @@ export default function FarmingChecklistsPage() {
                           <Button
                             type="button"
                             size="sm"
-                            onClick={() => {
-                              setNewNoteTargetFolderId(folder.id);
-                              setIsInboxFormOpen(true);
-                            }}
-                            className="min-h-9 rounded-lg px-2.5 text-xs"
+                            onClick={() =>
+                              openUnifiedCreate(
+                                manageableLinkedPlots.length > 0 ? 'LOG' : 'NOTE',
+                                folder.id,
+                                folder.name
+                              )
+                            }
+                            className="min-h-9 rounded-lg px-3 text-xs font-bold"
                           >
                             <Plus className="h-3.5 w-3.5 mr-1" />
-                            <span>เพิ่มโน้ต</span>
+                            <span>สร้างเพิ่ม</span>
                           </Button>
-                          {manageableLinkedPlots.length > 0 && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => {
-                                const defaultPlotId =
-                                  activeLinkedFilter !== 'ALL' &&
-                                  manageableLinkedPlots.some((p) => p.id === activeLinkedFilter)
-                                    ? activeLinkedFilter
-                                    : manageableLinkedPlots[0].id;
-                                setCustomFolderTargetPlotId(defaultPlotId);
-                                setOpenFolderPlots((prev) => ({ ...prev, [folder.id]: true }));
-                                setCustomFolderAddLogId((prev) => (prev === folder.id ? null : folder.id));
-                              }}
-                              className="min-h-9 rounded-lg border-emerald-700 px-2.5 text-xs font-bold text-emerald-800 hover:bg-emerald-50"
-                            >
-                              <Plus className="h-3.5 w-3.5 mr-1" />
-                              <span>เพิ่มบันทึกแปลง</span>
-                            </Button>
-                          )}
                         </div>
                       </div>
                     )}
@@ -4294,15 +4271,15 @@ export default function FarmingChecklistsPage() {
                             )}
                             <Button
                               type="button"
-                            onClick={() => {
-                              setOpenFolderPlots((prev) => ({ ...prev, [plot.id]: true }));
-                              setOpenAddPlotId(isAddOpenForThisPlot ? null : plot.id);
-                            }}
-                            className="min-h-9 flex-1 rounded-lg px-3 text-xs sm:flex-initial"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            <span>เพิ่มบันทึก</span>
-                          </Button>
+                              onClick={() => {
+                                setOpenFolderPlots((prev) => ({ ...prev, [plot.id]: true }));
+                                openUnifiedCreate('LOG', plot.id, plot.name);
+                              }}
+                              className="min-h-9 flex-1 rounded-lg px-3 text-xs sm:flex-initial"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span>สร้างเพิ่ม</span>
+                            </Button>
                         </div>
                       )}
                     </div>
@@ -6052,6 +6029,95 @@ export default function FarmingChecklistsPage() {
           </div>
         </div>
       )}
+      <UnifiedChecklistCreateModal
+        open={unifiedCreateOpen}
+        initialKind={unifiedCreateKind}
+        lockedFolderId={unifiedCreateLockedFolderId}
+        lockedFolderLabel={unifiedCreateLockedLabel}
+        onClose={() => setUnifiedCreateOpen(false)}
+        activeActor={activeActor}
+        plots={plots}
+        noteFolders={noteFolders}
+        activityLogs={activityLogs}
+        quickNotes={quickNotes}
+        onCreateLog={async (payload) => {
+          await handleAddActivityLog(payload);
+          setStatusBanner(`เพิ่มบันทึก "${payload.title}" เรียบร้อยแล้ว`);
+        }}
+        onCreateFolder={async ({ name, description, visibilityMode, linkedPlotIds }) => {
+          if (!activeActor.memberId) {
+            setStatusBanner('กรุณาสลับบัญชีเข้าสู่ระบบด้านบนก่อนสร้างแฟ้ม');
+            return false;
+          }
+          const res = await apiClient.createNoteFolder(
+            { name, description, visibilityMode },
+            activeActor
+          );
+          if (res.ok && res.data) {
+            const created = res.data;
+            setNoteFolders((prev) => [created, ...prev]);
+            setOpenFolderPlots((prev) => ({ ...prev, [created.id]: true }));
+            if (linkedPlotIds.length > 0) {
+              setLinkedPlotIdsByPlotId((prev) => {
+                const next = { ...prev, [created.id]: [...linkedPlotIds] };
+                try {
+                  window.localStorage.setItem('thunglom_linked_folders_v1', JSON.stringify(next));
+                } catch {
+                  // ignore
+                }
+                return next;
+              });
+            }
+            setStatusBanner(`สร้างแฟ้ม "${created.name}" เรียบร้อยแล้ว`);
+            return true;
+          }
+          setStatusBanner(res.errorMessage || 'ไม่สามารถสร้างแฟ้มได้');
+          return false;
+        }}
+        onCreateNote={async ({ folderId, title, note, visibilityMode, color, photoUrl }) => {
+          const res = await apiClient.createQuickNote(
+            { folderId, title, note, visibilityMode },
+            activeActor
+          );
+          if (res.ok && res.data) {
+            const createdNote = res.data;
+            setQuickNotes((prev) => [createdNote, ...prev]);
+            if (color) handleChangeNoteColor(createdNote.id, color);
+            if (photoUrl) {
+              setNotePhotos((prev) => {
+                const next = { ...prev, [createdNote.id]: photoUrl };
+                try {
+                  window.localStorage.setItem('thunglom_note_photos_v1', JSON.stringify(next));
+                } catch {
+                  // ignore
+                }
+                return next;
+              });
+            }
+            setStatusBanner(`บันทึกโน้ต "${createdNote.title}" เรียบร้อยแล้ว`);
+            return true;
+          }
+          setStatusBanner(res.errorMessage || 'ไม่สามารถบันทึกโน้ตได้');
+          return false;
+        }}
+        onAttachPhotoToLog={async (logId, photoUrl) => {
+          await handleUpdateActivityLog(logId, { photoUrl });
+          setStatusBanner('แปะรูปภาพเข้าบันทึกแปลงนาแล้ว');
+        }}
+        onAttachPhotoToNote={(noteId, photoUrl) => {
+          setNotePhotos((prev) => {
+            const next = { ...prev, [noteId]: photoUrl };
+            try {
+              window.localStorage.setItem('thunglom_note_photos_v1', JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+            return next;
+          });
+          setStatusBanner('แปะรูปภาพเข้าโน้ตด่วนแล้ว');
+        }}
+      />
+
       {/* Modal: สร้างแฟ้มใหม่ (อิสระ + สิทธิ์ 3 ระดับ + แนบแปลงได้ทันที) */}
       {isCreateFolderOpen && (() => {
         const isLeaderOrAdmin = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role);
