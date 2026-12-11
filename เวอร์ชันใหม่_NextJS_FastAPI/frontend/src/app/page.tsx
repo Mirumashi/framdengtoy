@@ -180,9 +180,26 @@ export default function HomeVillageGisPage() {
   const [pinReportReason, setPinReportReason] = useState<string>('ข้อมูลบริการไม่ตรงความจริง / ติดต่อไม่ได้');
   const [pinReportDetail, setPinReportDetail] = useState<string>('');
 
-  // กล่องรายงานแปลงนา
+  // กล่องรายงานแปลงนา & กล่องคอมเมนต์ไม่อนุมัติแปลง
   const [reportingPlot, setReportingPlot] = useState<FarmPlot | null>(null);
   const [plotReportReason, setPlotReportReason] = useState<string>('ขนาดพื้นที่/แนวเขตแปลงนาไม่ตรงความจริง');
+  const [rejectingPlotId, setRejectingPlotId] = useState<string | null>(null);
+  const [rejectPlotComment, setRejectPlotComment] = useState<string>('');
+
+  const focusPlotOnMap = (plot: FarmPlot) => {
+    handleSelectPlot(plot);
+    if (plot.points && plot.points.length > 0) {
+      const sum = plot.points.reduce(
+        (acc, [lat, lng]) => [acc[0] + lat, acc[1] + lng],
+        [0, 0]
+      );
+      setFlyToTarget({
+        lat: Number((sum[0] / plot.points.length).toFixed(6)),
+        lng: Number((sum[1] / plot.points.length).toFixed(6)),
+        nonce: Date.now(),
+      });
+    }
+  };
   const [plotReportDetail, setPlotReportDetail] = useState<string>('');
 
   // กล่องยืนยันก่อนลบหมุดบริการ
@@ -802,33 +819,99 @@ export default function HomeVillageGisPage() {
               {pendingApprovalPlots.map((plot) => (
                 <div
                   key={plot.id}
-                  className="rounded-md border border-stone-200/80 dark:border-stone-700/80 bg-stone-50/70 dark:bg-stone-900/60 px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                  className="rounded-md border border-stone-200/80 dark:border-stone-700/80 bg-stone-50/70 dark:bg-stone-900/60 px-3 py-2 space-y-2"
                 >
-                  <div className="space-y-0.5 min-w-0">
-                    <div className="font-bold text-stone-900 dark:text-stone-100 truncate">{plot.name}</div>
-                    <div className="text-[11px] text-stone-600 dark:text-stone-400">
-                      {plot.ownerName} • {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.
-                      {plot.pendingEditReason ? ` — ${plot.pendingEditReason}` : ''}
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => focusPlotOnMap(plot)}
+                      className="space-y-0.5 min-w-0 text-left group/plotitem"
+                      title="คลิกเพื่อดูตำแหน่งและขอบเขตแปลงบนแผนที่"
+                    >
+                      <div className="font-bold text-stone-900 dark:text-stone-100 truncate group-hover/plotitem:text-emerald-700 dark:group-hover/plotitem:text-emerald-400 group-hover/plotitem:underline">
+                        {plot.name}
+                      </div>
+                      <div className="text-[11px] text-stone-600 dark:text-stone-400">
+                        {plot.ownerName} • {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.
+                        {plot.pendingEditReason ? ` — ${plot.pendingEditReason}` : ''}
+                      </div>
+                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => focusPlotOnMap(plot)}
+                        className="inline-flex min-h-11 sm:min-h-9 items-center gap-1 rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 px-2.5 py-1.5 text-xs font-semibold text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 transition-all active:scale-[0.96]"
+                        title="เปิดดูตำแหน่งแปลงบนแผนที่"
+                      >
+                        <MapPin className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                        <span>ดูแปลง</span>
+                      </button>
+                      {canApprovePins && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (rejectingPlotId === plot.id) {
+                                setRejectingPlotId(null);
+                                setRejectPlotComment('');
+                              }
+                              handleApprovePlot(plot.id, 'APPROVED');
+                            }}
+                            className="inline-flex min-h-11 sm:min-h-9 items-center gap-1 rounded-md bg-emerald-700 dark:bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 dark:hover:bg-emerald-500 transition-all active:scale-[0.96]"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>อนุมัติ</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRejectingPlotId((prev) => (prev === plot.id ? null : plot.id));
+                              setRejectPlotComment('');
+                            }}
+                            className="inline-flex min-h-11 sm:min-h-9 items-center gap-1 rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-all active:scale-[0.96]"
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            <span>ไม่อนุมัติ</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
-                  {canApprovePins && (
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleApprovePlot(plot.id, 'APPROVED')}
-                        className="inline-flex min-h-11 sm:min-h-9 items-center gap-1 rounded-md bg-emerald-700 dark:bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 dark:hover:bg-emerald-500 transition-all active:scale-[0.96]"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>อนุมัติ</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleApprovePlot(plot.id, 'REJECTED')}
-                        className="inline-flex min-h-11 sm:min-h-9 items-center gap-1 rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-all active:scale-[0.96]"
-                      >
-                        <XCircle className="h-3.5 w-3.5" />
-                        <span>ไม่อนุมัติ</span>
-                      </button>
+                  {canApprovePins && rejectingPlotId === plot.id && (
+                    <div className="rounded-md border border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/40 p-2.5 space-y-2">
+                      <label className="block text-[11px] font-bold text-rose-900 dark:text-rose-200">
+                        คอมเมนต์ / เหตุผลที่ไม่อนุมัติส่งกลับเจ้าของแปลง:
+                      </label>
+                      <input
+                        type="text"
+                        value={rejectPlotComment}
+                        onChange={(e) => setRejectPlotComment(e.target.value)}
+                        placeholder="เช่น ขอบเขตทับคันนาข้างเคียง กรุณาขยับหมุด #1 ใหม่..."
+                        className="w-full rounded border border-rose-300 dark:border-rose-700 bg-white dark:bg-stone-900 px-2.5 py-1.5 text-xs text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-1 focus:ring-rose-500"
+                      />
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRejectingPlotId(null);
+                            setRejectPlotComment('');
+                          }}
+                          className="rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 px-2.5 py-1 text-[11px] font-semibold text-stone-700 dark:text-stone-300 hover:bg-stone-100"
+                        >
+                          ยกเลิก
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleApprovePlot(plot.id, 'REJECTED', rejectPlotComment);
+                            setRejectingPlotId(null);
+                            setRejectPlotComment('');
+                          }}
+                          className="rounded bg-rose-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-rose-800"
+                        >
+                          ยืนยันไม่อนุมัติและส่งคอมเมนต์
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1258,6 +1341,16 @@ export default function HomeVillageGisPage() {
                           {selectedPlot.rai} ไร่ {selectedPlot.ngan} งาน {selectedPlot.wah} ตร.ว.
                         </span>
                       </div>
+                      {selectedPlot.approvalStatus === 'REJECTED' && (
+                        <div className="mt-2 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 px-2.5 py-2 text-[11px] text-rose-900 dark:text-rose-200 space-y-0.5">
+                          <div className="font-bold">
+                            ไม่ผ่านการอนุมัติ{selectedPlot.approvedBy ? ` (ผู้ตรวจ: ${selectedPlot.approvedBy})` : ''}
+                          </div>
+                          <div>
+                            คอมเมนต์: {selectedPlot.pendingEditReason || 'กรุณาตรวจสอบขอบเขต/ขนาดแปลงอีกครั้ง'}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {mapMode === 'MEASURE_PLOT' ? (
@@ -1452,6 +1545,16 @@ export default function HomeVillageGisPage() {
                         <div className="text-[10px] text-stone-500">
                           พิกัด: {selectedPlotCenter.lat.toFixed(5)}, {selectedPlotCenter.lng.toFixed(5)}
                         </div>
+                        {selectedPlot.approvalStatus === 'REJECTED' && (
+                          <div className="mt-2 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 px-2.5 py-2 text-[11px] text-rose-900 dark:text-rose-200 space-y-0.5">
+                            <div className="font-bold">
+                              ไม่ผ่านการอนุมัติ{selectedPlot.approvedBy ? ` (ผู้ตรวจ: ${selectedPlot.approvedBy})` : ''}
+                            </div>
+                            <div>
+                              คอมเมนต์: {selectedPlot.pendingEditReason || 'กรุณาตรวจสอบขอบเขต/ขนาดแปลงอีกครั้ง'}
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       {mapMode === 'MEASURE_PLOT' ? (
@@ -2000,6 +2103,16 @@ export default function HomeVillageGisPage() {
                     <span>นำทาง GPS</span>
                   </a>
                 </div>
+                {selectedPlot.approvalStatus === 'REJECTED' && (
+                  <div className="rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 px-2.5 py-2 text-[11px] text-rose-900 dark:text-rose-200 space-y-0.5">
+                    <div className="font-bold">
+                      ไม่ผ่านการอนุมัติ{selectedPlot.approvedBy ? ` (ผู้ตรวจ: ${selectedPlot.approvedBy})` : ''}
+                    </div>
+                    <div>
+                      คอมเมนต์: {selectedPlot.pendingEditReason || 'กรุณาตรวจสอบขอบเขต/ขนาดแปลงอีกครั้ง'}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : mapMode === 'PIN_SERVICE' ? (
               <div className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-4">
@@ -2268,6 +2381,16 @@ export default function HomeVillageGisPage() {
                       พิกัด GPS: {selectedPlotCenter.lat.toFixed(5)}, {selectedPlotCenter.lng.toFixed(5)}
                     </div>
                   </div>
+                  {selectedPlot.approvalStatus === 'REJECTED' && (
+                    <div className="rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 px-2.5 py-2 text-[11px] text-rose-900 dark:text-rose-200 space-y-0.5">
+                      <div className="font-bold">
+                        ไม่ผ่านการอนุมัติ{selectedPlot.approvedBy ? ` (ผู้ตรวจ: ${selectedPlot.approvedBy})` : ''}
+                      </div>
+                      <div>
+                        คอมเมนต์: {selectedPlot.pendingEditReason || 'กรุณาตรวจสอบขอบเขต/ขนาดแปลงอีกครั้ง'}
+                      </div>
+                    </div>
+                  )}
                   {selectedPlotAlerts.length > 0 && (
                     <div className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-2 text-[11px] text-rose-900 space-y-1">
                       <div className="flex items-center gap-1.5 font-bold">

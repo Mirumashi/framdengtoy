@@ -291,7 +291,7 @@ interface ThungLomContextValue {
   plotEditHistoryByPlotId: Record<string, PlotEditHistoryEntry[]>;
   loadPlotEditHistory: (plotId: string) => Promise<void>;
   handleRollbackPlot: (plotId: string, historyId: string) => Promise<boolean>;
-  handleApprovePlot: (plotId: string, decision: PinApprovalStatus) => void;
+  handleApprovePlot: (plotId: string, decision: PinApprovalStatus, comment?: string) => void;
   handleChangePlotVisibility: (mode: AnyHistoryVisibilityMode, plotId?: string) => Promise<void>;
   handleSetPlotArchived: (plotId: string, archived: boolean, plotHint?: FarmPlot) => Promise<FarmPlot | undefined>;
   handleDeletePlot: (plotId: string) => Promise<boolean>;
@@ -1319,18 +1319,22 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     setStatusBanner(`เปลี่ยนสีสัญลักษณ์ของแปลง "${selectedPlot.name}" แล้ว (ส่งรอตรวจสอบอนุมัติ)`);
   };
 
-  const handleApprovePlot = (plotId: string, decision: PinApprovalStatus) => {
+  const handleApprovePlot = (plotId: string, decision: PinApprovalStatus, comment?: string) => {
     if (!canApproveServicePins(activeActor)) {
       setStatusBanner('เฉพาะสมาชิกกลุ่ม ประธาน รองประธาน และแอดมินเท่านั้นที่อนุมัติข้อมูลแปลงนาได้');
       return;
     }
     const actorDisplay = activeActor.name.split(' (')[0];
     const today = new Date().toISOString().slice(0, 10);
+    const trimmedComment = comment?.trim();
     const meta: PlotApprovalMeta = {
       approvalStatus: decision,
       approvedBy: decision === 'PENDING' ? null : actorDisplay,
       approvedAt: decision === 'PENDING' ? null : today,
-      pendingEditReason: undefined,
+      pendingEditReason:
+        decision === 'REJECTED'
+          ? trimmedComment || 'ไม่ผ่านการอนุมัติ กรุณาตรวจสอบขอบเขต/ขนาดแปลงอีกครั้ง'
+          : undefined,
     };
     savePlotApprovalOverride(plotId, meta);
     const target = plots.find((p) => p.id === plotId);
@@ -1338,7 +1342,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     setStatusBanner(
       decision === 'APPROVED'
         ? `อนุมัติข้อมูลแปลง "${target?.name ?? plotId}" เรียบร้อยแล้ว`
-        : `บันทึกสถานะไม่ผ่านการอนุมัติสำหรับแปลง "${target?.name ?? plotId}" แล้ว`
+        : `ไม่อนุมัติแปลง "${target?.name ?? plotId}" และส่งคอมเมนต์กลับ: ${meta.pendingEditReason}`
     );
   };
 
