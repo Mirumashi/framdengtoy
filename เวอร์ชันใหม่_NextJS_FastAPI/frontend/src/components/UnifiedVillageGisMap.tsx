@@ -1982,19 +1982,6 @@ export default function UnifiedVillageGisMap({
                               <div className="flex flex-wrap items-center gap-1">
                                 <button
                                   type="button"
-                                  onClick={() => setIsFreehandDraw((p) => !p)}
-                                  title="กดเปิดแล้วลากเมาส์หรือนิ้ววนรอบแปลงนาเป็นเส้นต่อเนื่อง (ปล่อยเมาส์เพื่อขยับหมุดได้ทันที)"
-                                  className={`inline-flex min-h-[30px] items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors ${
-                                    isFreehandDraw
-                                      ? 'border-[var(--accent-paddy)] bg-[var(--accent-paddy)] text-white'
-                                      : 'border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-primary)] hover:bg-[var(--surface-hover)]'
-                                  }`}
-                                >
-                                  <PenTool className="h-3 w-3" />
-                                  <span>{isFreehandDraw ? 'วาดเส้นอิสระ (กำลังเปิด)' : 'วาดเส้นอิสระ'}</span>
-                                </button>
-                                <button
-                                  type="button"
                                   disabled={draftPlotPoints.length === 0}
                                   onClick={() => setDraftPlotPoints((prev) => prev.slice(0, -1))}
                                   className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
