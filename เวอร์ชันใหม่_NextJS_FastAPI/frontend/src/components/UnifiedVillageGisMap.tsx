@@ -2,6 +2,11 @@
 
 import { Input } from './ui/form-controls';
 import {
+  formatCompactThaiArea,
+  formatDynamicThaiArea,
+  findOverlappingPlot,
+} from '../utils/plotGeometry';
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -106,7 +111,7 @@ interface UnifiedVillageGisMapProps {
     plotName: string,
     riceVariety: string,
     points: LatLngTuple[]
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   fullscreenSidePanel?: React.ReactNode;
   mapFloatingPanels?: {
     tools: React.ReactNode;
@@ -209,18 +214,71 @@ export default function UnifiedVillageGisMap({
   const [isDrawBarFolded, setIsDrawBarFolded] = useState<boolean>(false);
   const [isDrawFormOpen, setIsDrawFormOpen] = useState<boolean>(false);
   const [isMapPinsLocked, setIsMapPinsLocked] = useState<boolean>(false);
+  const [isServicePinsCollapsed, setIsServicePinsCollapsed] = useState<boolean>(false);
   const [isMoveWholePlot, setIsMoveWholePlot] = useState<boolean>(false);
   const [isFreehandDraw, setIsFreehandDraw] = useState<boolean>(false);
   const isFreehandDrawingRef = useRef<boolean>(false);
   const [draftPlotPoints, setDraftPlotPoints] = useState<LatLngTuple[]>([]);
+  const [draftUndoStack, setDraftUndoStack] = useState<LatLngTuple[][]>([]);
+  const [draftRedoStack, setDraftRedoStack] = useState<LatLngTuple[][]>([]);
   const [draftPlotName, setDraftPlotName] = useState<string>('');
   const [draftVariety, setDraftVariety] = useState<string>('KDML105');
+  const [isCrosshairPinMoveMode, setIsCrosshairPinMoveMode] = useState<boolean>(false);
+  const [pickedCrosshairVertexIdx, setPickedCrosshairVertexIdx] = useState<number | null>(null);
+  const [crosshairLiveLatLng, setCrosshairLiveLatLng] = useState<LatLngTuple | null>(null);
+  const [crosshairHint, setCrosshairHint] = useState<string | null>(null);
+
+  const commitDraftPlotPoints = (
+    updater: LatLngTuple[] | ((prev: LatLngTuple[]) => LatLngTuple[])
+  ) => {
+    setDraftPlotPoints((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      setDraftUndoStack((u) => [...u, prev.map((pt) => [pt[0], pt[1]] as LatLngTuple)]);
+      setDraftRedoStack([]);
+      return next;
+    });
+  };
+
+  const handleUndoDraft = () => {
+    setDraftUndoStack((u) => {
+      if (u.length === 0) {
+        setDraftPlotPoints((prev) => {
+          if (prev.length === 0) return prev;
+          setDraftRedoStack((r) => [...r, prev.map((pt) => [pt[0], pt[1]] as LatLngTuple)]);
+          return prev.slice(0, -1);
+        });
+        return u;
+      }
+      const prevSnap = u[u.length - 1];
+      setDraftPlotPoints((curr) => {
+        setDraftRedoStack((r) => [...r, curr.map((pt) => [pt[0], pt[1]] as LatLngTuple)]);
+        return prevSnap;
+      });
+      return u.slice(0, -1);
+    });
+  };
+
+  const handleRedoDraft = () => {
+    setDraftRedoStack((r) => {
+      if (r.length === 0) return r;
+      const nextSnap = r[r.length - 1];
+      setDraftPlotPoints((curr) => {
+        setDraftUndoStack((u) => [...u, curr.map((pt) => [pt[0], pt[1]] as LatLngTuple)]);
+        return nextSnap;
+      });
+      return r.slice(0, -1);
+    });
+  };
 
   const prefersReducedMotion = useReducedMotion();
   const inspectorDragControls = useDragControls();
   const drawBarDragControls = useDragControls();
 
   const draftArea = useMemo(() => calculatePolygonAreaThai(draftPlotPoints), [draftPlotPoints]);
+  const draftOverlapPlot = useMemo(
+    () => (isDrawNewPlotMode && draftPlotPoints.length >= 3 ? findOverlappingPlot(draftPlotPoints, plots) : null),
+    [isDrawNewPlotMode, draftPlotPoints, plots]
+  );
   const liveMeasuredArea = useMemo(
     () => calculatePolygonAreaThai(selectedPlot.points),
     [selectedPlot.points]
@@ -252,13 +310,23 @@ export default function UnifiedVillageGisMap({
     return () => window.clearTimeout(t);
   }, [isFullscreen]);
 
-  // ปิดโหมดวาดแปลงใหม่อัตโนมัติเมื่อสลับกลับไปโหมดปักหมุดบริการ
+  // ปิดโหมดวาดแปลงใหม่/ย้ายหมุดตามเป้าอัตโนมัติเมื่อสลับออกจาก MEASURE_PLOT
   useEffect(() => {
-    if (mode !== 'MEASURE_PLOT' && isDrawNewPlotMode) {
-      setIsDrawNewPlotMode(false);
-      setDraftPlotPoints([]);
+    if (mode !== 'MEASURE_PLOT') {
+      if (isDrawNewPlotMode) {
+        setIsDrawNewPlotMode(false);
+        setDraftPlotPoints([]);
+        setDraftUndoStack([]);
+        setDraftRedoStack([]);
+      }
+      if (isCrosshairPinMoveMode) {
+        setIsCrosshairPinMoveMode(false);
+        setPickedCrosshairVertexIdx(null);
+        setCrosshairLiveLatLng(null);
+        setCrosshairHint(null);
+      }
     }
-  }, [mode, isDrawNewPlotMode]);
+  }, [mode, isDrawNewPlotMode, isCrosshairPinMoveMode]);
 
   const visiblePlots = useMemo(() => {
     if (plotViewMode === 'MY') {
@@ -284,6 +352,8 @@ export default function UnifiedVillageGisMap({
     isDrawNewPlotMode,
     isMapPinsLocked,
     isFreehandDraw,
+    isCrosshairPinMoveMode,
+    pickedCrosshairVertexIdx,
     hasEditPermission,
     isFrameLocked,
     selectedPlotId: selectedPlot.id,
@@ -313,6 +383,8 @@ export default function UnifiedVillageGisMap({
       isDrawNewPlotMode,
       isMapPinsLocked,
       isFreehandDraw,
+      isCrosshairPinMoveMode,
+      pickedCrosshairVertexIdx,
       hasEditPermission,
       isFrameLocked,
       selectedPlotId: selectedPlot.id,
@@ -340,6 +412,8 @@ export default function UnifiedVillageGisMap({
     isDrawNewPlotMode,
     isMapPinsLocked,
     isFreehandDraw,
+    isCrosshairPinMoveMode,
+    pickedCrosshairVertexIdx,
     hasEditPermission,
     isFrameLocked,
     selectedPlot.id,
@@ -386,7 +460,7 @@ export default function UnifiedVillageGisMap({
       if (key === 'z' && !e.shiftKey) {
         if (st.isDrawNewPlotMode) {
           e.preventDefault();
-          setDraftPlotPoints((prev) => prev.slice(0, -1));
+          handleUndoDraft();
           return;
         }
         if (st.mode === 'MEASURE_PLOT' && st.hasEditPermission && st.onUndoPin) {
@@ -394,6 +468,11 @@ export default function UnifiedVillageGisMap({
           st.onUndoPin();
         }
       } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        if (st.isDrawNewPlotMode) {
+          e.preventDefault();
+          handleRedoDraft();
+          return;
+        }
         if (st.mode === 'MEASURE_PLOT' && st.hasEditPermission && st.onRedoPin) {
           e.preventDefault();
           st.onRedoPin();
@@ -488,15 +567,48 @@ export default function UnifiedVillageGisMap({
         return;
       }
 
+      if (st.isCrosshairPinMoveMode) {
+        const c = map.getCenter();
+        const targetPt: LatLngTuple = [Number(c.lat.toFixed(6)), Number(c.lng.toFixed(6))];
+        if (st.pickedCrosshairVertexIdx !== null) {
+          const pickedIdx = st.pickedCrosshairVertexIdx;
+          if (st.isDrawNewPlotMode) {
+            commitDraftPlotPoints((prev) =>
+              prev.map((item, i) => (i === pickedIdx ? targetPt : item))
+            );
+            setPickedCrosshairVertexIdx(null);
+            setCrosshairLiveLatLng(null);
+            setCrosshairHint(`วางหมุด #${pickedIdx + 1} เรียบร้อยแล้ว — เลือกหมุดอื่นหรือกดเสร็จสิ้น`);
+          } else if (st.hasEditPermission && !st.isMapPinsLocked) {
+            st.onMoveVertex(pickedIdx, targetPt);
+            setPickedCrosshairVertexIdx(null);
+            setCrosshairLiveLatLng(null);
+            setCrosshairHint(`วางหมุด #${pickedIdx + 1} เรียบร้อยแล้ว — เลือกหมุดอื่นหรือกดเสร็จสิ้น`);
+          }
+        } else {
+          setCrosshairHint('เลื่อนเป้าตรงกลางไปที่ตัวหมุดแล้วคลิกที่หมุดเพื่อจับย้าย');
+        }
+        return;
+      }
+
       if (st.isDrawNewPlotMode) {
         if (!st.isFreehandDraw) {
-          setDraftPlotPoints((prev) => [...prev, [lat, lng]]);
+          commitDraftPlotPoints((prev) => [...prev, [lat, lng]]);
         }
         return;
       }
 
       if (st.hasEditPermission && !st.isMapPinsLocked) {
         st.onAddVertexAtLatLng([lat, lng]);
+      }
+    });
+
+    map.on('move', () => {
+      if (!isAlive) return;
+      const st = stateRef.current;
+      if (st.mode === 'MEASURE_PLOT' && st.isCrosshairPinMoveMode && st.pickedCrosshairVertexIdx !== null) {
+        const c = map.getCenter();
+        setCrosshairLiveLatLng([Number(c.lat.toFixed(6)), Number(c.lng.toFixed(6))]);
       }
     });
 
@@ -692,7 +804,7 @@ export default function UnifiedVillageGisMap({
               ? 'จ.แพร่'
               : 'พื้นที่ใกล้เคียง'
             : isThungLomArea
-              ? 'อ.ร้องกวาง จ.แพร่'
+              ? 'อ.เมืองแพร่ จ.แพร่'
               : 'เขตชุมชน';
         const areaTitle = g.labelHint || defaultLabel;
         const summaryParts: string[] = [];
@@ -857,7 +969,7 @@ export default function UnifiedVillageGisMap({
           };border:1.5px solid ${
             hasActiveAlert ? '#ef4444' : plot.color || '#1b5e20'
           };border-radius:999px;padding:1px 7px;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,0.28);">
-            ${hasActiveAlert ? '🔴 ' : ''}${shortName} • ${plot.rai} ไร่
+            ${hasActiveAlert ? '🔴 ' : ''}${shortName} • ${formatCompactThaiArea(plot.rai, plot.ngan, plot.wah)}
           </div>
           ${liveLabelHtml}
         </div>`,
@@ -1000,7 +1112,7 @@ export default function UnifiedVillageGisMap({
         getCachedServicePhotoSvg(meta.color, '#1c241e', meta.label, pin.name, pin.priceRate);
 
       const canEditPin = canEditServicePin(activeActor, pin);
-      const isZoomedInCard = currentZoom >= 17 && !isMovingThisPin;
+      const isZoomedInCard = currentZoom >= 17 && !isMovingThisPin && !isServicePinsCollapsed;
 
       // เมื่อซูมใกล้ (>= 17) แสดงการ์ดรูปภาพ + ชื่อ + ราคาบนแผนที่ทันที; ถ้าซูมไกลแสดงจุดวงกลม
       const size = isMovingThisPin ? 44 : isSelected ? 40 : 34;
@@ -1207,7 +1319,7 @@ export default function UnifiedVillageGisMap({
       });
       marker.addTo(layer);
     });
-  }, [visibleServicePins, selectedPinId, movingPinId, canApprovePins, activeActor, currentZoom, mode]);
+  }, [visibleServicePins, selectedPinId, movingPinId, canApprovePins, activeActor, currentZoom, mode, isServicePinsCollapsed]);
 
   // 5. หมุดแก้ไขขอบเขตแปลงนา (โหมด MEASURE_PLOT) หรือ "จุดวงๆ ก่อนปักหมุดบริการ" (โหมด PIN_SERVICE)
   useEffect(() => {
@@ -1263,6 +1375,32 @@ export default function UnifiedVillageGisMap({
     if (isDrawNewPlotMode) return;
 
     const pts = selectedPlot.points;
+    const effectivePts =
+      isCrosshairPinMoveMode &&
+      pickedCrosshairVertexIdx !== null &&
+      crosshairLiveLatLng !== null
+        ? pts.map<LatLngTuple>((pt, idx) =>
+            idx === pickedCrosshairVertexIdx ? crosshairLiveLatLng : pt
+          )
+        : pts;
+
+    if (
+      isCrosshairPinMoveMode &&
+      pickedCrosshairVertexIdx !== null &&
+      crosshairLiveLatLng !== null &&
+      effectivePts.length >= 3
+    ) {
+      const previewOverlap = findOverlappingPlot(effectivePts, plots, selectedPlot.id);
+      L.polygon(effectivePts as L.LatLngExpression[], {
+        color: previewOverlap ? '#ef4444' : '#facc15',
+        weight: 3,
+        dashArray: '6 4',
+        fillColor: previewOverlap ? '#ef4444' : '#fde047',
+        fillOpacity: 0.22,
+        interactive: false,
+      }).addTo(layer);
+    }
+
     if (isMoveWholePlot && hasEditPermission && !isMapPinsLocked && pts.length >= 3) {
       const bounds = L.latLngBounds(pts as L.LatLngExpression[]);
       const center = bounds.getCenter();
@@ -1283,29 +1421,81 @@ export default function UnifiedVillageGisMap({
       });
       moveMarker.addTo(layer);
     }
-    const canDragVertices = hasEditPermission && !isMapPinsLocked;
-    pts.forEach((pt, idx) => {
-      const pinBg = canDragVertices
-        ? '#1b5e20'
-        : hasEditPermission && isMapPinsLocked
-          ? '#b45309'
-          : '#4a554c';
-      const pinCursor = canDragVertices
-        ? 'grab'
-        : hasEditPermission && isMapPinsLocked
-          ? 'not-allowed'
-          : 'default';
+    const canDragVertices = hasEditPermission && !isMapPinsLocked && !isCrosshairPinMoveMode;
+    effectivePts.forEach((pt, idx) => {
+      const isPickedForCrosshair =
+        isCrosshairPinMoveMode && pickedCrosshairVertexIdx === idx;
+      const pinBg = isPickedForCrosshair
+        ? '#f59e0b'
+        : isCrosshairPinMoveMode && hasEditPermission && !isMapPinsLocked
+          ? '#0284c7'
+          : canDragVertices
+            ? '#1b5e20'
+            : hasEditPermission && isMapPinsLocked
+              ? '#b45309'
+              : '#4a554c';
+      const pinCursor = isCrosshairPinMoveMode
+        ? 'pointer'
+        : canDragVertices
+          ? 'grab'
+          : hasEditPermission && isMapPinsLocked
+            ? 'not-allowed'
+            : 'default';
+      const pinRing = isPickedForCrosshair
+        ? 'box-shadow:0 0 0 4px rgba(250,204,21,0.55),0 2px 8px rgba(0,0,0,0.55);'
+        : 'box-shadow:0 2px 6px rgba(0,0,0,0.45);';
       const pinIcon = L.divIcon({
         className: 'thunglom-vertex-pin',
-        html: `<div style="width:24px;height:24px;border-radius:999px;background:${pinBg};color:#ffffff;border:2.5px solid #ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.45);cursor:${pinCursor};">${idx + 1}</div>`,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12],
+        html: `<div style="width:${isPickedForCrosshair ? 28 : 24}px;height:${isPickedForCrosshair ? 28 : 24}px;border-radius:999px;background:${pinBg};color:#ffffff;border:2.5px solid #ffffff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;${pinRing}cursor:${pinCursor};">${idx + 1}</div>`,
+        iconSize: [isPickedForCrosshair ? 28 : 24, isPickedForCrosshair ? 28 : 24],
+        iconAnchor: [isPickedForCrosshair ? 14 : 12, isPickedForCrosshair ? 14 : 12],
       });
 
       const marker = L.marker(pt as L.LatLngExpression, {
         icon: pinIcon,
         draggable: canDragVertices,
+        zIndexOffset: isPickedForCrosshair ? 1000 : 0,
       });
+
+      if (isCrosshairPinMoveMode && hasEditPermission && !isMapPinsLocked) {
+        marker.on('click', (ev) => {
+          L.DomEvent.stopPropagation(ev);
+          const map = mapRef.current;
+          if (!map) return;
+          if (pickedCrosshairVertexIdx === null) {
+            const c = map.getCenter();
+            const centerPx = map.latLngToContainerPoint(c);
+            const pinPx = map.latLngToContainerPoint(pt as L.LatLngExpression);
+            const distPx = centerPx.distanceTo(pinPx);
+            if (distPx <= 52) {
+              setPickedCrosshairVertexIdx(idx);
+              setCrosshairLiveLatLng([
+                Number(c.lat.toFixed(6)),
+                Number(c.lng.toFixed(6)),
+              ]);
+              setCrosshairHint(
+                `จับหมุด #${idx + 1} แล้ว — เลื่อนแผนที่ให้เป้าไปยังจุดใหม่แล้วคลิกหรือกด "วางหมุด"`
+              );
+            } else {
+              map.panTo(pt as L.LatLngExpression, { animate: true });
+              setCrosshairHint(
+                `เลื่อนเป้าไปที่หมุด #${idx + 1} แล้ว — คลิกที่หมุด #${idx + 1} อีกครั้งเพื่อดึงย้ายตามเป้า`
+              );
+            }
+          } else {
+            const c = map.getCenter();
+            const targetPt: LatLngTuple = [
+              Number(c.lat.toFixed(6)),
+              Number(c.lng.toFixed(6)),
+            ];
+            const pickedIdx = pickedCrosshairVertexIdx;
+            stateRef.current.onMoveVertex(pickedIdx, targetPt);
+            setPickedCrosshairVertexIdx(null);
+            setCrosshairLiveLatLng(null);
+            setCrosshairHint(`วางหมุด #${pickedIdx + 1} เรียบร้อยแล้ว — เลือกหมุดอื่นหรือกดเสร็จสิ้น`);
+          }
+        });
+      }
 
       if (canDragVertices) {
         marker.on('dragend', () => {
@@ -1373,6 +1563,11 @@ export default function UnifiedVillageGisMap({
     isMapPinsLocked,
     isFrameLocked,
     isDrawNewPlotMode,
+    isMoveWholePlot,
+    isCrosshairPinMoveMode,
+    pickedCrosshairVertexIdx,
+    crosshairLiveLatLng,
+    plots,
   ]);
 
   // 5b. โหมด "ลากตามลูกศร" (Freehand Drag-Draw) เมื่อเปิดวาดแปลงใหม่
@@ -1456,41 +1651,115 @@ export default function UnifiedVillageGisMap({
     layer.clearLayers();
     if (!isDrawNewPlotMode || draftPlotPoints.length === 0) return;
 
-    if (draftPlotPoints.length >= 3) {
-      L.polygon(draftPlotPoints as L.LatLngExpression[], {
-        color: '#f59e0b',
+    const effectiveDraftPts =
+      isCrosshairPinMoveMode &&
+      pickedCrosshairVertexIdx !== null &&
+      crosshairLiveLatLng !== null
+        ? draftPlotPoints.map<LatLngTuple>((pt, idx) =>
+            idx === pickedCrosshairVertexIdx ? crosshairLiveLatLng : pt
+          )
+        : draftPlotPoints;
+
+    const liveDraftOverlap =
+      effectiveDraftPts.length >= 3 ? findOverlappingPlot(effectiveDraftPts, plots) : null;
+
+    if (effectiveDraftPts.length >= 3) {
+      L.polygon(effectiveDraftPts as L.LatLngExpression[], {
+        color: liveDraftOverlap ? '#ef4444' : '#f59e0b',
         weight: 3,
         dashArray: '6 4',
-        fillColor: '#22c55e',
-        fillOpacity: 0.34,
+        fillColor: liveDraftOverlap ? '#ef4444' : '#22c55e',
+        fillOpacity: liveDraftOverlap ? 0.28 : 0.34,
       }).addTo(layer);
-    } else if (draftPlotPoints.length === 2) {
-      L.polyline(draftPlotPoints as L.LatLngExpression[], {
+    } else if (effectiveDraftPts.length === 2) {
+      L.polyline(effectiveDraftPts as L.LatLngExpression[], {
         color: '#f59e0b',
         weight: 3,
         dashArray: '6 4',
       }).addTo(layer);
     }
 
-    draftPlotPoints.forEach((pt, idx) => {
+    effectiveDraftPts.forEach((pt, idx) => {
+      const isPickedForCrosshair =
+        isCrosshairPinMoveMode && pickedCrosshairVertexIdx === idx;
+      const bg = isPickedForCrosshair
+        ? '#f59e0b'
+        : isCrosshairPinMoveMode
+          ? '#0284c7'
+          : '#d97706';
+      const ring = isPickedForCrosshair
+        ? 'box-shadow:0 0 0 4px rgba(250,204,21,0.55),0 2px 8px rgba(0,0,0,0.55);'
+        : 'box-shadow:0 2px 6px rgba(0,0,0,0.45);';
       const icon = L.divIcon({
         className: 'thunglom-draft-pin',
-        html: `<div style="width:24px;height:24px;border-radius:999px;background:#d97706;color:#fff;border:2px solid #fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.45);cursor:grab;">${idx + 1}</div>`,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12],
+        html: `<div style="width:${isPickedForCrosshair ? 28 : 24}px;height:${isPickedForCrosshair ? 28 : 24}px;border-radius:999px;background:${bg};color:#fff;border:2px solid #fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;${ring}cursor:${isCrosshairPinMoveMode ? 'pointer' : 'grab'};">${idx + 1}</div>`,
+        iconSize: [isPickedForCrosshair ? 28 : 24, isPickedForCrosshair ? 28 : 24],
+        iconAnchor: [isPickedForCrosshair ? 14 : 12, isPickedForCrosshair ? 14 : 12],
       });
-      const marker = L.marker(pt as L.LatLngExpression, { icon, draggable: true });
-      marker.on('dragend', () => {
-        const pos = marker.getLatLng();
-        setDraftPlotPoints((prev) =>
-          prev.map((item, i) =>
-            i === idx ? [Number(pos.lat.toFixed(6)), Number(pos.lng.toFixed(6))] : item
-          )
-        );
+      const marker = L.marker(pt as L.LatLngExpression, {
+        icon,
+        draggable: !isCrosshairPinMoveMode,
+        zIndexOffset: isPickedForCrosshair ? 1000 : 0,
       });
+      if (isCrosshairPinMoveMode) {
+        marker.on('click', (ev) => {
+          L.DomEvent.stopPropagation(ev);
+          const map = mapRef.current;
+          if (!map) return;
+          if (pickedCrosshairVertexIdx === null) {
+            const c = map.getCenter();
+            const centerPx = map.latLngToContainerPoint(c);
+            const pinPx = map.latLngToContainerPoint(pt as L.LatLngExpression);
+            if (centerPx.distanceTo(pinPx) <= 52) {
+              setPickedCrosshairVertexIdx(idx);
+              setCrosshairLiveLatLng([
+                Number(c.lat.toFixed(6)),
+                Number(c.lng.toFixed(6)),
+              ]);
+              setCrosshairHint(
+                `จับหมุด #${idx + 1} แล้ว — เลื่อนแผนที่ให้เป้าไปยังจุดใหม่แล้วคลิกหรือกด "วางหมุด"`
+              );
+            } else {
+              map.panTo(pt as L.LatLngExpression, { animate: true });
+              setCrosshairHint(
+                `เลื่อนเป้าไปที่หมุด #${idx + 1} แล้ว — คลิกที่หมุด #${idx + 1} อีกครั้งเพื่อดึงย้ายตามเป้า`
+              );
+            }
+          } else {
+            const c = map.getCenter();
+            const targetPt: LatLngTuple = [
+              Number(c.lat.toFixed(6)),
+              Number(c.lng.toFixed(6)),
+            ];
+            const pickedIdx = pickedCrosshairVertexIdx;
+            commitDraftPlotPoints((prev) =>
+              prev.map((item, i) => (i === pickedIdx ? targetPt : item))
+            );
+            setPickedCrosshairVertexIdx(null);
+            setCrosshairLiveLatLng(null);
+            setCrosshairHint(`วางหมุด #${pickedIdx + 1} เรียบร้อยแล้ว — เลือกหมุดอื่นหรือกดเสร็จสิ้น`);
+          }
+        });
+      } else {
+        marker.on('dragend', () => {
+          const pos = marker.getLatLng();
+          commitDraftPlotPoints((prev) =>
+            prev.map((item, i) =>
+              i === idx ? [Number(pos.lat.toFixed(6)), Number(pos.lng.toFixed(6))] : item
+            )
+          );
+        });
+      }
       marker.addTo(layer);
     });
-  }, [isDrawNewPlotMode, draftPlotPoints]);
+  }, [
+    isDrawNewPlotMode,
+    draftPlotPoints,
+    isCrosshairPinMoveMode,
+    pickedCrosshairVertexIdx,
+    crosshairLiveLatLng,
+    plots,
+  ]);
 
   const handleFitAll = () => {
     const map = mapRef.current;
@@ -1554,10 +1823,17 @@ export default function UnifiedVillageGisMap({
 
   const handleSaveDraftPlot = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (draftPlotPoints.length < 3 || !draftPlotName.trim()) return;
-    await onCreateNewPlotWithPoints(draftPlotName, draftVariety, draftPlotPoints);
-    setIsDrawNewPlotMode(false);
-    setDraftPlotPoints([]);
+    if (draftPlotPoints.length < 3 || !draftPlotName.trim() || draftOverlapPlot) return;
+    const ok = await onCreateNewPlotWithPoints(draftPlotName, draftVariety, draftPlotPoints);
+    if (ok) {
+      setIsDrawNewPlotMode(false);
+      setDraftPlotPoints([]);
+      setDraftUndoStack([]);
+      setDraftRedoStack([]);
+      setIsCrosshairPinMoveMode(false);
+      setPickedCrosshairVertexIdx(null);
+      setCrosshairLiveLatLng(null);
+    }
   };
 
   return (
@@ -1568,6 +1844,28 @@ export default function UnifiedVillageGisMap({
           : 'scroll-mt-16 space-y-3'
       }
     >
+      {mode === 'MEASURE_PLOT' && isCrosshairPinMoveMode && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/60 bg-amber-50 dark:bg-amber-950/50 px-3 py-2 text-xs text-amber-950 dark:text-amber-100">
+          <span className="font-bold">
+            {crosshairHint ??
+              (pickedCrosshairVertexIdx !== null
+                ? `กำลังย้ายหมุด #${pickedCrosshairVertexIdx + 1} ตามเป้า — เลื่อนแผนที่แล้วคลิกหรือกด "วางหมุด"`
+                : 'โหมดย้ายหมุด: เลื่อนเป้ากากบาทตรงกลางไปที่ตัวหมุด แล้วคลิกหมุดเพื่อจับย้ายตามเป้า')}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setIsCrosshairPinMoveMode(false);
+              setPickedCrosshairVertexIdx(null);
+              setCrosshairLiveLatLng(null);
+              setCrosshairHint(null);
+            }}
+            className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+          >
+            เสร็จสิ้นย้ายหมุด
+          </button>
+        </div>
+      )}
       {movingPinId && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-xs text-sky-950">
           <span className="font-bold">
@@ -1976,23 +2274,41 @@ export default function UnifiedVillageGisMap({
                               </div>
                               {draftPlotPoints.length >= 3 && (
                                 <div className="rounded-md bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                                  พื้นที่คำนวณได้: {draftArea.rai} ไร่ {draftArea.ngan} งาน {draftArea.wah} ตร.ว.
+                                  พื้นที่คำนวณได้: {formatDynamicThaiArea(draftArea.rai, draftArea.ngan, draftArea.wah)}
+                                </div>
+                              )}
+                              {draftOverlapPlot && (
+                                <div className="rounded-md border border-rose-500/40 bg-rose-500/15 px-2 py-1.5 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                                  ⚠️ ขอบเขตทับซ้อนกับแปลง &ldquo;{draftOverlapPlot.name}&rdquo; — กรุณาปรับจุดไม่ให้ทับกันก่อนบันทึก
                                 </div>
                               )}
                               <div className="flex flex-wrap items-center gap-1">
                                 <button
                                   type="button"
-                                  disabled={draftPlotPoints.length === 0}
-                                  onClick={() => setDraftPlotPoints((prev) => prev.slice(0, -1))}
+                                  disabled={draftPlotPoints.length === 0 && draftUndoStack.length === 0}
+                                  onClick={handleUndoDraft}
                                   className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
-                                  <RotateCcw className="h-3 w-3" />
-                                  <span>ย้อน 1 จุด</span>
+                                  <Undo2 className="h-3 w-3" />
+                                  <span>ย้อนหลัง</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={draftRedoStack.length === 0}
+                                  onClick={handleRedoDraft}
+                                  className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <Redo2 className="h-3 w-3" />
+                                  <span>ย้อนหน้า</span>
                                 </button>
                                 <button
                                   type="button"
                                   disabled={draftPlotPoints.length === 0}
-                                  onClick={() => setDraftPlotPoints([])}
+                                  onClick={() => {
+                                    setDraftPlotPoints([]);
+                                    setDraftUndoStack([]);
+                                    setDraftRedoStack([]);
+                                  }}
                                   className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                   <Trash2 className="h-3 w-3" />
@@ -2023,7 +2339,7 @@ export default function UnifiedVillageGisMap({
                                   </select>
                                   <button
                                     type="submit"
-                                    disabled={draftPlotPoints.length < 3 || !draftPlotName.trim()}
+                                    disabled={draftPlotPoints.length < 3 || !draftPlotName.trim() || Boolean(draftOverlapPlot)}
                                     className="inline-flex w-full items-center justify-center gap-1 rounded-md bg-[var(--accent-paddy)] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[var(--accent-paddy-hover)] disabled:opacity-40 disabled:cursor-not-allowed"
                                   >
                                     <Check className="h-3.5 w-3.5" />
@@ -2129,7 +2445,10 @@ export default function UnifiedVillageGisMap({
                   onClick={() => {
                     setIsDrawNewPlotMode(true);
                     setDraftPlotPoints([]);
+                    setDraftUndoStack([]);
+                    setDraftRedoStack([]);
                     setDraftPlotName(`แปลงนาใหม่ของ ${activeActor.name.split(' (')[0]}`);
+                    setIsFullscreen(true);
                     setIsFloatingMinimized(false);
                     setActiveFloatingTab('tools');
                   }}
@@ -2169,7 +2488,7 @@ export default function UnifiedVillageGisMap({
                       Number(c.lng.toFixed(6)),
                     ];
                     if (isDrawNewPlotMode) {
-                      setDraftPlotPoints((prev) => [...prev, pt]);
+                      commitDraftPlotPoints((prev) => [...prev, pt]);
                     } else {
                       onAddVertexAtLatLng(pt);
                     }
@@ -2184,17 +2503,103 @@ export default function UnifiedVillageGisMap({
                 <span className="sm:hidden">+ จุด</span>
                 <span className="hidden sm:inline">เพิ่มจุดตรงเป้า</span>
               </button>
+              {isCrosshairPinMoveMode && pickedCrosshairVertexIdx !== null ? (
+                <button
+                  type="button"
+                  aria-label={`วางหมุด ${pickedCrosshairVertexIdx + 1} ตรงเป้า`}
+                  onClick={() => {
+                    const map = mapRef.current;
+                    if (!map) return;
+                    const c = map.getCenter();
+                    const targetPt: LatLngTuple = [
+                      Number(c.lat.toFixed(6)),
+                      Number(c.lng.toFixed(6)),
+                    ];
+                    const pickedIdx = pickedCrosshairVertexIdx;
+                    if (isDrawNewPlotMode) {
+                      commitDraftPlotPoints((prev) =>
+                        prev.map((item, i) => (i === pickedIdx ? targetPt : item))
+                      );
+                    } else {
+                      onMoveVertex(pickedIdx, targetPt);
+                    }
+                    setPickedCrosshairVertexIdx(null);
+                    setCrosshairLiveLatLng(null);
+                    setCrosshairHint(`วางหมุด #${pickedIdx + 1} เรียบร้อยแล้ว — เลือกหมุดอื่นหรือกดเสร็จสิ้น`);
+                  }}
+                  className="inline-flex min-h-11 sm:min-h-[36px] items-center justify-center gap-1 rounded-xl bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white whitespace-nowrap hover:bg-amber-700"
+                >
+                  <Crosshair className="h-3.5 w-3.5 shrink-0" />
+                  <span>วางหมุด #{pickedCrosshairVertexIdx + 1}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-pressed={isCrosshairPinMoveMode}
+                  aria-label="ย้ายหมุดตามเป้ากลางจอ"
+                  disabled={
+                    isDrawNewPlotMode
+                      ? draftPlotPoints.length === 0
+                      : !hasEditPermission || isMapPinsLocked || selectedPlot.points.length === 0
+                  }
+                  onClick={() => {
+                    setIsCrosshairPinMoveMode((prev) => {
+                      const next = !prev;
+                      if (!next) {
+                        setPickedCrosshairVertexIdx(null);
+                        setCrosshairLiveLatLng(null);
+                        setCrosshairHint(null);
+                      } else {
+                        setIsMoveWholePlot(false);
+                        setCrosshairHint(
+                          'เลื่อนเป้ากากบาทตรงกลางไปที่ตัวหมุด แล้วคลิกหมุดที่ต้องการย้ายเพื่อดึงย้ายตามเป้า'
+                        );
+                      }
+                      return next;
+                    });
+                  }}
+                  title="เอาเป้าตรงกลางคลิกหมุดที่ต้องการย้าย แล้วเลื่อนแผนที่เพื่อย้ายหมุดตามเป้า"
+                  className={`inline-flex min-h-11 sm:min-h-[36px] items-center justify-center gap-1 rounded-xl border px-2 sm:px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap disabled:opacity-40 ${
+                    isCrosshairPinMoveMode
+                      ? 'border-amber-500 bg-amber-500 text-white hover:bg-amber-600'
+                      : 'border-stone-200 bg-stone-50 text-stone-800 hover:bg-stone-100'
+                  }`}
+                >
+                  <Crosshair className="h-3.5 w-3.5 shrink-0" />
+                  <span>ย้ายหมุด</span>
+                </button>
+              )}
               <button
                 type="button"
-                aria-label="ย้อนกลับ"
-                disabled={isDrawNewPlotMode || !hasEditPermission || undoCount === 0}
-                onClick={() => onUndoPin?.()}
-                title="ย้อนกลับ"
+                aria-label="ย้อนหลัง"
+                disabled={
+                  isDrawNewPlotMode
+                    ? draftPlotPoints.length === 0 && draftUndoStack.length === 0
+                    : !hasEditPermission || undoCount === 0
+                }
+                onClick={() => (isDrawNewPlotMode ? handleUndoDraft() : onUndoPin?.())}
+                title="ย้อนหลัง (Undo)"
                 className="inline-flex min-h-11 sm:min-h-[36px] items-center justify-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2 sm:px-2.5 py-1.5 text-[11px] font-bold text-stone-800 whitespace-nowrap hover:bg-stone-100 disabled:opacity-40"
               >
                 <Undo2 className="hidden sm:inline h-3.5 w-3.5 shrink-0" />
                 <span className="sm:hidden">ย้อน</span>
-                <span className="hidden sm:inline">ย้อนกลับ</span>
+                <span className="hidden sm:inline">ย้อนหลัง</span>
+              </button>
+              <button
+                type="button"
+                aria-label="ย้อนหน้า"
+                disabled={
+                  isDrawNewPlotMode
+                    ? draftRedoStack.length === 0
+                    : !hasEditPermission || redoCount === 0
+                }
+                onClick={() => (isDrawNewPlotMode ? handleRedoDraft() : onRedoPin?.())}
+                title="ย้อนหน้า (Redo)"
+                className="inline-flex min-h-11 sm:min-h-[36px] items-center justify-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-2 sm:px-2.5 py-1.5 text-[11px] font-bold text-stone-800 whitespace-nowrap hover:bg-stone-100 disabled:opacity-40"
+              >
+                <Redo2 className="hidden sm:inline h-3.5 w-3.5 shrink-0" />
+                <span className="sm:hidden">หน้า</span>
+                <span className="hidden sm:inline">ย้อนหน้า</span>
               </button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -2335,6 +2740,21 @@ export default function UnifiedVillageGisMap({
           >
             <Crosshair className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
             <span className="hidden sm:inline">โฟกัสแปลง</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={isServicePinsCollapsed}
+            aria-label={isServicePinsCollapsed ? 'ขยายการ์ดหมุดบริการ' : 'พับการ์ดหมุดบริการเป็นจุดเล็ก'}
+            onClick={() => setIsServicePinsCollapsed((prev) => !prev)}
+            title={isServicePinsCollapsed ? 'ขยายการ์ดหมุดบริการ' : 'พับหมุดบริการ (ย่อการ์ดไม่ให้บังแปลงนา)'}
+            className={`inline-flex min-h-11 min-w-11 sm:min-h-[30px] sm:min-w-0 items-center justify-center gap-1 rounded-md px-2.5 py-1 sm:px-2 text-[11px] font-semibold transition-colors ${
+              isServicePinsCollapsed
+                ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
+            }`}
+          >
+            <MapPin className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+            <span className="hidden sm:inline">{isServicePinsCollapsed ? 'กางหมุดบริการ' : 'พับหมุดบริการ'}</span>
           </button>
           <button
             type="button"

@@ -2,6 +2,7 @@
 
 import { Input, Textarea } from './ui/form-controls';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useThungLom } from '../context/ThungLomContext';
 import {
   AlertTriangle,
@@ -29,6 +30,8 @@ import { ActorSession } from '@/types/thunglom';
 export interface CommunityRosterPanelProps {
   currentSession: ActorSession;
   onNotify: (msg: string) => void;
+  initialTab?: CommunityTab;
+  hideTabBar?: boolean;
   onRosterStatsChange?: (stats: {
     totalCount: number;
     boardCount: number;
@@ -740,12 +743,14 @@ function escapeCsvCell(value: string | number): string {
 export default function CommunityRosterPanel({
   currentSession,
   onNotify,
+  initialTab = 'FEED',
+  hideTabBar = false,
   onRosterStatsChange,
 }: CommunityRosterPanelProps) {
   const canManageRoster = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT', 'MEMBER'].includes(
     currentSession.role
   );
-  const [activeTab, setActiveTab] = useState<CommunityTab>('FEED');
+  const [activeTab, setActiveTab] = useState<CommunityTab>(initialTab);
 
   // --- Community Feed State ---
   const [posts, setPosts] = useState<CommunityPost[]>(INITIAL_COMMUNITY_POSTS);
@@ -760,7 +765,16 @@ export default function CommunityRosterPanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // --- Roster Dynamic Members State (ซิงค์บัญชีสมัครใหม่ + แปลงนาจากแผนที่ + สมาชิกที่เพิ่มเอง) ---
-  const { plots, riceVarieties, selectedPlot, handleSubmitIssueReport } = useThungLom();
+  const router = useRouter();
+  const {
+    plots,
+    riceVarieties,
+    selectedPlot,
+    handleSelectPlot,
+    activityLogs,
+    issueReports,
+    handleSubmitIssueReport,
+  } = useThungLom();
   const [reportingPost, setReportingPost] = useState<CommunityPost | null>(null);
   const [postReportReason, setPostReportReason] = useState<string>('เนื้อหาไม่เหมาะสม / ข้อมูลคลาดเคลื่อน');
   const [postReportDetail, setPostReportDetail] = useState<string>('');
@@ -785,6 +799,8 @@ export default function CommunityRosterPanel({
   const [newMemberVariety, setNewMemberVariety] = useState<string>('KDML105');
 
   const [rosterFilter, setRosterFilter] = useState<RosterFilter>('ALL');
+  const [varietyFilter, setVarietyFilter] = useState<string>('ALL');
+  const [issueStatusFilter, setIssueStatusFilter] = useState<'ALL' | 'HAS_ISSUE' | 'NORMAL'>('ALL');
   const [rosterSearchQuery, setRosterSearchQuery] = useState<string>('');
   const [selectedMemberModal, setSelectedMemberModal] = useState<RosterMember | null>(null);
 
@@ -810,9 +826,10 @@ export default function CommunityRosterPanel({
     const existingNames = new Set(baseList.map((m) => m.name.trim()));
     const existingIds = new Set(baseList.map((m) => m.id));
 
-    // ดึงบัญชีที่สมัครใหม่จากหน้า /login เข้ามาแสดงในทำเนียบอัตโนมัติ
+    // ดึงบัญชีที่สมัครใหม่จากหน้า /login เข้ามาแสดงในทำเนียบอัตโนมัติ (ข้ามบัญชีผู้เยี่ยมชม)
     const fromRegistered: RosterMember[] = [];
     registeredAccounts.forEach((acc) => {
+      if (acc.role === 'GUEST' || acc.memberId === 'GUEST-PUBLIC') return;
       const cleanName = acc.name.split(' (')[0].trim();
       if (!cleanName || existingNames.has(cleanName) || existingIds.has(acc.memberId)) return;
       const roleGroup: RosterRoleGroup =
@@ -861,7 +878,14 @@ export default function CommunityRosterPanel({
       summary: string;
     }) => {
       const cleanName = params.name.split(' (')[0].trim();
-      if (!cleanName || existingNames.has(cleanName) || (params.memberId && existingIds.has(params.memberId))) {
+      if (
+        !cleanName ||
+        params.role === 'GUEST' ||
+        params.memberId === 'GUEST-PUBLIC' ||
+        cleanName.includes('ผู้เยี่ยมชม') ||
+        existingNames.has(cleanName) ||
+        (params.memberId && existingIds.has(params.memberId))
+      ) {
         return;
       }
       const roleGroup: RosterRoleGroup =
@@ -929,28 +953,54 @@ export default function CommunityRosterPanel({
       });
     });
 
-    // ซิงค์พื้นที่แปลงนาจากแผนที่ (plots) ให้สมาชิกที่มีอยู่แล้วหากมีการเพิ่ม/แก้ไขแปลง
+    // ซิงค์พื้นที่แปลงนา บันทึกกิจกรรมล่าสุด และรายงานปัญหาจริงให้สมาชิกแต่ละคน
     const merged = [...fromRegistered, ...baseList].map((member) => {
       const matchedPlots = plots.filter(
-        (p) => p.memberId === member.id || p.ownerName.trim() === member.name.trim()
+        (p) => !p.archived && (p.memberId === member.id || p.ownerName.trim() === member.name.trim())
       );
-      if (matchedPlots.length === 0) return member;
+      const matchedPlotIds = new Set(matchedPlots.map((p) => p.id));
+      const latestLog = activityLogs.find(
+        (l) => matchedPlotIds.has(l.plotId) || l.by?.trim() === member.name.trim()
+      );
+      const memberIssues = issueReports.filter(
+        (r) => matchedPlotIds.has(r.plotId) || r.ownerName?.trim() === member.name.trim()
+      );
+      const openIssue = memberIssues.find((r) => r.status !== 'แก้ไขแล้ว');
+      const resolvedIssue = memberIssues.find((r) => r.status === 'แก้ไขแล้ว');
+
       const totalWah = matchedPlots.reduce((sum, p) => sum + p.rai * 400 + p.ngan * 100 + p.wah, 0);
-      if (totalWah <= 0) return member;
+      const nextRai = totalWah > 0 ? Math.floor(totalWah / 400) : member.rai;
+      const nextNgan = totalWah > 0 ? Math.floor((totalWah % 400) / 100) : member.ngan;
+      const nextDecimalRai = totalWah > 0 ? Number((totalWah / 400).toFixed(2)) : member.decimalRai;
+
       return {
         ...member,
-        rai: Math.floor(totalWah / 400),
-        ngan: Math.floor((totalWah % 400) / 100),
-        decimalRai: Number((totalWah / 400).toFixed(2)),
+        rai: nextRai,
+        ngan: nextNgan,
+        decimalRai: nextDecimalRai,
+        riceVariety: matchedPlots[0]?.riceVariety || member.riceVariety,
         plotName:
           matchedPlots.length > 1
             ? `${matchedPlots[0].name} (+${matchedPlots.length - 1} แปลง)`
-            : matchedPlots[0].name,
+            : matchedPlots[0]?.name || member.plotName,
+        historySummary: latestLog
+          ? `${latestLog.stage} • ${latestLog.title}`
+          : member.historySummary,
+        issueStatus: openIssue
+          ? 'กำลังติดตาม'
+          : resolvedIssue
+            ? 'แก้ไขแล้ว'
+            : member.issueStatus,
+        issueDetail: openIssue
+          ? `${openIssue.issueType} (${openIssue.status})`
+          : resolvedIssue
+            ? `แก้ไขแล้ว: ${resolvedIssue.issueType}`
+            : member.issueDetail,
       };
     });
 
     return merged;
-  }, [customRosterMembers, registeredAccounts, plots, currentSession]);
+  }, [customRosterMembers, registeredAccounts, plots, activityLogs, issueReports, currentSession]);
 
   const handleAddMemberToRoster = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1012,6 +1062,16 @@ export default function CommunityRosterPanel({
     const memberCount = allRosterMembers.filter((m) => m.roleGroup === 'MEMBER').length;
     const farmerCount = allRosterMembers.filter((m) => m.roleGroup === 'FARMER').length;
     const adminCount = allRosterMembers.filter((m) => m.roleGroup === 'ADMIN').length;
+    const varietyTotals: Record<string, number> = {};
+    allRosterMembers.forEach((m) => {
+      const code = m.riceVariety || 'OTHER';
+      varietyTotals[code] = (varietyTotals[code] ?? 0) + m.decimalRai;
+    });
+    const topVarieties = Object.entries(varietyTotals)
+      .filter(([, area]) => area > 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4);
+
     return {
       totalCount: allRosterMembers.length,
       totalRai,
@@ -1019,6 +1079,7 @@ export default function CommunityRosterPanel({
       memberCount,
       farmerCount,
       adminCount,
+      topVarieties,
     };
   }, [allRosterMembers]);
 
@@ -1040,12 +1101,21 @@ export default function CommunityRosterPanel({
       if (rosterFilter !== 'ALL' && member.roleGroup !== rosterFilter) {
         return false;
       }
+      if (varietyFilter !== 'ALL' && member.riceVariety !== varietyFilter) {
+        return false;
+      }
+      if (issueStatusFilter === 'HAS_ISSUE' && member.issueStatus !== 'กำลังติดตาม') {
+        return false;
+      }
+      if (issueStatusFilter === 'NORMAL' && member.issueStatus === 'กำลังติดตาม') {
+        return false;
+      }
       if (!q) return true;
       const varietyName = RICE_VARIETY_LABEL[member.riceVariety] ?? member.riceVariety;
       const haystack = `${member.code} ${member.name} ${member.roleTitle} ${member.plotName} ${member.riceVariety} ${varietyName} ${member.phone} ${member.issueStatus} ${member.historySummary}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [allRosterMembers, rosterFilter, rosterSearchQuery]);
+  }, [allRosterMembers, rosterFilter, varietyFilter, issueStatusFilter, rosterSearchQuery]);
 
   // --- Feed Handlers ---
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1264,40 +1334,42 @@ export default function CommunityRosterPanel({
     <section className="space-y-6">
       {/* แถบสลับ 2 แท็บย่อยแบบ Editorial Agri-Tech */}
       <div className="rounded-lg border border-[#d4d6ce] bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e6e8e1] px-4 pt-3 sm:px-6">
-          <div className="flex flex-wrap gap-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab('FEED')}
-              className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-bold transition ${
-                activeTab === 'FEED'
-                  ? 'border-[#1b5e20] bg-[#f4f8f5] text-[#144718]'
-                  : 'border-transparent text-[#5a655c] hover:border-[#cfd3c9] hover:text-[#1c241e]'
-              }`}
-            >
-              <MessageSquare className="h-4 w-4" />
-              <span>กระดานแลกเปลี่ยนองค์ความรู้ชุมชน</span>
-            </button>
+        {!hideTabBar && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e6e8e1] px-4 pt-3 sm:px-6">
+            <div className="flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab('FEED')}
+                className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-bold transition ${
+                  activeTab === 'FEED'
+                    ? 'border-[#1b5e20] bg-[#f4f8f5] text-[#144718]'
+                    : 'border-transparent text-[#5a655c] hover:border-[#cfd3c9] hover:text-[#1c241e]'
+                }`}
+              >
+                <MessageSquare className="h-4 w-4" />
+                <span>กระดานแลกเปลี่ยนองค์ความรู้ชุมชน</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('ROSTER')}
-              className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-bold transition ${
-                activeTab === 'ROSTER'
-                  ? 'border-[#1b5e20] bg-[#f4f8f5] text-[#144718]'
-                  : 'border-transparent text-[#5a655c] hover:border-[#cfd3c9] hover:text-[#1c241e]'
-              }`}
-            >
-              <Users className="h-4 w-4" />
-              <span>ตรวจสอบจำนวนพื้นที่เพาะปลูกและประวัติรายบุคคล</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('ROSTER')}
+                className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-bold transition ${
+                  activeTab === 'ROSTER'
+                    ? 'border-[#1b5e20] bg-[#f4f8f5] text-[#144718]'
+                    : 'border-transparent text-[#5a655c] hover:border-[#cfd3c9] hover:text-[#1c241e]'
+                }`}
+              >
+                <Users className="h-4 w-4" />
+                <span>ตรวจสอบจำนวนพื้นที่เพาะปลูกและประวัติรายบุคคล</span>
+              </button>
+            </div>
 
-          <div className="pb-2 text-xs text-[#5a655c] sm:pb-0">
-            ผู้ใช้งานปัจจุบัน:{' '}
-            <strong className="text-[#1c241e]">{currentSession.name}</strong>
+            <div className="pb-2 text-xs text-[#5a655c] sm:pb-0">
+              ผู้ใช้งานปัจจุบัน:{' '}
+              <strong className="text-[#1c241e]">{currentSession.name}</strong>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* ================================================================ */}
         {/* แท็บที่ 1: กระดานแลกเปลี่ยนองค์ความรู้ชุมชน (Community Feed)     */}
@@ -1780,6 +1852,21 @@ export default function CommunityRosterPanel({
                   </span>
                 </div>
               </div>
+              {rosterStats.topVarieties.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#2d5a3e] pt-3 text-[11px]">
+                  <span className="font-semibold text-[#b9d4c1]">สัดส่วนพันธุ์ข้าวในกลุ่ม:</span>
+                  {rosterStats.topVarieties.map(([code, raiSum]) => (
+                    <span
+                      key={code}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#3a6b4c] bg-[#1b432b] px-2.5 py-0.5 font-semibold text-white"
+                    >
+                      <Sprout className="h-3 w-3 text-[#f4d35e]" />
+                      <span>{dynamicVarietyLabel[code] ?? code}</span>
+                      <span className="text-[#f4d35e]">{raiSum.toFixed(1)} ไร่</span>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* ตัวกรองตำแหน่ง + ปุ่มเพิ่มสมาชิกใหม่เข้าทำเนียบ + ช่องค้นหา */}
@@ -1811,6 +1898,31 @@ export default function CommunityRosterPanel({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="กรองตามพันธุ์ข้าว"
+                    value={varietyFilter}
+                    onChange={(e) => setVarietyFilter(e.target.value)}
+                    className="rounded-md border border-[#c5c9be] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1c241e] focus:border-[#1b5e20] focus:outline-none"
+                  >
+                    <option value="ALL">ทุกพันธุ์ข้าว</option>
+                    {riceVarieties.map((v) => (
+                      <option key={v.code} value={v.code}>
+                        {v.nameTh}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="กรองตามสถานะแปลง"
+                    value={issueStatusFilter}
+                    onChange={(e) =>
+                      setIssueStatusFilter(e.target.value as 'ALL' | 'HAS_ISSUE' | 'NORMAL')
+                    }
+                    className="rounded-md border border-[#c5c9be] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1c241e] focus:border-[#1b5e20] focus:outline-none"
+                  >
+                    <option value="ALL">ทุกสถานะแปลง</option>
+                    <option value="HAS_ISSUE">กำลังติดตามปัญหา</option>
+                    <option value="NORMAL">ปกติ / แก้ไขแล้ว</option>
+                  </select>
                   {canManageRoster && (
                     <button
                       type="button"
@@ -1973,16 +2085,20 @@ export default function CommunityRosterPanel({
                         </td>
                         <td className="px-3.5 py-3">
                           <div className="font-bold text-[#1c241e]">{member.name}</div>
-                          <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#5a655c]">
-                            <span className="font-mono">{member.code}</span>
+                          <div className="mt-0.5 flex items-center gap-2 whitespace-nowrap text-[11px] text-[#5a655c]">
+                            <span className="font-mono whitespace-nowrap">{member.code}</span>
                             <span>•</span>
-                            <a
-                              href={`tel:${member.phone.replace(/[^0-9+]/g, '')}`}
-                              className="inline-flex items-center gap-1 font-semibold text-[#1b5e20] hover:underline"
-                            >
-                              <Phone className="h-3 w-3" />
-                              <span>{member.phone}</span>
-                            </a>
+                            {member.phone && member.phone !== '08X-XXX-XXXX' ? (
+                              <a
+                                href={`tel:${member.phone.replace(/[^0-9+]/g, '')}`}
+                                className="inline-flex items-center gap-1 font-semibold text-[#1b5e20] hover:underline whitespace-nowrap"
+                              >
+                                <Phone className="h-3 w-3 shrink-0" />
+                                <span>{member.phone}</span>
+                              </a>
+                            ) : (
+                              <span className="text-[#7a847b]">ไม่ระบุเบอร์</span>
+                            )}
                           </div>
                         </td>
                         <td className="whitespace-nowrap px-3.5 py-3">
@@ -2001,7 +2117,7 @@ export default function CommunityRosterPanel({
                               : 'ไม่มีแปลงเพาะปลูก'}
                           </div>
                           <div className="mt-0.5 text-[11px] text-[#5a655c]">
-                            {member.plotName}
+                            <span>{member.plotName}</span>
                           </div>
                         </td>
                         <td className="whitespace-nowrap px-3.5 py-3 font-medium text-[#2d3830]">
@@ -2051,14 +2167,37 @@ export default function CommunityRosterPanel({
       </div>
 
       {/* Modal: ตรวจสอบรายละเอียดประวัติการเพาะปลูกรายบุคคล */}
-      {selectedMemberModal && (
+      {selectedMemberModal && (() => {
+        const memberPlots = plots.filter(
+          (p) =>
+            !p.archived &&
+            (p.memberId === selectedMemberModal.id ||
+              p.ownerName.trim() === selectedMemberModal.name.trim())
+        );
+        const memberPlotIds = new Set(memberPlots.map((p) => p.id));
+        const memberLogs = activityLogs
+          .filter(
+            (l) =>
+              memberPlotIds.has(l.plotId) ||
+              l.by?.trim() === selectedMemberModal.name.trim()
+          )
+          .slice(0, 5);
+        const memberIssues = issueReports
+          .filter(
+            (r) =>
+              memberPlotIds.has(r.plotId) ||
+              r.ownerName?.trim() === selectedMemberModal.name.trim()
+          )
+          .slice(0, 5);
+
+        return (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#1c241e]/60 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-label="รายละเอียดประวัติการเพาะปลูกของสมาชิก"
         >
-          <div className="w-full max-w-xl rounded-lg border border-[#d4d6ce] bg-white p-6 shadow-xl">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-[#d4d6ce] bg-white p-6 shadow-xl">
             <div className="flex items-start justify-between gap-3 border-b border-[#e6e8e1] pb-4">
               <div className="flex items-center gap-3">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#1b5e20] text-sm font-bold text-white">
@@ -2087,29 +2226,110 @@ export default function CommunityRosterPanel({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="rounded-md border border-[#e6e8e1] bg-[#fafaf7] p-3">
                   <span className="block text-[11px] font-semibold text-[#5a655c]">
-                    ชื่อแปลงเพาะปลูกและเนื้อที่
+                    พื้นที่เพาะปลูกรวมทั้งหมด
                   </span>
                   <strong className="mt-0.5 block text-sm text-[#144718]">
                     {selectedMemberModal.decimalRai > 0
                       ? `${selectedMemberModal.rai} ไร่ ${selectedMemberModal.ngan} งาน (${selectedMemberModal.decimalRai.toFixed(1)} ไร่)`
                       : 'ส่วนบริหารและข้อมูลกลาง'}
                   </strong>
-                  <span className="text-[#4a554c]">{selectedMemberModal.plotName}</span>
+                  <span className="text-[#4a554c]">
+                    {memberPlots.length > 0
+                      ? `ดูแลทั้งหมด ${memberPlots.length} แปลง`
+                      : selectedMemberModal.plotName}
+                  </span>
                 </div>
 
                 <div className="rounded-md border border-[#e6e8e1] bg-[#fafaf7] p-3">
                   <span className="block text-[11px] font-semibold text-[#5a655c]">
-                    พันธุ์ข้าวและข้อมูลติดต่อ
+                    พันธุ์ข้าวหลักและข้อมูลติดต่อ
                   </span>
                   <strong className="mt-0.5 block text-sm text-[#1c241e]">
                     {dynamicVarietyLabel[selectedMemberModal.riceVariety] ??
                       selectedMemberModal.riceVariety}
                   </strong>
-                  <span className="inline-flex items-center gap-1 text-[#4a554c]">
-                    <Phone className="h-3 w-3" />
-                    {selectedMemberModal.phone}
+                  {selectedMemberModal.phone && selectedMemberModal.phone !== '08X-XXX-XXXX' ? (
+                    <a
+                      href={`tel:${selectedMemberModal.phone.replace(/[^0-9+]/g, '')}`}
+                      className="inline-flex items-center gap-1 font-semibold text-[#1b5e20] hover:underline"
+                    >
+                      <Phone className="h-3 w-3" />
+                      {selectedMemberModal.phone}
+                    </a>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[#7a847b]">
+                      <Phone className="h-3 w-3" />
+                      ไม่ระบุเบอร์ติดต่อ
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* รายการแปลงนาทั้งหมดของสมาชิก (รองรับหลายแปลง) */}
+              <div className="rounded-md border border-[#e6e8e1] bg-white p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-[#1c241e]">
+                    รายการแปลงนาในความดูแล ({memberPlots.length > 0 ? memberPlots.length : 1} แปลง)
                   </span>
                 </div>
+                {memberPlots.length > 0 ? (
+                  <div className="mt-2.5 max-h-48 space-y-2 overflow-y-auto pr-1">
+                    {memberPlots.map((p, idx) => (
+                      <div
+                        key={p.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#e6e8e1] bg-[#fafaf7] p-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 font-bold text-[#1c241e]">
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: p.color || '#1b5e20' }}
+                            />
+                            <span className="truncate">
+                              {idx + 1}. {p.name}
+                            </span>
+                            {p.approvalStatus === 'PENDING' && (
+                              <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                รออนุมัติ
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[#4a554c]">
+                            ขนาด: <strong className="text-[#144718]">{p.rai} ไร่ {p.ngan} งาน {p.wah} ตร.ว.</strong> • พันธุ์:{' '}
+                            <strong>{dynamicVarietyLabel[p.riceVariety] ?? p.riceVariety}</strong>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleSelectPlot(p);
+                              setSelectedMemberModal(null);
+                              router.push('/');
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-[#1b5e20]/30 bg-[#edf5ef] px-2 py-1 text-[11px] font-bold text-[#1b5e20] hover:bg-[#d8ebdd]"
+                          >
+                            <MapPin className="h-3 w-3" />
+                            <span>ดูแผนที่</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleSelectPlot(p);
+                              setSelectedMemberModal(null);
+                              router.push('/checklists');
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-[#d4d6ce] bg-white px-2 py-1 text-[11px] font-semibold text-[#2d3830] hover:bg-[#f1f5f2]"
+                          >
+                            <span>บันทึกทำนา</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-1.5 text-[#4a554c]">{selectedMemberModal.plotName}</p>
+                )}
               </div>
 
               <div className="rounded-md border border-[#e6e8e1] bg-white p-3.5">
@@ -2117,9 +2337,31 @@ export default function CommunityRosterPanel({
                   <ShieldCheck className="h-4 w-4 text-[#1b5e20]" />
                   <span>ประวัติกิจกรรมการทำนาตามระยะการเพาะปลูก</span>
                 </div>
-                <p className="mt-1.5 leading-relaxed text-[#3d473f]">
-                  {selectedMemberModal.historySummary}
-                </p>
+                {memberLogs.length > 0 ? (
+                  <ul className="mt-2 space-y-1.5">
+                    {memberLogs.map((log) => {
+                      const plotTitle = plots.find((p) => p.id === log.plotId)?.name;
+                      return (
+                        <li
+                          key={log.id}
+                          className="rounded border border-[#e6e8e1] bg-[#fafaf7] px-2.5 py-1.5 text-[11px] text-[#3d473f]"
+                        >
+                          <div className="flex items-center justify-between gap-2 font-semibold text-[#1c241e]">
+                            <span>{log.stage} • {log.title}</span>
+                            <span className="shrink-0 text-[10px] text-[#5a655c]">{log.date}</span>
+                          </div>
+                          {plotTitle && (
+                            <div className="text-[10.5px] text-[#5a655c]">แปลง: {plotTitle}</div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="mt-1.5 leading-relaxed text-[#3d473f]">
+                    {selectedMemberModal.historySummary}
+                  </p>
+                )}
               </div>
 
               <div className="rounded-md border border-[#e6e8e1] bg-white p-3.5">
@@ -2135,9 +2377,28 @@ export default function CommunityRosterPanel({
                     {selectedMemberModal.issueStatus}
                   </span>
                 </div>
-                <p className="mt-1.5 leading-relaxed text-[#3d473f]">
-                  {selectedMemberModal.issueDetail}
-                </p>
+                {memberIssues.length > 0 ? (
+                  <ul className="mt-2 space-y-1.5">
+                    {memberIssues.map((iss) => (
+                      <li
+                        key={iss.id}
+                        className="rounded border border-[#e6e8e1] bg-[#fafaf7] px-2.5 py-1.5 text-[11px] text-[#3d473f]"
+                      >
+                        <div className="flex items-center justify-between gap-2 font-semibold text-[#1c241e]">
+                          <span>{iss.issueType} — {iss.plotName}</span>
+                          <span className="shrink-0 rounded bg-stone-200 px-1.5 py-0.5 text-[10px] text-stone-800">
+                            {iss.status}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] text-[#5a655c]">วันที่แจ้ง: {iss.date}</div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1.5 leading-relaxed text-[#3d473f]">
+                    {selectedMemberModal.issueDetail}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -2152,7 +2413,8 @@ export default function CommunityRosterPanel({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Modal: ขยายภาพประกอบโพสต์ */}
       {zoomedImage && (

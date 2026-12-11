@@ -1590,12 +1590,16 @@ export default function HomeVillageGisPage() {
                           </div>
                           {(plotEditHistoryByPlotId[selectedPlot.id] ?? []).length > 0 && (
                             <div className="border-t border-stone-200 pt-2 space-y-1">
-                              <div className="text-[10.5px] font-bold text-stone-800">
-                                ประวัติการแก้ไขล่าสุด:
+                              <div className="flex items-center justify-between text-[10.5px] font-bold text-stone-800">
+                                <span>ประวัติการแก้ไขล่าสุด:</span>
+                                <span className="text-[10px] font-medium text-stone-500">
+                                  สูงสุด 10 รายการ
+                                </span>
                               </div>
-                              {(plotEditHistoryByPlotId[selectedPlot.id] ?? [])
-                                .slice(0, 3)
-                                .map((entry) => (
+                              <div className="max-h-52 overflow-y-auto space-y-1 pr-1">
+                                {(plotEditHistoryByPlotId[selectedPlot.id] ?? [])
+                                  .slice(0, 10)
+                                  .map((entry) => (
                                   <div
                                     key={entry.historyId}
                                     className="flex items-center justify-between gap-2 rounded border border-stone-200 bg-stone-50 px-2 py-1 text-[10px]"
@@ -1616,6 +1620,7 @@ export default function HomeVillageGisPage() {
                                     )}
                                   </div>
                                 ))}
+                              </div>
                             </div>
                           )}
                         </div>
@@ -2584,7 +2589,7 @@ export default function HomeVillageGisPage() {
                       <span>ประวัติการแก้ไขและย้อนกลับ</span>
                     </span>
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-stone-600 dark:text-stone-400">
-                      <span>{(plotEditHistoryByPlotId[selectedPlot.id] ?? []).length} รายการ</span>
+                      <span>{Math.min((plotEditHistoryByPlotId[selectedPlot.id] ?? []).length, 10)} รายการ (ล่าสุด 10)</span>
                       <ChevronDown className="h-3.5 w-3.5" />
                     </span>
                   </summary>
@@ -2595,7 +2600,7 @@ export default function HomeVillageGisPage() {
                       </div>
                     ) : (
                       <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
-                        {(plotEditHistoryByPlotId[selectedPlot.id] ?? []).map((entry) => (
+                        {(plotEditHistoryByPlotId[selectedPlot.id] ?? []).slice(0, 10).map((entry) => (
                           <div
                             key={entry.historyId}
                             className="rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-3 py-2 text-[11px] space-y-1"

@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { API_BASE_URL, buildActorHeaders } from '../types/thunglom';
+import { findOverlappingPlot } from '../utils/plotGeometry';
 import { getSupabaseClient } from '../lib/supabaseClient';
 import {
   ActorSession,
@@ -277,7 +278,7 @@ interface ThungLomContextValue {
     plotName: string,
     riceVariety: string,
     points: LatLngTuple[]
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   handleSaveManualSize: (payload: {
     rai: number;
     ngan: number;
@@ -712,7 +713,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     const entries = await apiClient.listPlotEditHistory(plotId);
     setPlotEditHistoryByPlotId((prev) => ({
       ...prev,
-      [plotId]: entries,
+      [plotId]: entries.slice(0, 10),
     }));
   };
 
@@ -809,12 +810,19 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const updatePlotPoints = (newPoints: LatLngTuple[], actionDescription: string) => {
+  const updatePlotPoints = (newPoints: LatLngTuple[], actionDescription: string): boolean => {
     if (!hasEditPermission) {
       setStatusBanner(
         'ระบบป้องกันการแก้ไขข้ามเจ้าของ (Ownership Guard): ท่านไม่มีสิทธิ์แก้ไขพิกัดหมุดแปลงนาของสมาชิกรายอื่น'
       );
-      return;
+      return false;
+    }
+    const overlapPlot = findOverlappingPlot(newPoints, plots, selectedPlot.id);
+    if (overlapPlot) {
+      setStatusBanner(
+        `ไม่สามารถแก้ไขขอบเขตทับซ้อนกับแปลง "${overlapPlot.name}" ได้ กรุณาปรับตำแหน่งหมุดไม่ให้ทับกัน`
+      );
+      return false;
     }
     pushUndoSnapshot(selectedPlot.id, selectedPlot.points);
     const isSizeLocked = Boolean(selectedPlot.lockFrameOnManualSize);
@@ -851,6 +859,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
         ? `${actionDescription} • คงขนาดตามตัวเลขที่ล็อกไว้: ${selectedPlot.rai} ไร่ ${selectedPlot.ngan} งาน ${selectedPlot.wah} ตร.ว. (รอตรวจสอบอนุมัติ)`
         : `${actionDescription} • ขนาดใหม่: ${computed.rai} ไร่ ${computed.ngan} งาน ${computed.wah} ตร.ว. (รอตรวจสอบอนุมัติ)`
     );
+    return true;
   };
 
   const handleInsertVertexAt = (afterIndex: number, point: LatLngTuple) => {
@@ -1097,9 +1106,16 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     plotName: string,
     riceVariety: string,
     points: LatLngTuple[]
-  ) => {
+  ): Promise<boolean> => {
     const trimmedName = plotName.trim();
-    if (!trimmedName || points.length < 3) return;
+    if (!trimmedName || points.length < 3) return false;
+    const overlapPlot = findOverlappingPlot(points, plots);
+    if (overlapPlot) {
+      setStatusBanner(
+        `ไม่สามารถสร้างแปลงนาทับซ้อนกับแปลง "${overlapPlot.name}" ได้ กรุณาปรับจุดไม่ให้ทับกัน`
+      );
+      return false;
+    }
     const area = calculatePolygonAreaThai(points);
     const palette = ['#1b5e20', '#0277bd', '#ad1457', '#e65100', '#6a1b9a', '#00695c'];
     const color = palette[plots.length % palette.length];
@@ -1127,19 +1143,29 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
 
     if (result.statusCode && result.statusCode >= 400 && result.errorMessage) {
       setStatusBanner(result.errorMessage);
-      return;
+      return false;
     }
+
+    const pendingMeta: PlotApprovalMeta = {
+      approvalStatus: 'PENDING',
+      approvedBy: null,
+      approvedAt: null,
+      pendingEditReason: 'สร้างแปลงนาใหม่รอตรวจสอบ',
+    };
+    savePlotApprovalOverride(result.data.id, pendingMeta);
 
     const createdPlot: FarmPlot = {
       ...result.data,
+      ...pendingMeta,
       startDate: result.data.startDate || new Date().toISOString().slice(0, 10),
       createdAt: result.data.createdAt || new Date().toISOString(),
     };
     setPlots((prev) => [...prev, createdPlot]);
     setSelectedPlotId(createdPlot.id);
     setStatusBanner(
-      `บันทึกแปลงนาใหม่ "${result.data.name}" (${area.rai} ไร่ ${area.ngan} งาน ${area.wah} ตร.ว. • ${points.length} หมุด) สำเร็จ`
+      `บันทึกแปลงนาใหม่ "${result.data.name}" (${area.rai} ไร่ ${area.ngan} งาน ${area.wah} ตร.ว. • ${points.length} หมุด) สำเร็จ (รอตรวจสอบอนุมัติ)`
     );
+    return true;
   };
 
   const handleToggleLockFrame = async (locked: boolean) => {

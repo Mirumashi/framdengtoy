@@ -186,6 +186,8 @@ export default function CommunityPage() {
 
         <CommunityRosterPanel
           currentSession={activeActor}
+          initialTab="ROSTER"
+          hideTabBar
           onNotify={(msg) => setStatusBanner(msg)}
           onRosterStatsChange={handleRosterStatsChange}
         />
