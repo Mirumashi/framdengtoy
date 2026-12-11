@@ -202,6 +202,97 @@ CREATE TABLE IF NOT EXISTS public.rice_market_state (
     items_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS public.note_folders (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    owner_member_id TEXT NOT NULL,
+    owner_name TEXT NOT NULL,
+    visibility_mode TEXT NOT NULL DEFAULT 'PRIVATE',
+    color TEXT NOT NULL DEFAULT '#1b5e20',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.quick_notes (
+    id TEXT PRIMARY KEY,
+    folder_id TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    stage TEXT NOT NULL DEFAULT 'บันทึกทั่วไป',
+    date TEXT NOT NULL,
+    visibility_mode TEXT NOT NULL DEFAULT 'PRIVATE',
+    is_done INTEGER NOT NULL DEFAULT 0,
+    owner_member_id TEXT NOT NULL,
+    owner_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.plot_size_requests (
+    id TEXT PRIMARY KEY,
+    plot_id TEXT NOT NULL REFERENCES public.plots(id) ON DELETE CASCADE,
+    plot_name TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    requested_by_member_id TEXT NOT NULL,
+    points_json TEXT NOT NULL DEFAULT '[]',
+    rai INTEGER NOT NULL,
+    ngan INTEGER NOT NULL,
+    wah INTEGER NOT NULL,
+    decimal_rai REAL NOT NULL,
+    area_sqm REAL NOT NULL,
+    lock_frame_on_manual_size INTEGER NOT NULL DEFAULT 0,
+    manual_size_note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    reviewed_by TEXT DEFAULT NULL,
+    reviewed_at TEXT DEFAULT NULL,
+    rejection_reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.log_subnotes (
+    id TEXT PRIMARY KEY,
+    log_id TEXT NOT NULL,
+    author_id TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    content TEXT NOT NULL,
+    visibility_mode TEXT NOT NULL DEFAULT 'GROUP_ONLY',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.scheduled_alerts (
+    id TEXT PRIMARY KEY,
+    owner_member_id TEXT NOT NULL,
+    owner_name TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'ONCE',
+    time TEXT NOT NULL DEFAULT '08:00',
+    window_start TEXT NOT NULL DEFAULT '08:00',
+    window_end TEXT NOT NULL DEFAULT '17:00',
+    interval_mins INTEGER NOT NULL DEFAULT 30,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    with_email INTEGER NOT NULL DEFAULT 0,
+    email_to TEXT NOT NULL DEFAULT '',
+    webhook_url TEXT NOT NULL DEFAULT '',
+    date_mode TEXT NOT NULL DEFAULT 'EVERY_DAY',
+    date TEXT DEFAULT NULL,
+    date_start TEXT DEFAULT NULL,
+    date_end TEXT DEFAULT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_fired_slot TEXT DEFAULT NULL,
+    source_kind TEXT NOT NULL DEFAULT 'CUSTOM',
+    source_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+-- Idempotent column upgrades for existing Supabase deployments
+ALTER TABLE public.plots ADD COLUMN IF NOT EXISTS archived INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.plots ADD COLUMN IF NOT EXISTS live_status TEXT NOT NULL DEFAULT 'IDLE';
+ALTER TABLE public.plots ADD COLUMN IF NOT EXISTS live_status_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.plots ADD COLUMN IF NOT EXISTS live_status_updated_at TEXT DEFAULT NULL;
+ALTER TABLE public.plots ADD COLUMN IF NOT EXISTS live_steps_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE public.issue_reports ADD COLUMN IF NOT EXISTS custom_steps_json TEXT NOT NULL DEFAULT '[]';
+
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_plots_member_id ON public.plots(member_id);
 CREATE INDEX IF NOT EXISTS idx_logs_plot_id ON public.activity_logs(plot_id);
@@ -212,6 +303,9 @@ CREATE INDEX IF NOT EXISTS idx_plot_edit_history_plot_id ON public.plot_edit_his
 CREATE INDEX IF NOT EXISTS idx_share_requests_recipient ON public.activity_log_share_requests(recipient_member_id, status);
 CREATE INDEX IF NOT EXISTS idx_user_accounts_email ON public.user_accounts(email);
 CREATE INDEX IF NOT EXISTS idx_user_accounts_phone ON public.user_accounts(phone);
+CREATE INDEX IF NOT EXISTS idx_quick_notes_folder_id ON public.quick_notes(folder_id);
+CREATE INDEX IF NOT EXISTS idx_log_subnotes_log_id ON public.log_subnotes(log_id);
+CREATE INDEX IF NOT EXISTS idx_scheduled_alerts_owner ON public.scheduled_alerts(owner_member_id);
 
 -- เปิด Row Level Security (RLS) เพื่อป้องกันการดึงข้อมูลตรงจากฝั่งเบราว์เซอร์โดยไม่ผ่าน FastAPI RBAC
 -- (FastAPI ใช้ SUPABASE_SERVICE_ROLE_KEY ซึ่งข้าม RLS ได้อย่างปลอดภัย)
@@ -226,6 +320,11 @@ ALTER TABLE public.plot_edit_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.activity_log_share_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.system_audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.rice_market_state ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.note_folders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.quick_notes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.plot_size_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.log_subnotes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.scheduled_alerts ENABLE ROW LEVEL SECURITY;
 
 -- =============================================================================
 -- Supabase Storage Bucket สำหรับเก็บรูปภาพแปลงนา บันทึกทำนา หมุดบริการ และโปรไฟล์

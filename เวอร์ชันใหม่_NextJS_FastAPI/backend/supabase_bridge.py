@@ -30,13 +30,18 @@ TABLE_SPECS: List[Tuple[str, str, List[str]]] = [
     ("rice_variety_requests", "id", []),
     ("user_accounts", "user_id", ["avatar_url", "pending_avatar_url"]),
     ("plots", "id", ["profile_photo"]),
+    ("plot_size_requests", "id", []),
     ("activity_logs", "id", ["photo_url"]),
+    ("log_subnotes", "id", []),
     ("activity_log_share_requests", "id", []),
     ("issue_reports", "id", ["photo_url"]),
     ("service_pins", "id", ["photo_url"]),
     ("plot_edit_history", "history_id", []),
     ("system_audit_logs", "id", []),
     ("rice_market_state", "id", []),
+    ("note_folders", "id", []),
+    ("quick_notes", "id", []),
+    ("scheduled_alerts", "id", []),
 ]
 
 TABLE_SPEC_MAP: Dict[str, Tuple[str, List[str]]] = {
