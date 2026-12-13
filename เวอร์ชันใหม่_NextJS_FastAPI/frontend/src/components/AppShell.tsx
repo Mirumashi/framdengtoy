@@ -345,7 +345,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   type="button"
                   aria-label="ศูนย์รวมแจ้งเตือน"
                   title="ศูนย์รวมแจ้งเตือน (แปลงนา, หมุดบริการ, ปัญหาใหม่)"
-                  className={`relative hidden min-h-[44px] min-w-[44px] xl:min-h-0 xl:min-w-0 xl:h-9 xl:w-9 justify-center rounded-lg text-xs font-semibold shrink-0 transition sm:flex items-center border ${
+                  className={`relative flex min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] xl:min-h-0 xl:min-w-0 xl:h-9 xl:w-9 justify-center rounded-lg text-xs font-semibold shrink-0 transition items-center border ${
                     totalNotificationCount > 0
                       ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700'
                       : toastEnabled
@@ -365,7 +365,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   )}
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-80 p-2">
+              <DropdownMenuContent align="end" className="w-[min(20rem,calc(100vw-1.5rem))] p-2">
                 <div className="px-2 py-1.5 text-xs font-bold text-[var(--ink-primary)] border-b border-[var(--border-hairline)] flex items-center justify-between">
                   <span>ศูนย์แจ้งเตือนและคิวตรวจสอบ</span>
                   {totalNotificationCount > 0 && (
