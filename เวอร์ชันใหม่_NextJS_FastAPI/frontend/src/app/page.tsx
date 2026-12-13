@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import AppShell from '../components/AppShell';
 import WorkflowStepList from '../components/WorkflowStepList';
+import { formatDynamicThaiArea } from '../utils/plotGeometry';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '../components/ui/dialog';
 import {
@@ -832,7 +833,7 @@ export default function HomeVillageGisPage() {
                         {plot.name}
                       </div>
                       <div className="text-[11px] text-stone-600 dark:text-stone-400">
-                        {plot.ownerName} • {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.
+                        {plot.ownerName} • {formatDynamicThaiArea(plot.rai, plot.ngan, plot.wah)}
                         {plot.pendingEditReason ? ` — ${plot.pendingEditReason}` : ''}
                       </div>
                     </button>
@@ -1854,7 +1855,7 @@ export default function HomeVillageGisPage() {
                               <div className="min-w-0 flex-1">
                                 <div className="truncate font-bold text-stone-900">{plot.name}</div>
                                 <div className="text-[10px] text-stone-600">
-                                  {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว.
+                                  {formatDynamicThaiArea(plot.rai, plot.ngan, plot.wah)}
                                 </div>
                               </div>
                             </button>
@@ -1883,7 +1884,7 @@ export default function HomeVillageGisPage() {
                             <div className="min-w-0 flex-1">
                               <div className="truncate font-bold text-stone-900">{plot.name}</div>
                               <div className="text-[10px] text-stone-600">
-                                {plot.ownerName} • {plot.rai} ไร่ {plot.ngan} งาน
+                                {plot.ownerName} • {formatDynamicThaiArea(plot.rai, plot.ngan, plot.wah)}
                               </div>
                             </div>
                           </button>
@@ -2824,7 +2825,7 @@ export default function HomeVillageGisPage() {
                               {plot.name}
                             </div>
                             <div className="mt-0.5 text-[11px] text-emerald-900 font-semibold">
-                              {plot.rai} ไร่ {plot.ngan} งาน {plot.wah} ตร.ว. • {varietyNameMap[plot.riceVariety.toUpperCase()] ?? plot.riceVariety}
+                              {formatDynamicThaiArea(plot.rai, plot.ngan, plot.wah)} • {varietyNameMap[plot.riceVariety.toUpperCase()] ?? plot.riceVariety}
                             </div>
                           </div>
                         </button>
@@ -2883,7 +2884,7 @@ export default function HomeVillageGisPage() {
                             {plot.name}
                           </div>
                           <div className="mt-0.5 text-[11px] text-stone-600">
-                            {plot.ownerName} • {plot.rai} ไร่ {plot.ngan} งาน
+                            {plot.ownerName} • {formatDynamicThaiArea(plot.rai, plot.ngan, plot.wah)}
                           </div>
                         </div>
                       </button>

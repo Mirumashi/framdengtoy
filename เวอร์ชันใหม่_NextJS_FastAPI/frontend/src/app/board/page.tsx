@@ -4,6 +4,7 @@ import React from 'react';
 import { MessageSquare } from 'lucide-react';
 import AppShell from '../../components/AppShell';
 import CommunityRosterPanel from '../../components/CommunityRosterPanel';
+import FeedbackSurveySection from '../../components/FeedbackSurveySection';
 import { useThungLom } from '../../context/ThungLomContext';
 
 export default function CommunityBoardPage() {
@@ -34,6 +35,8 @@ export default function CommunityBoardPage() {
           hideTabBar
           onNotify={(msg) => setStatusBanner(msg)}
         />
+
+        <FeedbackSurveySection />
       </div>
     </AppShell>
   );

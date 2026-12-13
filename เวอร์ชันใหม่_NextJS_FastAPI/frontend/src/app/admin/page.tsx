@@ -7,6 +7,7 @@ import {
   Archive,
   ArchiveRestore,
   ArrowRight,
+  BarChart3,
   CheckCircle2,
   ClipboardList,
   Download,
@@ -26,6 +27,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import AppShell from '../../components/AppShell';
+import AdminStatsCharts from '../../components/AdminStatsCharts';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/form-controls';
 import { useThungLom } from '../../context/ThungLomContext';
@@ -51,7 +53,7 @@ import {
   normalizeVisibilityMode,
 } from '../../types/thunglom';
 
-type AdminTab = 'PLOTS_AUDIT' | 'REPORTS_AUDIT' | 'PINS_AUDIT' | 'VARIETY_SYSTEM' | 'USERS_AUDIT' | 'SYSTEM_HEALTH';
+type AdminTab = 'PLOTS_AUDIT' | 'REPORTS_AUDIT' | 'PINS_AUDIT' | 'VARIETY_SYSTEM' | 'USERS_AUDIT' | 'STATS_CHARTS' | 'SYSTEM_HEALTH';
 
 interface SystemAuditLog {
   id: string;
@@ -1067,6 +1069,18 @@ export default function AdminAuditDashboardPage() {
             >
               <Users className="h-4 w-4" />
               <span>จัดการสมาชิก & โปรไฟล์ ({pendingAccounts.length + pendingProfiles.length} รออนุมัติ)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('STATS_CHARTS')}
+              className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3.5 py-2 transition ${
+                activeTab === 'STATS_CHARTS'
+                  ? 'bg-emerald-900 text-white'
+                  : 'border border-stone-300 bg-stone-50 text-stone-800 hover:bg-stone-100'
+              }`}
+            >
+              <BarChart3 className="h-4 w-4" />
+              <span>สถิติ &amp; กราฟ</span>
             </button>
             {isExecutiveOrAdmin && (
               <button
@@ -2451,6 +2465,10 @@ export default function AdminAuditDashboardPage() {
 
         {/* แท็บ 5: จัดการบัญชีสมาชิก บทบาท และคำขอโปรไฟล์ */}
         {/* แท็บ 6: สถานะระบบ ประวัติการทำงาน (Audit Log) และสำรองข้อมูล */}
+        {activeTab === 'STATS_CHARTS' && (
+          <AdminStatsCharts plots={plots} issueReports={issueReports} />
+        )}
+
         {activeTab === 'SYSTEM_HEALTH' && isExecutiveOrAdmin && (
           <section className="rounded-xl border border-stone-200 bg-white p-4 sm:p-6 shadow-2xs space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-3">
