@@ -1271,6 +1271,41 @@ def init_db(db_path: Optional[Path] = None) -> Path:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS notifications (
+                id TEXT PRIMARY KEY,
+                recipient_member_id TEXT NOT NULL,
+                recipient_role_tier TEXT NOT NULL DEFAULT 'MEMBER_UP',
+                visibility_mode TEXT NOT NULL DEFAULT 'GROUP_ONLY',
+                bucket TEXT NOT NULL DEFAULT 'IN_PROGRESS',
+                event_type TEXT NOT NULL,
+                actor_member_id TEXT NOT NULL DEFAULT '',
+                actor_name TEXT NOT NULL DEFAULT '',
+                title TEXT NOT NULL,
+                body TEXT NOT NULL DEFAULT '',
+                target_type TEXT NOT NULL DEFAULT '',
+                target_id TEXT NOT NULL DEFAULT '',
+                target_label TEXT NOT NULL DEFAULT '',
+                link_path TEXT NOT NULL DEFAULT '/',
+                is_read INTEGER NOT NULL DEFAULT 0,
+                read_at TEXT DEFAULT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS note_replies (
+                id TEXT PRIMARY KEY,
+                note_id TEXT NOT NULL,
+                author_member_id TEXT NOT NULL,
+                author_name TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
 
         if conn.execute("SELECT COUNT(*) FROM plots").fetchone()[0] == 0:
             for item in SEED_PLOTS:
@@ -3118,3 +3153,202 @@ def delete_scheduled_alert(alert_id: str, db_path: Optional[Path] = None) -> boo
     with get_conn(db_path) as conn:
         cur = conn.execute("DELETE FROM scheduled_alerts WHERE id = ?", (alert_id,))
         return cur.rowcount > 0
+
+
+# =============================================================================
+# ศูนย์แจ้งเตือนรวม (Unified Notifications) & ตอบกลับใต้โน้ต (Note Replies)
+# =============================================================================
+
+
+def _row_to_notification(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "recipient_member_id": row["recipient_member_id"],
+        "recipient_role_tier": row["recipient_role_tier"],
+        "visibility_mode": row["visibility_mode"],
+        "bucket": row["bucket"],
+        "event_type": row["event_type"],
+        "actor_member_id": row["actor_member_id"],
+        "actor_name": row["actor_name"],
+        "title": row["title"],
+        "body": row["body"],
+        "target_type": row["target_type"],
+        "target_id": row["target_id"],
+        "target_label": row["target_label"],
+        "link_path": row["link_path"],
+        "is_read": bool(row["is_read"]),
+        "read_at": row["read_at"],
+        "created_at": row["created_at"],
+    }
+
+
+def _notification_visible_to_actor(row: Dict[str, Any], member_id: str, role_tier: str) -> bool:
+    """ตรวจสอบสิทธิ์ก่อนส่งแถบแจ้งเตือนให้ผู้ใช้ (ผู้เยี่ยมชม/สิทธิ์ไม่ถึงจะไม่เห็นเลย)"""
+    tier = (role_tier or "public").lower()
+    if tier == "public":
+        return False
+
+    recipient = (row.get("recipient_member_id") or "").strip()
+    recipient_tier = (row.get("recipient_role_tier") or "MEMBER_UP").upper()
+    vis = (row.get("visibility_mode") or "GROUP_ONLY").upper()
+
+    # แอดมินเห็นได้ทุกแจ้งเตือนยกเว้นกรณีเฉพาะเจ้าของที่ระบุคนอื่น? ตามสเปก: ส่วนตัว = เจ้าของและแอดมิน
+    if tier == "admin":
+        return True
+
+    # เจ้าของรายการโดยตรง (เช่น ผลการอนุมัติแปลง, ถูกสั่งแก้ข้อมูล, มีคนตอบโน้ต/แชร์แฟ้ม)
+    if recipient and recipient == member_id:
+        return True
+
+    # แจ้งเตือนแบบเจาะจงผู้รับคนอื่น -> คนทั่วไป/สมาชิกอื่นห้ามเห็น
+    if recipient and recipient not in ("*", "ALL_STAFF", "EXECUTIVES"):
+        return False
+
+    # กรองตามระดับสิทธิ์ต้นเรื่อง
+    if vis == "PRIVATE":
+        return False
+    if recipient_tier == "EXECUTIVE_ONLY" or vis == "EXECUTIVE_ONLY":
+        return tier in ("president", "vice_president", "admin")
+    if recipient_tier == "MEMBER_UP" or vis == "GROUP_ONLY":
+        return tier in ("member", "president", "vice_president", "admin")
+    if recipient_tier == "OWNER_ONLY":
+        return False
+    return True
+
+
+def insert_notification(record: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    now = _utc_now_iso()
+    notif_id = record.get("id") or f"NTF-{uuid.uuid4().hex[:10].upper()}"
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO notifications (
+                id, recipient_member_id, recipient_role_tier, visibility_mode,
+                bucket, event_type, actor_member_id, actor_name,
+                title, body, target_type, target_id, target_label,
+                link_path, is_read, read_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                notif_id,
+                str(record.get("recipient_member_id") or "").strip(),
+                str(record.get("recipient_role_tier") or "MEMBER_UP").strip().upper(),
+                str(record.get("visibility_mode") or "GROUP_ONLY").strip().upper(),
+                str(record.get("bucket") or "IN_PROGRESS").strip().upper(),
+                str(record.get("event_type") or "GENERAL").strip().upper(),
+                str(record.get("actor_member_id") or "").strip(),
+                str(record.get("actor_name") or "").strip(),
+                str(record.get("title") or "").strip(),
+                str(record.get("body") or "").strip(),
+                str(record.get("target_type") or "").strip().upper(),
+                str(record.get("target_id") or "").strip(),
+                str(record.get("target_label") or "").strip(),
+                str(record.get("link_path") or "/").strip(),
+                1 if record.get("is_read") else 0,
+                record.get("read_at"),
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM notifications WHERE id = ?", (notif_id,)).fetchone()
+        return _row_to_notification(row)
+
+
+def list_notifications_for_actor(
+    member_id: str,
+    role_tier: str,
+    limit: int = 120,
+    db_path: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    if (role_tier or "public").lower() == "public":
+        return []
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM notifications ORDER BY created_at DESC LIMIT ?",
+            (max(1, min(limit, 300)),),
+        ).fetchall()
+    result: List[Dict[str, Any]] = []
+    for r in rows:
+        item = _row_to_notification(r)
+        if _notification_visible_to_actor(item, member_id, role_tier):
+            # กฎ: คนที่กดทำรายการเองไม่ได้รับแจ้งเตือน ยกเว้นคำสั่งให้แก้ข้อมูล (REVISION_REQUEST)
+            if (
+                item["event_type"] != "REVISION_REQUEST"
+                and item["actor_member_id"]
+                and member_id
+                and item["actor_member_id"] == member_id
+            ):
+                continue
+            result.append(item)
+    return result
+
+
+def mark_notification_read(
+    notification_id: str,
+    member_id: str,
+    role_tier: str,
+    db_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute("SELECT * FROM notifications WHERE id = ?", (notification_id,)).fetchone()
+        if not row:
+            return None
+        item = _row_to_notification(row)
+        if not _notification_visible_to_actor(item, member_id, role_tier):
+            return None
+        now = _utc_now_iso()
+        conn.execute(
+            "UPDATE notifications SET is_read = 1, read_at = COALESCE(read_at, ?) WHERE id = ?",
+            (now, notification_id),
+        )
+        updated = conn.execute("SELECT * FROM notifications WHERE id = ?", (notification_id,)).fetchone()
+        return _row_to_notification(updated) if updated else None
+
+
+def mark_all_notifications_read(
+    member_id: str,
+    role_tier: str,
+    db_path: Optional[Path] = None,
+) -> int:
+    items = list_notifications_for_actor(member_id, role_tier, limit=300, db_path=db_path)
+    unread_ids = [item["id"] for item in items if not item["is_read"]]
+    if not unread_ids:
+        return 0
+    now = _utc_now_iso()
+    placeholders = ",".join("?" for _ in unread_ids)
+    with get_conn(db_path) as conn:
+        conn.execute(
+            f"UPDATE notifications SET is_read = 1, read_at = COALESCE(read_at, ?) WHERE id IN ({placeholders})",
+            [now, *unread_ids],
+        )
+    return len(unread_ids)
+
+
+def insert_note_reply(record: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    now = _utc_now_iso()
+    reply_id = record.get("id") or f"NRP-{uuid.uuid4().hex[:8].upper()}"
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO note_replies (id, note_id, author_member_id, author_name, content, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                reply_id,
+                str(record["note_id"]),
+                str(record["author_member_id"]),
+                str(record["author_name"]),
+                str(record["content"]).strip(),
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM note_replies WHERE id = ?", (reply_id,)).fetchone()
+        return dict(row)
+
+
+def list_note_replies(note_id: str, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM note_replies WHERE note_id = ? ORDER BY created_at ASC",
+            (note_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]

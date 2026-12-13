@@ -28,6 +28,7 @@ import {
 import { motion, useReducedMotion } from 'framer-motion';
 import AppShell from '../../components/AppShell';
 import WorkflowStepList from '../../components/WorkflowStepList';
+import { formatDynamicThaiArea } from '../../utils/plotGeometry';
 import { useThungLom } from '../../context/ThungLomContext';
 import {
   EscalationMode,
@@ -124,6 +125,8 @@ export default function IssueReportsPage() {
     handleUpdateIssueCustomStep,
     handleEscalateIssueToPresident,
     handleDeleteIssueReport,
+    handleApprovePlot,
+    handleSelectPlot,
   } = useThungLom();
   const prefersReducedMotion = useReducedMotion();
 
@@ -164,6 +167,16 @@ export default function IssueReportsPage() {
   const [selectedIssueIds, setSelectedIssueIds] = useState<string[]>([]);
   const isExecutiveOrAdmin = ['ADMIN', 'PRESIDENT', 'VICE_PRESIDENT'].includes(activeActor.role);
   const [categoryTab, setCategoryTab] = useState<ReportCategoryTab>('ALL');
+  const [showPendingPlotsTab, setShowPendingPlotsTab] = useState<boolean>(false);
+  const [rejectPlotIdInReports, setRejectPlotIdInReports] = useState<string | null>(null);
+  const [rejectPlotReasonInReports, setRejectPlotReasonInReports] = useState<string>('');
+  const canReviewPendingPlots = ['MEMBER', 'PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(
+    activeActor.role
+  );
+  const pendingApprovalPlots = useMemo(
+    () => plots.filter((p) => !p.archived && p.approvalStatus === 'PENDING'),
+    [plots]
+  );
   const [audienceFilter, setAudienceFilter] = useState<'ALL' | IssueTargetAudience>('ALL');
   const [mobileReportTab, setMobileReportTab] = useState<'CREATE' | 'TRACK'>('CREATE');
 
@@ -819,9 +832,12 @@ export default function IssueReportsPage() {
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setCategoryTab(key)}
+                  onClick={() => {
+                    setShowPendingPlotsTab(false);
+                    setCategoryTab(key);
+                  }}
                   className={`min-h-[40px] sm:min-h-0 rounded-lg px-3 py-1.5 transition ${
-                    categoryTab === key
+                    !showPendingPlotsTab && categoryTab === key
                       ? 'bg-stone-900 text-white shadow-2xs'
                       : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
                   }`}
@@ -829,7 +845,141 @@ export default function IssueReportsPage() {
                   {label}
                 </button>
               ))}
+              {canReviewPendingPlots && (
+                <button
+                  type="button"
+                  onClick={() => setShowPendingPlotsTab(true)}
+                  className={`min-h-[40px] sm:min-h-0 rounded-lg px-3 py-1.5 transition inline-flex items-center gap-1.5 ${
+                    showPendingPlotsTab
+                      ? 'bg-amber-600 text-white shadow-2xs'
+                      : 'border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200'
+                  }`}
+                >
+                  <span>รออนุมัติแปลง</span>
+                  <span className="rounded-full bg-white/80 dark:bg-stone-900/70 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-900 dark:text-amber-200">
+                    {pendingApprovalPlots.length}
+                  </span>
+                </button>
+              )}
             </div>
+
+            {showPendingPlotsTab && canReviewPendingPlots ? (
+              <div className="space-y-3 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/20 p-3.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-amber-950 dark:text-amber-200">
+                      คิวแปลงนาที่รอตรวจสอบและอนุมัติ ({pendingApprovalPlots.length} แปลง)
+                    </div>
+                    <p className="text-[11px] text-amber-900/80 dark:text-amber-200/80">
+                      แยกจากขั้นตอนแจ้งปัญหา 5 ขั้นชัดเจน อนุมัติหรือไม่อนุมัติที่นี่แล้วแผนที่กับหน้าแอดมินจะอัปเดตตรงกันทันที
+                    </p>
+                  </div>
+                </div>
+                {pendingApprovalPlots.length === 0 ? (
+                  <div className="rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 px-3 py-5 text-center text-stone-600 dark:text-stone-400">
+                    ไม่มีแปลงนาที่รอตรวจสอบในขณะนี้
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {pendingApprovalPlots.map((plot) => (
+                      <div
+                        key={plot.id}
+                        className="rounded-lg border border-amber-200 dark:border-amber-800 bg-white dark:bg-stone-900 p-3 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="font-bold text-stone-900 dark:text-stone-100">
+                              {plot.name}
+                            </div>
+                            <div className="text-[11px] text-stone-600 dark:text-stone-400">
+                              เจ้าของ: {plot.ownerName} • {formatDynamicThaiArea(plot.rai, plot.ngan, plot.wah)} • พันธุ์ {plot.riceVariety}
+                            </div>
+                            {plot.pendingEditReason && (
+                              <div className="text-[11px] text-amber-800 dark:text-amber-300">
+                                หมายเหตุการแก้ไข: {plot.pendingEditReason}
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <Link
+                              href="/"
+                              onClick={() => handleSelectPlot(plot)}
+                              className="inline-flex min-h-9 items-center gap-1 rounded-md border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 px-2.5 py-1.5 font-semibold text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700"
+                            >
+                              <MapPin className="h-3.5 w-3.5" />
+                              <span>ดูแปลงบนแผนที่</span>
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleApprovePlot(plot.id, 'APPROVED');
+                                setStatusBanner(`อนุมัติแปลง "${plot.name}" เรียบร้อยแล้ว`);
+                              }}
+                              className="inline-flex min-h-9 items-center rounded-md bg-emerald-800 px-3 py-1.5 font-bold text-white hover:bg-emerald-900"
+                            >
+                              อนุมัติ
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRejectPlotIdInReports(plot.id);
+                                setRejectPlotReasonInReports('');
+                              }}
+                              className="inline-flex min-h-9 items-center rounded-md border border-rose-300 bg-rose-50 px-3 py-1.5 font-bold text-rose-800 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200"
+                            >
+                              ไม่อนุมัติ
+                            </button>
+                          </div>
+                        </div>
+
+                        {rejectPlotIdInReports === plot.id && (
+                          <div className="rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 p-2.5 space-y-2">
+                            <div className="text-[11px] font-bold text-rose-900 dark:text-rose-200">
+                              เหตุผล / คอมเมนต์ที่ไม่อนุมัติส่งกลับเจ้าของแปลง:
+                            </div>
+                            <textarea
+                              rows={2}
+                              value={rejectPlotReasonInReports}
+                              onChange={(e) => setRejectPlotReasonInReports(e.target.value)}
+                              placeholder="เช่น หมุดมุมแปลงล้ำแนวคันนา กรุณาปรับขอบเขตแล้วส่งใหม่..."
+                              className="w-full rounded-md border border-rose-300 dark:border-rose-700 bg-white dark:bg-stone-900 px-2.5 py-1.5 text-xs text-stone-900 dark:text-stone-100"
+                            />
+                            <div className="flex items-center gap-2 justify-end">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRejectPlotIdInReports(null);
+                                  setRejectPlotReasonInReports('');
+                                }}
+                                className="rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 px-2.5 py-1 text-[11px] font-semibold text-stone-700 dark:text-stone-300"
+                              >
+                                ยกเลิก
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const reason = rejectPlotReasonInReports.trim();
+                                  if (!reason) {
+                                    setStatusBanner('กรุณาระบุเหตุผลก่อนกดยืนยันไม่อนุมัติ');
+                                    return;
+                                  }
+                                  handleApprovePlot(plot.id, 'REJECTED', reason);
+                                  setRejectPlotIdInReports(null);
+                                  setRejectPlotReasonInReports('');
+                                }}
+                                className="rounded-md bg-rose-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-rose-800"
+                              >
+                                ยืนยันไม่อนุมัติและส่งคอมเมนต์
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
 
             <div className="flex flex-wrap gap-2 text-xs font-bold">
               {(

@@ -23,6 +23,7 @@ from typing import Dict, List, Optional, Tuple
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
 from backend import storage, supabase_bridge
 from backend.schemas import (
@@ -926,6 +927,26 @@ def member_review_issue(
 
     updated = storage.update_issue_report(issue_id, updates)
     assert updated is not None
+    try:
+        storage.insert_notification(
+            {
+                "recipient_member_id": str(issue.get("owner_member_id") or ""),
+                "recipient_role_tier": "OWNER_ONLY",
+                "visibility_mode": str(issue.get("map_alert_visibility") or "GROUP_ONLY"),
+                "bucket": "IN_PROGRESS",
+                "event_type": "ISSUE_STAGE",
+                "actor_member_id": actor.member_code or actor.user_id or "",
+                "actor_name": actor_display,
+                "title": f"สมาชิกตรวจเรื่องแจ้งปัญหา: {issue.get('plot_name') or issue.get('issue_type')}",
+                "body": (payload.note or "").strip() or f"อัปเดตสถานะเป็นกำลังตรวจสอบ ({updated.get('workflow_stage')})",
+                "target_type": "ISSUE",
+                "target_id": issue_id,
+                "target_label": str(issue.get("plot_name") or issue.get("issue_type") or issue_id),
+                "link_path": f"/reports?focusIssue={issue_id}",
+            }
+        )
+    except Exception:
+        pass
     return updated
 
 
@@ -1058,6 +1079,31 @@ def update_issue_status(
 
     updated = storage.update_issue_report(issue_id, updates)
     assert updated is not None
+    try:
+        is_done = str(payload.status) == "แก้ไขแล้ว"
+        storage.insert_notification(
+            {
+                "recipient_member_id": str(issue.get("owner_member_id") or ""),
+                "recipient_role_tier": "OWNER_ONLY",
+                "visibility_mode": str(issue.get("map_alert_visibility") or "GROUP_ONLY"),
+                "bucket": "DONE" if is_done else "IN_PROGRESS",
+                "event_type": "ISSUE_STAGE",
+                "actor_member_id": actor.member_code or actor.user_id or "",
+                "actor_name": actor_display,
+                "title": (
+                    f"แก้ไขปัญหาเรียบร้อยแล้ว: {issue.get('plot_name') or issue.get('issue_type')}"
+                    if is_done
+                    else f"อัปเดตขั้นตอนปัญหา: {issue.get('plot_name') or issue.get('issue_type')}"
+                ),
+                "body": (payload.solution or "").strip() or f"สถานะล่าสุด: {payload.status}",
+                "target_type": "ISSUE",
+                "target_id": issue_id,
+                "target_label": str(issue.get("plot_name") or issue.get("issue_type") or issue_id),
+                "link_path": f"/reports?focusIssue={issue_id}",
+            }
+        )
+    except Exception:
+        pass
     return updated
 
 
@@ -1095,6 +1141,26 @@ def add_issue_reply(
     )
     updated = storage.update_issue_report(issue_id, {"replies": replies})
     assert updated is not None
+    try:
+        storage.insert_notification(
+            {
+                "recipient_member_id": str(issue.get("owner_member_id") or ""),
+                "recipient_role_tier": "OWNER_ONLY",
+                "visibility_mode": str(issue.get("map_alert_visibility") or "GROUP_ONLY"),
+                "bucket": "ACTION_REQUIRED",
+                "event_type": "ISSUE_REPLY",
+                "actor_member_id": actor.member_code or actor.user_id or "",
+                "actor_name": (payload.author_name or actor.name.split(" (")[0]).strip(),
+                "title": f"มีความคิดเห็นใหม่ในเรื่อง: {issue.get('plot_name') or issue.get('issue_type')}",
+                "body": payload.message.strip()[:160],
+                "target_type": "ISSUE",
+                "target_id": issue_id,
+                "target_label": str(issue.get("plot_name") or issue.get("issue_type") or issue_id),
+                "link_path": f"/reports?focusIssue={issue_id}",
+            }
+        )
+    except Exception:
+        pass
     return updated
 
 
@@ -3408,3 +3474,201 @@ def dispatch_webhook_alert_endpoint(
             }
     except Exception as exc:
         return {"sent": False, "configured": True, "detail": f"ส่ง Webhook ไม่สำเร็จ: {exc}"}
+
+
+# =============================================================================
+# ศูนย์แจ้งเตือนรวม (Unified Notifications) & ตอบกลับใต้โน้ต (Note Replies)
+# =============================================================================
+
+
+class NotificationEmitBody(BaseModel):
+    recipient_member_id: str = ""
+    recipient_role_tier: str = "MEMBER_UP"
+    visibility_mode: str = "GROUP_ONLY"
+    bucket: str = "ACTION_REQUIRED"
+    event_type: str = "GENERAL"
+    title: str
+    body: str = ""
+    target_type: str = ""
+    target_id: str = ""
+    target_label: str = ""
+    link_path: str = "/"
+
+
+class RevisionRequestBody(BaseModel):
+    target_type: str  # PLOT | FOLDER | NOTE | PHOTO
+    target_id: str
+    target_label: str = ""
+    owner_member_id: str
+    message: str
+    visibility_mode: str = "GROUP_ONLY"
+    link_path: str = "/"
+
+
+class NoteReplyCreateBody(BaseModel):
+    content: str
+    note_owner_member_id: str = ""
+    note_title: str = ""
+
+
+@app.get("/api/v1/notifications", tags=["Notifications"])
+def list_notifications_endpoint(
+    actor: ActorContext = Depends(get_actor_context),
+) -> List[dict]:
+    if actor.role_tier == "public":
+        return []
+    return storage.list_notifications_for_actor(
+        member_id=actor.member_code or actor.user_id or "",
+        role_tier=actor.role_tier,
+    )
+
+
+@app.post("/api/v1/notifications/{notification_id}/read", tags=["Notifications"])
+def mark_notification_read_endpoint(
+    notification_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อน")
+    updated = storage.mark_notification_read(
+        notification_id=notification_id,
+        member_id=actor.member_code or actor.user_id or "",
+        role_tier=actor.role_tier,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="ไม่พบแจ้งเตือนนี้หรือไม่มีสิทธิ์เข้าถึง")
+    return updated
+
+
+@app.post("/api/v1/notifications/read-all", tags=["Notifications"])
+def mark_all_notifications_read_endpoint(
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        return {"marked": 0}
+    marked = storage.mark_all_notifications_read(
+        member_id=actor.member_code or actor.user_id or "",
+        role_tier=actor.role_tier,
+    )
+    return {"marked": marked}
+
+
+@app.post("/api/v1/notifications/emit", status_code=status.HTTP_201_CREATED, tags=["Notifications"])
+def emit_notification_endpoint(
+    payload: NotificationEmitBody,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="ผู้เยี่ยมชมไม่สามารถส่งแจ้งเตือนได้")
+    if not payload.title.strip():
+        raise HTTPException(status_code=400, detail="กรุณาระบุหัวข้อแจ้งเตือน")
+    return storage.insert_notification(
+        {
+            "recipient_member_id": payload.recipient_member_id.strip(),
+            "recipient_role_tier": payload.recipient_role_tier.strip().upper(),
+            "visibility_mode": payload.visibility_mode.strip().upper(),
+            "bucket": payload.bucket.strip().upper(),
+            "event_type": payload.event_type.strip().upper(),
+            "actor_member_id": actor.member_code or actor.user_id or "",
+            "actor_name": actor.name.split(" (")[0],
+            "title": payload.title.strip(),
+            "body": payload.body.strip(),
+            "target_type": payload.target_type.strip().upper(),
+            "target_id": payload.target_id.strip(),
+            "target_label": payload.target_label.strip(),
+            "link_path": payload.link_path.strip() or "/",
+        }
+    )
+
+
+@app.post(
+    "/api/v1/notifications/revision-request",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Notifications"],
+)
+def create_revision_request_endpoint(
+    payload: RevisionRequestBody,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    """เหตุการณ์ที่ 6: สั่งให้เจ้าของแก้ข้อมูลแปลง/แฟ้ม/โน้ต/รูป (เฉพาะสมาชิก/ผู้บริหาร/แอดมิน)"""
+    if actor.role_tier not in ("member", "president", "vice_president", "admin"):
+        raise HTTPException(status_code=403, detail="เฉพาะผู้มีสิทธิ์ตรวจสอบเท่านั้นที่สั่งแก้ข้อมูลได้")
+    if not payload.message.strip():
+        raise HTTPException(status_code=400, detail="กรุณาระบุรายละเอียดที่ต้องการให้แก้ไข")
+    return storage.insert_notification(
+        {
+            "recipient_member_id": payload.owner_member_id.strip(),
+            "recipient_role_tier": "OWNER_ONLY",
+            "visibility_mode": payload.visibility_mode.strip().upper(),
+            "bucket": "ACTION_REQUIRED",
+            "event_type": "REVISION_REQUEST",
+            "actor_member_id": actor.member_code or actor.user_id or "",
+            "actor_name": actor.name.split(" (")[0],
+            "title": f"ขอให้แก้ไขข้อมูล: {payload.target_label or payload.target_type}",
+            "body": payload.message.strip(),
+            "target_type": payload.target_type.strip().upper(),
+            "target_id": payload.target_id.strip(),
+            "target_label": payload.target_label.strip(),
+            "link_path": payload.link_path.strip() or "/",
+        }
+    )
+
+
+@app.get("/api/v1/notes/{note_id}/replies", tags=["Activity Logs & Privacy"])
+def list_note_replies_endpoint(
+    note_id: str,
+    actor: ActorContext = Depends(get_actor_context),
+) -> List[dict]:
+    if actor.role_tier == "public":
+        return []
+    return storage.list_note_replies(note_id)
+
+
+@app.post(
+    "/api/v1/notes/{note_id}/replies",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Activity Logs & Privacy"],
+)
+def create_note_reply_endpoint(
+    note_id: str,
+    payload: NoteReplyCreateBody,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    """เหตุการณ์ที่ 5: ตอบกลับใต้โน้ตเดิมโดยไม่สร้างโน้ตใหม่แยก"""
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนตอบกลับโน้ต")
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="กรุณาพิมพ์ข้อความตอบกลับ")
+    reply = storage.insert_note_reply(
+        {
+            "note_id": note_id,
+            "author_member_id": actor.member_code or actor.user_id or "",
+            "author_name": actor.name.split(" (")[0],
+            "content": content,
+        }
+    )
+    owner_id = payload.note_owner_member_id.strip()
+    actor_id = actor.member_code or actor.user_id or ""
+    if owner_id and owner_id != actor_id:
+        try:
+            storage.insert_notification(
+                {
+                    "recipient_member_id": owner_id,
+                    "recipient_role_tier": "OWNER_ONLY",
+                    "visibility_mode": "GROUP_ONLY",
+                    "bucket": "ACTION_REQUIRED",
+                    "event_type": "NOTE_REPLY",
+                    "actor_member_id": actor_id,
+                    "actor_name": actor.name.split(" (")[0],
+                    "title": f"มีคำตอบกลับใต้โน้ต: {payload.note_title or note_id}",
+                    "body": content[:160],
+                    "target_type": "NOTE",
+                    "target_id": note_id,
+                    "target_label": payload.note_title or note_id,
+                    "link_path": f"/checklists?focusNote={note_id}",
+                }
+            )
+        except Exception:
+            pass
+    return reply

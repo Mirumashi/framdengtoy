@@ -461,7 +461,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                     </div>
                   )}
                 </div>
-                <div className="pt-1.5 mt-1 border-t border-[var(--border-hairline)]">
+                <div className="pt-1.5 mt-1 border-t border-[var(--border-hairline)] space-y-1">
+                  <DropdownMenuItem asChild>
+                    <Link
+                      href="/notifications"
+                      className="w-full flex items-center justify-between rounded-md px-2 py-1.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                    >
+                      <span>เปิดหน้าแจ้งเตือนรวม (3 กอง)</span>
+                      <span>→</span>
+                    </Link>
+                  </DropdownMenuItem>
                   <button
                     type="button"
                     onClick={toggleToastEnabled}

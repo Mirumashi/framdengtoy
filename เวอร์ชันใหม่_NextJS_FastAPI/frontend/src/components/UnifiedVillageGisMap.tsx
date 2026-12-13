@@ -838,10 +838,31 @@ export default function UnifiedVillageGisMap({
       const isMine =
         plot.memberId === activeActor.memberId || plot.userId === activeActor.userId;
 
-      const plotActiveAlerts = issueReports.filter(
-        (iss) => iss.plotId === plot.id && canViewMapIssueAlert(activeActor, iss, plot)
-      );
+      const plotActiveAlerts = issueReports
+        .filter(
+          (iss) =>
+            iss.plotId === plot.id &&
+            iss.status !== 'แก้ไขแล้ว' &&
+            iss.workflowStage !== 'RESOLVED' &&
+            canViewMapIssueAlert(activeActor, iss, plot)
+        )
+        .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
       const hasActiveAlert = plotActiveAlerts.length > 0;
+      const canViewApprovalBadge =
+        isMine || ['MEMBER', 'PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(activeActor.role);
+      const isPendingApproval = plot.approvalStatus === 'PENDING' && canViewApprovalBadge;
+      const isRejectedApproval = plot.approvalStatus === 'REJECTED' && canViewApprovalBadge;
+
+      const oldestAlert = plotActiveAlerts[0];
+      const getShortIssueStepLabel = (iss: typeof oldestAlert): string => {
+        if (!iss) return 'รับเรื่อง';
+        const pendingCustom = (iss.customSteps ?? []).find((s) => s.status !== 'DONE');
+        if (pendingCustom?.title) return pendingCustom.title.slice(0, 14);
+        if (iss.workflowStage === 'IN_PROGRESS' || iss.status === 'กำลังตรวจสอบ') return 'กำลังแก้';
+        if (iss.workflowStage === 'ESCALATED_TO_EXECUTIVES') return 'ส่งต่อประธาน';
+        if (iss.workflowStage === 'MEMBER_REVIEWED') return 'สมาชิกตรวจ';
+        return 'รับเรื่อง';
+      };
 
       const plotLogs = activityLogs
         .filter((log) => log.plotId === plot.id && canViewActivityLog(activeActor, plot, log))
@@ -855,10 +876,19 @@ export default function UnifiedVillageGisMap({
       const polygon = L.polygon(plot.points as L.LatLngExpression[], {
         color: isSelected
           ? '#ffffff'
+          : isRejectedApproval
+          ? '#991b1b'
+          : isPendingApproval
+          ? '#f59e0b'
           : hasActiveAlert
           ? '#dc2626'
           : plot.strokeColor || plot.color || '#1b5e20',
-        weight: isSelected || (isVarietyFiltered && matchesVariety) ? 3.5 : hasActiveAlert ? 3 : 2,
+        weight:
+          isSelected || (isVarietyFiltered && matchesVariety)
+            ? 3.5
+            : isPendingApproval || isRejectedApproval || hasActiveAlert
+            ? 3
+            : 2,
         opacity: isVarietyFiltered && !matchesVariety ? 0.25 : 1,
         fillColor: plot.color || '#1b5e20',
         fillOpacity:
@@ -867,12 +897,19 @@ export default function UnifiedVillageGisMap({
             : isSelected || (isVarietyFiltered && matchesVariety)
             ? 0.44
             : 0.26,
-        dashArray: isSelected ? undefined : '4 3',
+        dashArray: isSelected ? undefined : isPendingApproval ? '6 4' : '4 3',
         interactive: !isDrawNewPlotMode,
       });
 
       const alertTooltipHtml = hasActiveAlert
-        ? `<div class="thunglom-popup-danger" style="margin-top:3px;font-size:11px;font-weight:700;">🔴 แจ้งปัญหา/ขอความช่วยเหลือ (${plotActiveAlerts[0].status})</div>`
+        ? `<div class="thunglom-popup-danger" style="margin-top:3px;font-size:11px;font-weight:700;">🔴 ${getShortIssueStepLabel(oldestAlert)}${
+            plotActiveAlerts.length > 1 ? ` +${plotActiveAlerts.length - 1}` : ''
+          }</div>`
+        : '';
+      const approvalTooltipHtml = isPendingApproval
+        ? `<div style="margin-top:2px;font-size:11px;font-weight:700;color:#d97706;">🟡 รออนุมัติแปลง</div>`
+        : isRejectedApproval
+        ? `<div style="margin-top:2px;font-size:11px;font-weight:700;color:#991b1b;">⚠ ต้องแก้แปลง</div>`
         : '';
 
       polygon.bindTooltip(
@@ -882,6 +919,7 @@ export default function UnifiedVillageGisMap({
             isMine ? ' • แปลงของท่าน' : ''
           }</div>
           <div style="color:var(--ink-secondary);font-size:11px;">${plot.rai} ไร่ ${plot.ngan} งาน ${plot.wah} ตร.ว. • พันธุ์ ${plot.riceVariety}</div>
+          ${approvalTooltipHtml}
           ${alertTooltipHtml}
         </div>`,
         { sticky: true, direction: 'top', className: 'thunglom-plot-tooltip' }
