@@ -113,6 +113,7 @@ export default function IssueReportsPage() {
   const {
     activeActor,
     plots,
+    servicePins,
     selectedPlot,
     issueReports,
     setStatusBanner,
@@ -131,6 +132,9 @@ export default function IssueReportsPage() {
   const prefersReducedMotion = useReducedMotion();
 
   const [issueAudience, setIssueAudience] = useState<IssueTargetAudience>('GROUP_ORG');
+  const [reportMode, setReportMode] = useState<'OWN_PLOT' | 'SEARCH_REPORT'>('OWN_PLOT');
+  const [searchTargetQuery, setSearchTargetQuery] = useState<string>('');
+  const [selectedServiceTargetId, setSelectedServiceTargetId] = useState<string>('');
   const [issuePlotId, setIssuePlotId] = useState<string>(selectedPlot.id);
   const [issueType, setIssueType] = useState<string>('โรคใบไหม้ / โรคใบจุดสีน้ำตาล');
   const [issueSeverity, setIssueSeverity] = useState<string>('ปานกลาง (ต้องรีบดูแล)');
@@ -301,27 +305,90 @@ export default function IssueReportsPage() {
     setFormError('');
   };
 
+  const actorShortName = activeActor.name.split(' (')[0].trim();
+  const ownPlots = useMemo(
+    () =>
+      plots.filter(
+        (p) =>
+          !p.archived &&
+          (p.ownerName === activeActor.name || p.ownerName === actorShortName)
+      ),
+    [plots, activeActor.name, actorShortName]
+  );
+  const searchNeedle = searchTargetQuery.trim().toLowerCase();
+  const matchedPlotsForReport = useMemo(() => {
+    const active = plots.filter((p) => !p.archived);
+    if (!searchNeedle) return active.slice(0, 8);
+    return active
+      .filter(
+        (p) =>
+          p.name.toLowerCase().includes(searchNeedle) ||
+          (p.ownerName || '').toLowerCase().includes(searchNeedle)
+      )
+      .slice(0, 12);
+  }, [plots, searchNeedle]);
+  const matchedPinsForReport = useMemo(() => {
+    if (!searchNeedle) return servicePins.slice(0, 6);
+    return servicePins
+      .filter(
+        (pin) =>
+          pin.name.toLowerCase().includes(searchNeedle) ||
+          (pin.ownerName || '').toLowerCase().includes(searchNeedle)
+      )
+      .slice(0, 10);
+  }, [servicePins, searchNeedle]);
+  const selectedServiceTarget = useMemo(
+    () => servicePins.find((p) => p.id === selectedServiceTargetId) ?? null,
+    [servicePins, selectedServiceTargetId]
+  );
+
+  useEffect(() => {
+    if (reportMode === 'OWN_PLOT' && ownPlots.length > 0 && !ownPlots.some((p) => p.id === issuePlotId)) {
+      setIssuePlotId(ownPlots[0].id);
+    }
+  }, [reportMode, ownPlots, issuePlotId]);
+
   const onSubmitIssue = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+    if (reportMode === 'OWN_PLOT' && ownPlots.length === 0) {
+      setFormError('ยังไม่พบแปลงนาที่เป็นชื่อของคุณ กรุณาเปลี่ยนไปใช้โหมด "รีพอตแปลง / บริการอื่น"');
+      return;
+    }
+    if (reportMode === 'SEARCH_REPORT' && !selectedServiceTarget && !issuePlotId) {
+      setFormError('กรุณาค้นหาและเลือกแปลงนาหรือหมุดบริการที่ต้องการรีพอต');
+      return;
+    }
     if (!issueDetail.trim()) {
       setFormError('กรุณากรอกรายละเอียดปัญหาหรือสิ่งที่ต้องการขอรับความช่วยเหลือ');
       return;
     }
     const isSeedlingRequest =
       issueType.includes('ขอรับต้นกล้า') || issueType.includes('เมล็ดพันธุ์สนับสนุน');
-    if ((activeActor.role === 'FARMER' || isSeedlingRequest) && !issuePhotoUrl) {
+    if (
+      reportMode === 'OWN_PLOT' &&
+      (activeActor.role === 'FARMER' || isSeedlingRequest) &&
+      !issuePhotoUrl
+    ) {
       setFormError(
         'กรุณาแนบรูปภาพหลักฐานจากแปลงนา (หรือกดปุ่มใช้ภาพตัวอย่างด้านบน) ก่อนส่งคำร้องแจ้งปัญหาหรือขอรับต้นกล้า'
       );
       return;
     }
+    const submitPlotId =
+      reportMode === 'SEARCH_REPORT' && selectedServiceTarget
+        ? ownPlots[0]?.id || plots[0]?.id || issuePlotId
+        : issuePlotId;
+    const submitDetail =
+      reportMode === 'SEARCH_REPORT' && selectedServiceTarget
+        ? `[รีพอตหมุดบริการ: ${selectedServiceTarget.name}] ${issueDetail.trim()}`
+        : issueDetail;
     const ok = await handleSubmitIssueReport({
-      plotId: issuePlotId,
+      plotId: submitPlotId,
       targetAudience: issueAudience,
       issueType,
       severity: issueSeverity,
-      detail: issueDetail,
+      detail: submitDetail,
       solution: issueSolution,
       photoUrl: issuePhotoUrl || undefined,
       escalationMode: canConfigureRoutingAndAlert ? issueEscalationMode : 'MANUAL',
@@ -329,6 +396,8 @@ export default function IssueReportsPage() {
     });
     if (ok) {
       resetSubmitForm();
+      setSearchTargetQuery('');
+      setSelectedServiceTargetId('');
     }
   };
 
@@ -436,15 +505,15 @@ export default function IssueReportsPage() {
               onClick={() => setStatusFilter(statusFilter === 'ESCALATED' ? 'ALL' : 'ESCALATED')}
               className={`rounded-xl border p-4 text-left transition ${
                 statusFilter === 'ESCALATED'
-                  ? 'border-purple-600 bg-purple-50 ring-2 ring-purple-300'
-                  : 'border-purple-200 bg-purple-50/60 hover:bg-purple-50'
+                  ? 'border-sky-600 bg-sky-50 ring-2 ring-sky-300'
+                  : 'border-sky-200 bg-sky-50/60 hover:bg-sky-50'
               }`}
             >
-              <div className="text-sm font-bold text-purple-900">ส่งต่อถึงประธานและรองประธาน</div>
-              <div className="mt-1 font-heading text-3xl font-extrabold text-purple-950">
+              <div className="text-sm font-bold text-sky-900">ส่งต่อถึงประธานและรองประธาน</div>
+              <div className="mt-1 font-heading text-3xl font-extrabold text-sky-950">
                 {summary.escalated}
               </div>
-              <div className="mt-0.5 text-xs text-purple-800">ผ่านสมาชิกตรวจและส่งต่อผู้บริหารแล้ว</div>
+              <div className="mt-0.5 text-xs text-sky-800">ผ่านสมาชิกตรวจและส่งต่อผู้บริหารแล้ว</div>
             </button>
           </div>
         </section>
@@ -523,23 +592,134 @@ export default function IssueReportsPage() {
                 </button>
               </div>
 
-              <div>
-                <label className="block font-bold text-stone-800 mb-1.5">
-                  1. เลือกแปลงนาต้นทาง (แนบพิกัดอัตโนมัติ):
+              <div className="space-y-2.5">
+                <label className="block font-bold text-stone-800">
+                  1. เลือกรูปแบบการแจ้ง:
                 </label>
-                <select
-                  value={issuePlotId}
-                  onChange={(e) => setIssuePlotId(e.target.value)}
-                  className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900"
-                >
-                  {plots.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} — {p.rai} ไร่ {p.ngan} งาน
-                    </option>
-                  ))}
-                </select>
-                {selectedSourcePlot?.points?.[0] && (
-                  <div className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReportMode('OWN_PLOT');
+                      setSelectedServiceTargetId('');
+                      if (ownPlots[0]) setIssuePlotId(ownPlots[0].id);
+                    }}
+                    className={`rounded-xl border-2 px-3 py-2 text-left text-xs font-bold transition ${
+                      reportMode === 'OWN_PLOT'
+                        ? 'border-emerald-700 bg-emerald-50 text-emerald-950'
+                        : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                    }`}
+                  >
+                    <span className="block">แจ้งปัญหาแปลงตัวเอง</span>
+                    <span className="block text-[11px] font-normal opacity-80">เลือกได้เฉพาะแปลงของคุณ</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReportMode('SEARCH_REPORT')}
+                    className={`rounded-xl border-2 px-3 py-2 text-left text-xs font-bold transition ${
+                      reportMode === 'SEARCH_REPORT'
+                        ? 'border-sky-700 bg-sky-50 text-sky-950'
+                        : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                    }`}
+                  >
+                    <span className="block">รีพอตแปลง / บริการอื่น</span>
+                    <span className="block text-[11px] font-normal opacity-80">ค้นหาจากชื่อแปลงหรือบริการ</span>
+                  </button>
+                </div>
+
+                {reportMode === 'OWN_PLOT' ? (
+                  ownPlots.length > 0 ? (
+                    <select
+                      value={issuePlotId}
+                      onChange={(e) => setIssuePlotId(e.target.value)}
+                      className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-stone-900"
+                    >
+                      {ownPlots.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} — {p.rai} ไร่ {p.ngan} งาน
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-semibold text-amber-900">
+                      ยังไม่พบแปลงนาที่เป็นชื่อของคุณ ({actorShortName}) กรุณาเลือกโหมด &ldquo;รีพอตแปลง / บริการอื่น&rdquo; แทนครับ
+                    </div>
+                  )
+                ) : (
+                  <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50/40 p-2.5">
+                    <Input
+                      type="text"
+                      value={searchTargetQuery}
+                      onChange={(e) => setSearchTargetQuery(e.target.value)}
+                      placeholder="พิมพ์ชื่อแปลงนา หรือชื่อบริการเพื่อค้นหา..."
+                      className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900"
+                    />
+                    <div className="max-h-44 overflow-y-auto space-y-1 text-xs">
+                      {matchedPlotsForReport.length > 0 && (
+                        <div className="px-1 pt-0.5 text-[10.5px] font-bold text-stone-500">แปลงนา</div>
+                      )}
+                      {matchedPlotsForReport.map((p) => {
+                        const active = !selectedServiceTargetId && issuePlotId === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedServiceTargetId('');
+                              setIssuePlotId(p.id);
+                            }}
+                            className={`w-full rounded-lg border px-2.5 py-1.5 text-left transition ${
+                              active
+                                ? 'border-emerald-700 bg-emerald-50 font-bold text-emerald-950'
+                                : 'border-stone-200 bg-white text-stone-800 hover:bg-stone-50'
+                            }`}
+                          >
+                            <span className="block truncate">{p.name}</span>
+                            <span className="block text-[10.5px] font-normal text-stone-500">
+                              เจ้าของ: {p.ownerName || 'สมาชิก'} • {p.rai} ไร่ {p.ngan} งาน
+                            </span>
+                          </button>
+                        );
+                      })}
+                      {matchedPinsForReport.length > 0 && (
+                        <div className="px-1 pt-1.5 text-[10.5px] font-bold text-stone-500">หมุดบริการชุมชน</div>
+                      )}
+                      {matchedPinsForReport.map((pin) => {
+                        const active = selectedServiceTargetId === pin.id;
+                        return (
+                          <button
+                            key={pin.id}
+                            type="button"
+                            onClick={() => setSelectedServiceTargetId(pin.id)}
+                            className={`w-full rounded-lg border px-2.5 py-1.5 text-left transition ${
+                              active
+                                ? 'border-sky-700 bg-sky-100 font-bold text-sky-950'
+                                : 'border-stone-200 bg-white text-stone-800 hover:bg-stone-50'
+                            }`}
+                          >
+                            <span className="block truncate">{pin.name}</span>
+                            <span className="block text-[10.5px] font-normal text-stone-500">
+                              ผู้ให้บริการ: {pin.ownerName || 'สมาชิก'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                      {matchedPlotsForReport.length === 0 && matchedPinsForReport.length === 0 && (
+                        <div className="px-2 py-2 text-center text-[11px] text-stone-500">
+                          ไม่พบแปลงนาหรือบริการที่ตรงกับ &ldquo;{searchTargetQuery}&rdquo;
+                        </div>
+                      )}
+                    </div>
+                    {selectedServiceTarget && (
+                      <div className="text-[11px] font-bold text-sky-800">
+                        กำลังรีพอตบริการ: {selectedServiceTarget.name}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {reportMode === 'OWN_PLOT' && selectedSourcePlot?.points?.[0] && (
+                  <div className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
                     <MapPin className="h-3.5 w-3.5" />
                     <span>
                       พิกัดแปลง: {selectedSourcePlot.points[0][0].toFixed(5)},{' '}
@@ -662,103 +842,45 @@ export default function IssueReportsPage() {
               </div>
 
               {canConfigureRoutingAndAlert && (
-                <>
-                  <div className="rounded-xl border border-purple-200 bg-purple-50/50 p-3.5 space-y-2">
-                    <div className="font-bold text-purple-950 text-xs">
-                      5. รูปแบบการส่งต่อให้ประธานและรองประธานหลังสมาชิกกลุ่มตรวจสอบแล้ว:
-                    </div>
-                    <div className="grid grid-cols-1 gap-2 text-xs">
-                      <label
-                        className={`flex cursor-pointer items-center gap-2 rounded-lg border p-2.5 font-semibold ${
-                          issueEscalationMode === 'AUTO'
-                            ? 'border-purple-700 bg-purple-100 text-purple-950'
-                            : 'border-stone-200 bg-white text-stone-700'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="issueEscalationMode"
-                          value="AUTO"
-                          checked={issueEscalationMode === 'AUTO'}
-                          onChange={() => setIssueEscalationMode('AUTO')}
-                          className="accent-purple-800"
-                        />
-                        <span>ส่งต่ออัตโนมัติ (Auto) ทันทีเมื่อตรวจผ่าน</span>
-                      </label>
-                      <label
-                        className={`flex cursor-pointer items-center gap-2 rounded-lg border p-2.5 font-semibold ${
-                          issueEscalationMode === 'MANUAL'
-                            ? 'border-purple-700 bg-purple-100 text-purple-950'
-                            : 'border-stone-200 bg-white text-stone-700'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="issueEscalationMode"
-                          value="MANUAL"
-                          checked={issueEscalationMode === 'MANUAL'}
-                          onChange={() => setIssueEscalationMode('MANUAL')}
-                          className="accent-purple-800"
-                        />
-                        <span>ส่งต่อแบบกำหนดเอง (Manual) ติ๊กยืนยันก่อนส่ง</span>
-                      </label>
-                      <label
-                        className={`flex cursor-pointer items-center gap-2 rounded-lg border p-2.5 font-semibold ${
-                          issueEscalationMode === 'NONE'
-                            ? 'border-emerald-700 bg-emerald-100 text-emerald-950'
-                            : 'border-stone-200 bg-white text-stone-700'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="issueEscalationMode"
-                          value="NONE"
-                          checked={issueEscalationMode === 'NONE'}
-                          onChange={() => setIssueEscalationMode('NONE')}
-                          className="accent-emerald-800"
-                        />
-                        <span>ไม่ส่งต่อประธาน/รองประธาน (จบในระดับสมาชิกกลุ่ม)</span>
-                      </label>
-                    </div>
+                <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3.5 space-y-2">
+                  <div className="font-bold text-rose-950 text-xs">
+                    5. ใครเห็นจุดแดงบนแผนที่ได้บ้าง?
                   </div>
-
-                  <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3.5 space-y-2">
-                    <div className="font-bold text-rose-950 text-xs">
-                      6. สิทธิ์การแสดงจุดแดงแจ้งเตือนบนแผนที่แปลงนา:
-                    </div>
-                    <div className="grid grid-cols-1 gap-2 text-xs">
-                      {(['FARMER', 'MEMBERS', 'LEADERS'] as MapAlertVisibility[]).map((scopeKey) => {
-                        const meta = MAP_ALERT_VISIBILITY_META[scopeKey];
-                        const active = issueMapVisibility === scopeKey;
-                        return (
-                          <label
-                            key={scopeKey}
-                            className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 font-semibold ${
-                              active
-                                ? 'border-rose-700 bg-rose-100 text-rose-950'
-                                : 'border-stone-200 bg-white text-stone-700'
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name="issueMapVisibility"
-                              value={scopeKey}
-                              checked={active}
-                              onChange={() => setIssueMapVisibility(scopeKey)}
-                              className="mt-0.5 accent-rose-700"
-                            />
-                            <span>
-                              <span className="block font-bold">{meta.label}</span>
-                              <span className="block text-[11px] font-normal opacity-80">
-                                {meta.description}
-                              </span>
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
+                  <div className="grid grid-cols-1 gap-2 text-xs">
+                    {(
+                      [
+                        { key: 'FARMER' as MapAlertVisibility, label: 'เจ้าของแปลงกับคนแจ้ง', desc: 'คนอื่นไม่เห็นจุดแดงนี้' },
+                        { key: 'MEMBERS' as MapAlertVisibility, label: 'คนในกลุ่มทั้งหมด', desc: 'ซ่อนจากคนนอก/ผู้เยี่ยมชม' },
+                        { key: 'LEADERS' as MapAlertVisibility, label: 'ประธาน รองประธาน และแอดมิน', desc: 'ซ่อนจากคนอื่นทั้งหมด' },
+                      ]
+                    ).map((item) => {
+                      const active = issueMapVisibility === item.key;
+                      return (
+                        <label
+                          key={item.key}
+                          className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 font-semibold ${
+                            active
+                              ? 'border-rose-700 bg-rose-100 text-rose-950'
+                              : 'border-stone-200 bg-white text-stone-700'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="issueMapVisibility"
+                            value={item.key}
+                            checked={active}
+                            onChange={() => setIssueMapVisibility(item.key)}
+                            className="mt-0.5 accent-rose-700"
+                          />
+                          <span>
+                            <span className="block font-bold">{item.label}</span>
+                            <span className="block text-[11px] font-normal opacity-80">{item.desc}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
                   </div>
-                </>
+                </div>
               )}
 
               {formError && (
@@ -1054,6 +1176,47 @@ export default function IssueReportsPage() {
                     ISSUE_WORKFLOW_STAGES[0];
                   const currentStepNum = currentStageObj.step;
 
+                  const formatShortThaiDate = (raw?: string | null) => {
+                    if (!raw) return '';
+                    const d = new Date(raw);
+                    if (Number.isNaN(d.getTime())) return String(raw).slice(0, 10);
+                    return d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+                  };
+
+                  const currentActionSummary =
+                    workflowStage === 'SUBMITTED'
+                      ? 'รับเรื่องแล้ว · รอสมาชิกกลุ่มตรวจสอบเบื้องต้น'
+                      : workflowStage === 'MEMBER_REVIEWED'
+                      ? `สมาชิกตรวจแล้ว${item.memberReviewedBy ? ` โดย ${item.memberReviewedBy}` : ''} · รอส่งต่อผู้บริหาร`
+                      : workflowStage === 'ESCALATED_TO_EXECUTIVES'
+                      ? `ส่งต่อถึงประธานและรองประธานแล้ว${item.escalatedBy ? ` โดย ${item.escalatedBy}` : ''} · รอดำเนินการแก้ไข`
+                      : workflowStage === 'IN_PROGRESS'
+                      ? `กำลังดำเนินการแก้ไข${item.updatedBy ? ` โดย ${item.updatedBy}` : ''}`
+                      : `แก้ไขเรียบร้อยแล้ว${item.updatedBy ? ` โดย ${item.updatedBy}` : ''}`;
+
+                  const getStageDetailMeta = (stageKey: string) => {
+                    if (stageKey === 'SUBMITTED') {
+                      return `${item.ownerName}${item.date ? ` • ${item.date}` : ''}`;
+                    }
+                    if (stageKey === 'MEMBER_REVIEWED' && item.memberReviewedBy) {
+                      const dt = formatShortThaiDate(item.memberReviewedAt);
+                      return `${item.memberReviewedBy}${dt ? ` • ${dt}` : ''}`;
+                    }
+                    if (stageKey === 'ESCALATED_TO_EXECUTIVES' && item.escalatedBy) {
+                      const dt = formatShortThaiDate(item.escalatedAt);
+                      return `${item.escalatedBy}${dt ? ` • ${dt}` : ''}`;
+                    }
+                    if (stageKey === 'IN_PROGRESS' && workflowStage === 'IN_PROGRESS' && item.updatedBy) {
+                      const dt = formatShortThaiDate(item.updatedAt);
+                      return `${item.updatedBy}${dt ? ` • ${dt}` : ''}`;
+                    }
+                    if (stageKey === 'RESOLVED' && workflowStage === 'RESOLVED' && item.updatedBy) {
+                      const dt = formatShortThaiDate(item.updatedAt);
+                      return `${item.updatedBy}${dt ? ` • ${dt}` : ''}`;
+                    }
+                    return '';
+                  };
+
                   const isPending = item.status === 'รอดำเนินการ';
                   const isResolved = item.status === 'แก้ไขแล้ว' || workflowStage === 'RESOLVED';
                   const badgeClass = isPending
@@ -1077,7 +1240,7 @@ export default function IssueReportsPage() {
                   const folderTopColor = isResolved
                     ? 'border-emerald-300 bg-emerald-50/40'
                     : item.escalatedToPresident
-                    ? 'border-purple-300 bg-purple-50/35'
+                    ? 'border-sky-300 bg-sky-50/35'
                     : isPending
                     ? 'border-rose-300 bg-rose-50/40'
                     : 'border-amber-300 bg-amber-50/40';
@@ -1134,7 +1297,7 @@ export default function IssueReportsPage() {
                                 ขั้นที่ {currentStepNum}: {currentStageObj.shortLabel}
                               </span>
                               {item.escalatedToPresident && (
-                                <span className="rounded-md border border-purple-300 bg-purple-100 px-2 py-0.5 text-[11px] font-bold text-purple-900">
+                                <span className="rounded-md border border-sky-300 bg-sky-100 px-2 py-0.5 text-xs font-bold text-sky-900">
                                   ถึงประธานและรองประธาน
                                 </span>
                               )}
@@ -1144,6 +1307,30 @@ export default function IssueReportsPage() {
                             </h3>
                             <div className="text-xs font-semibold text-emerald-900 truncate">
                               {item.plotName} • ผู้แจ้ง: {item.ownerName} • {item.date}
+                            </div>
+                            {/* แถบความคืบหน้า 5 ขั้นแบบย่อ (เห็นได้ทันทีโดยไม่ต้องเปิดแฟ้ม) */}
+                            <div className="pt-1 space-y-1">
+                              <div className="flex items-center gap-1" aria-hidden="true">
+                                {ISSUE_WORKFLOW_STAGES.map((st) => {
+                                  const done = st.step < currentStepNum || workflowStage === 'RESOLVED';
+                                  const active = st.step === currentStepNum && workflowStage !== 'RESOLVED';
+                                  return (
+                                    <span
+                                      key={st.key}
+                                      className={`h-1.5 flex-1 rounded-full ${
+                                        done
+                                          ? 'bg-emerald-600 dark:bg-emerald-500'
+                                          : active
+                                          ? 'bg-amber-500 dark:bg-amber-400'
+                                          : 'bg-stone-200 dark:bg-stone-700'
+                                      }`}
+                                    />
+                                  );
+                                })}
+                              </div>
+                              <div className="text-xs font-semibold text-stone-700 dark:text-stone-300 truncate">
+                                <span className="font-bold text-stone-900 dark:text-stone-100">ตอนนี้:</span> {currentActionSummary}
+                              </div>
                             </div>
                           </div>
                           <span className="mt-1 shrink-0 text-stone-500">
@@ -1247,6 +1434,7 @@ export default function IssueReportsPage() {
                                   stage.step < currentStepNum || workflowStage === 'RESOLVED';
                                 const isCurrentStep =
                                   stage.step === currentStepNum && workflowStage !== 'RESOLVED';
+                                const actorMeta = getStageDetailMeta(stage.key);
                                 return (
                                   <motion.li
                                     key={stage.key}
@@ -1263,9 +1451,19 @@ export default function IssueReportsPage() {
                                       <span>ขั้นที่ {stage.step}: {stage.shortLabel}</span>
                                       {isDoneStep && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />}
                                     </div>
-                                    <div className="mt-0.5 text-[10px] leading-snug">
+                                    <div className="mt-0.5 text-[11px] leading-snug">
                                       {stage.label}
                                     </div>
+                                    {actorMeta && (
+                                      <div className="mt-1 truncate text-[11px] font-medium opacity-85">
+                                        {actorMeta}
+                                      </div>
+                                    )}
+                                    {stage.key === 'MEMBER_REVIEWED' && item.memberReviewNote && (
+                                      <div className="mt-0.5 line-clamp-2 text-[11px] font-normal italic opacity-90">
+                                        &ldquo;{item.memberReviewNote}&rdquo;
+                                      </div>
+                                    )}
                                   </motion.li>
                                 );
                               })}
@@ -1435,7 +1633,7 @@ export default function IssueReportsPage() {
                                   </div>
                                 )}
                                 {item.escalatedToPresident && (
-                                  <div className="text-purple-900">
+                                  <div className="text-sky-900">
                                     <strong>ส่งต่อถึงประธานและรองประธานโดย:</strong>{' '}
                                     {item.escalatedBy || item.memberReviewedBy || 'สมาชิกองค์กร'}
                                   </div>
@@ -1471,7 +1669,7 @@ export default function IssueReportsPage() {
                                           [item.id]: e.target.checked ? 'AUTO' : 'MANUAL',
                                         }))
                                       }
-                                      className="h-4 w-4 accent-purple-800"
+                                      className="h-4 w-4 accent-sky-800"
                                     />
                                     <span>
                                       ติ๊กส่งต่ออัตโนมัติ (Auto) ให้ประธานและรองประธานทันทีเมื่อยืนยันผลตรวจ
@@ -1538,14 +1736,14 @@ export default function IssueReportsPage() {
                               className={`rounded-xl border p-3.5 space-y-2.5 text-xs ${
                                 item.escalationMode === 'NONE'
                                   ? 'border-emerald-300 bg-emerald-50/75'
-                                  : 'border-purple-300 bg-purple-50/75'
+                                  : 'border-sky-300 bg-sky-50/75'
                               }`}
                             >
                               <div
                                 className={`font-bold ${
                                   item.escalationMode === 'NONE'
                                     ? 'text-emerald-950'
-                                    : 'text-purple-950'
+                                    : 'text-sky-950'
                                 }`}
                               >
                                 {item.escalationMode === 'NONE'
@@ -1611,7 +1809,7 @@ export default function IssueReportsPage() {
                                             },
                                           })
                                         }
-                                        className="inline-flex items-center gap-1.5 rounded-lg border border-purple-300 bg-white px-3.5 py-2 text-xs font-bold text-purple-900 hover:bg-purple-50"
+                                        className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-white px-3.5 py-2 text-xs font-bold text-sky-900 hover:bg-sky-50"
                                       >
                                         <Forward className="h-3.5 w-3.5" />
                                         <span>ส่งต่อถึงประธานและรองประธาน</span>
@@ -1620,7 +1818,7 @@ export default function IssueReportsPage() {
                                   </div>
                                 ) : (
                                   <div className="space-y-2.5">
-                                    <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-purple-950">
+                                    <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-sky-950">
                                       <input
                                         type="checkbox"
                                         checked={isManualConfirmed}
@@ -1630,7 +1828,7 @@ export default function IssueReportsPage() {
                                             [item.id]: e.target.checked,
                                           }))
                                         }
-                                        className="h-4 w-4 accent-purple-800"
+                                        className="h-4 w-4 accent-sky-800"
                                       />
                                       <span>
                                         ติ๊กยืนยันส่งต่อแฟ้มนี้ให้ประธานและรองประธานพิจารณาอนุมัติ
@@ -1655,7 +1853,7 @@ export default function IssueReportsPage() {
                                             },
                                           })
                                         }
-                                        className="inline-flex items-center gap-1.5 rounded-lg bg-purple-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-purple-800 disabled:opacity-50"
+                                        className="inline-flex items-center gap-1.5 rounded-lg bg-sky-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-sky-800 disabled:opacity-50"
                                       >
                                         <Forward className="h-3.5 w-3.5" />
                                         <span>ส่งต่อถึงประธานและรองประธาน</span>
@@ -1690,7 +1888,7 @@ export default function IssueReportsPage() {
                                   </div>
                                 )
                               ) : (
-                                <div className="text-purple-900">
+                                <div className="text-sky-900">
                                   {item.escalationMode === 'NONE'
                                     ? 'สมาชิกกลุ่มรับเรื่องดูแลในระดับกลุ่มแล้ว (ไม่ส่งต่อผู้บริหาร)'
                                     : 'ผ่านการตรวจสอบจากสมาชิกกลุ่มแล้ว รอยืนยันการส่งต่อถึงประธานและรองประธาน'}

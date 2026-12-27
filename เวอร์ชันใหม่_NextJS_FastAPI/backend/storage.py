@@ -1051,6 +1051,8 @@ def init_db(db_path: Optional[Path] = None) -> Path:
                 sender_name TEXT NOT NULL,
                 recipient_member_id TEXT NOT NULL,
                 recipient_name TEXT NOT NULL,
+                share_mode TEXT NOT NULL DEFAULT 'VIEW_ONLY',
+                copied_log_id TEXT DEFAULT NULL,
                 status TEXT NOT NULL DEFAULT 'PENDING',
                 created_at TEXT NOT NULL,
                 responded_at TEXT DEFAULT NULL,
@@ -1104,6 +1106,12 @@ def init_db(db_path: Optional[Path] = None) -> Path:
             conn.execute("ALTER TABLE user_accounts ADD COLUMN account_rejection_reason TEXT NOT NULL DEFAULT ''")
         if "is_suspended" not in user_cols:
             conn.execute("ALTER TABLE user_accounts ADD COLUMN is_suspended INTEGER NOT NULL DEFAULT 0")
+
+        share_cols = {r["name"] for r in conn.execute("PRAGMA table_info(activity_log_share_requests)").fetchall()}
+        if "share_mode" not in share_cols:
+            conn.execute("ALTER TABLE activity_log_share_requests ADD COLUMN share_mode TEXT NOT NULL DEFAULT 'VIEW_ONLY'")
+        if "copied_log_id" not in share_cols:
+            conn.execute("ALTER TABLE activity_log_share_requests ADD COLUMN copied_log_id TEXT DEFAULT NULL")
 
         conn.execute(
             """
@@ -1913,17 +1921,19 @@ def find_share_recipient(identifier: str, db_path: Optional[Path] = None) -> Opt
 
 
 def create_activity_log_share_request(data: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    share_mode = data.get("share_mode") if data.get("share_mode") in ("VIEW_ONLY", "COPY_TO_USE") else "VIEW_ONLY"
     with get_conn(db_path) as conn:
         conn.execute(
             """INSERT INTO activity_log_share_requests
-            (id, log_id, sender_member_id, sender_name, recipient_member_id, recipient_name, status, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?)
+            (id, log_id, sender_member_id, sender_name, recipient_member_id, recipient_name, share_mode, copied_log_id, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'PENDING', ?)
             ON CONFLICT(log_id, recipient_member_id) DO UPDATE SET
               id = excluded.id, sender_member_id = excluded.sender_member_id,
               sender_name = excluded.sender_name, recipient_name = excluded.recipient_name,
+              share_mode = excluded.share_mode, copied_log_id = NULL,
               status = 'PENDING', created_at = excluded.created_at, responded_at = NULL""",
             (data["id"], data["log_id"], data["sender_member_id"], data["sender_name"],
-             data["recipient_member_id"], data["recipient_name"], data["created_at"]),
+             data["recipient_member_id"], data["recipient_name"], share_mode, data["created_at"]),
         )
         row = conn.execute(
             "SELECT * FROM activity_log_share_requests WHERE log_id = ? AND recipient_member_id = ?",
@@ -1953,11 +1963,17 @@ def get_activity_log_share_request(request_id: str, db_path: Optional[Path] = No
         return dict(row) if row else None
 
 
-def respond_activity_log_share_request(request_id: str, decision: str, responded_at: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+def respond_activity_log_share_request(
+    request_id: str,
+    decision: str,
+    responded_at: str,
+    copied_log_id: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
     with get_conn(db_path) as conn:
         conn.execute(
-            "UPDATE activity_log_share_requests SET status = ?, responded_at = ? WHERE id = ? AND status = 'PENDING'",
-            (decision, responded_at, request_id),
+            "UPDATE activity_log_share_requests SET status = ?, responded_at = ?, copied_log_id = COALESCE(?, copied_log_id) WHERE id = ? AND status = 'PENDING'",
+            (decision, responded_at, copied_log_id, request_id),
         )
         row = conn.execute(
             """SELECT r.*, l.date, l.stage, l.title, l.note, l.done, l.photo_url,

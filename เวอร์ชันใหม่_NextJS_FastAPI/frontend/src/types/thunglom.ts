@@ -212,6 +212,8 @@ export interface WorkflowCustomStep {
   updatedAt?: string;
 }
 
+export type ShareLogMode = 'VIEW_ONLY' | 'COPY_TO_USE';
+
 export interface ActivityLogShareRequest {
   id: string;
   logId: string;
@@ -219,6 +221,9 @@ export interface ActivityLogShareRequest {
   senderMemberId: string;
   recipientName: string;
   recipientMemberId: string;
+  shareMode?: ShareLogMode;
+  copiedLogId?: string | null;
+  copiedLog?: FarmingActivityLog | null;
   status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
   createdAt: string;
   respondedAt?: string | null;
@@ -1510,6 +1515,9 @@ export function mapActivityLogFromApi(raw: Record<string, unknown>): FarmingActi
 }
 
 export function mapActivityLogShareRequestFromApi(raw: Record<string, unknown>): ActivityLogShareRequest {
+  const rawMode = String(raw.share_mode ?? raw.shareMode ?? 'VIEW_ONLY').toUpperCase();
+  const shareMode: ShareLogMode = rawMode === 'COPY_TO_USE' ? 'COPY_TO_USE' : 'VIEW_ONLY';
+  const rawCopiedLog = raw.copied_log as Record<string, unknown> | undefined;
   return {
     id: String(raw.id ?? ''),
     logId: String(raw.log_id ?? raw.logId ?? ''),
@@ -1517,6 +1525,9 @@ export function mapActivityLogShareRequestFromApi(raw: Record<string, unknown>):
     senderMemberId: String(raw.sender_member_id ?? raw.senderMemberId ?? ''),
     recipientName: String(raw.recipient_name ?? raw.recipientName ?? ''),
     recipientMemberId: String(raw.recipient_member_id ?? raw.recipientMemberId ?? ''),
+    shareMode,
+    copiedLogId: (raw.copied_log_id ?? raw.copiedLogId ?? null) as string | null,
+    copiedLog: rawCopiedLog ? mapActivityLogFromApi(rawCopiedLog) : null,
     status: String(raw.status ?? 'PENDING') as ActivityLogShareRequest['status'],
     createdAt: String(raw.created_at ?? raw.createdAt ?? ''),
     respondedAt: (raw.responded_at ?? raw.respondedAt ?? null) as string | null,
@@ -1742,11 +1753,16 @@ export class ThungLomApiClient {
     return { ...res, data: mapFarmPlotFromApi(res.data) };
   }
 
-  async createLogShareRequest(logId: string, recipientIdentifier: string, actor: ActorContextLike): Promise<ApiResult<ActivityLogShareRequest>> {
+  async createLogShareRequest(
+    logId: string,
+    recipientIdentifier: string,
+    actor: ActorContextLike,
+    shareMode: ShareLogMode = 'VIEW_ONLY'
+  ): Promise<ApiResult<ActivityLogShareRequest>> {
     const res = await this.requestJson<Record<string, unknown>>(`/api/v1/logs/${encodeURIComponent(logId)}/share-requests`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
-      body: JSON.stringify({ recipient_identifier: recipientIdentifier }),
+      body: JSON.stringify({ recipient_identifier: recipientIdentifier, share_mode: shareMode }),
     });
     if (!res.ok || !res.data) return { ...res, data: undefined };
     return { ...res, data: mapActivityLogShareRequestFromApi(res.data) };
@@ -1760,11 +1776,16 @@ export class ThungLomApiClient {
     return { ...res, data: res.data.map(mapActivityLogShareRequestFromApi) };
   }
 
-  async respondToLogShareRequest(requestId: string, decision: 'ACCEPTED' | 'REJECTED', actor: ActorContextLike): Promise<ApiResult<ActivityLogShareRequest>> {
+  async respondToLogShareRequest(
+    requestId: string,
+    decision: 'ACCEPTED' | 'REJECTED',
+    actor: ActorContextLike,
+    targetPlotId?: string
+  ): Promise<ApiResult<ActivityLogShareRequest>> {
     const res = await this.requestJson<Record<string, unknown>>(`/api/v1/log-share-requests/${encodeURIComponent(requestId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
-      body: JSON.stringify({ decision }),
+      body: JSON.stringify({ decision, ...(targetPlotId ? { target_plot_id: targetPlotId } : {}) }),
     });
     if (!res.ok || !res.data) return { ...res, data: undefined };
     return { ...res, data: mapActivityLogShareRequestFromApi(res.data) };

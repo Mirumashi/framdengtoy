@@ -728,6 +728,7 @@ def create_log_share_request(
         "id": _new_id("SHARE"), "log_id": log_id,
         "sender_member_id": actor.member_code, "sender_name": actor.name.split(" (")[0],
         "recipient_member_id": recipient["member_id"], "recipient_name": recipient["name"].split(" (")[0],
+        "share_mode": payload.share_mode,
         "created_at": _now_iso(),
     })
     return {
@@ -764,9 +765,45 @@ def respond_to_log_share_request(
         raise HTTPException(status_code=403, detail="คำขอนี้ส่งถึงบัญชีสมาชิกอื่น")
     if request["status"] != "PENDING":
         raise HTTPException(status_code=409, detail="คำขอนี้ได้รับการตอบแล้ว")
-    updated = storage.respond_activity_log_share_request(request_id, payload.decision, _now_iso())
+
+    copied_log_id: Optional[str] = None
+    copied_log: Optional[dict] = None
+    if payload.decision == "ACCEPTED" and request.get("share_mode") == "COPY_TO_USE":
+        if not payload.target_plot_id:
+            raise HTTPException(status_code=400, detail="กรุณาเลือกแปลงนาปลายทางสำหรับคัดลอกบันทึก")
+        target_plot = storage.get_plot(payload.target_plot_id)
+        if not target_plot:
+            raise HTTPException(status_code=404, detail="ไม่พบแปลงนาปลายทางที่เลือก")
+        verify_plot_ownership_or_admin(target_plot, actor)
+        source_log = storage.get_activity_log(request["log_id"])
+        if not source_log:
+            raise HTTPException(status_code=404, detail="ไม่พบบันทึกต้นฉบับที่ถูกแชร์มา")
+        copied_log_id = _new_id("LOG")
+        sender_label = request.get("sender_name") or "สมาชิก"
+        original_note = (source_log.get("note") or "").strip()
+        copy_suffix = f"\n(คัดลอกจากการแชร์ของ {sender_label})"
+        copied_log = storage.insert_activity_log({
+            "id": copied_log_id,
+            "plot_id": payload.target_plot_id,
+            "date": source_log.get("date") or _now_iso()[:10],
+            "stage": source_log.get("stage") or "ระยะเตรียมดินและเพาะกล้า",
+            "title": source_log.get("title") or "บันทึกที่คัดลอก",
+            "note": f"{original_note}{copy_suffix}".strip(),
+            "done": False,
+            "is_public": False,
+            "photo_url": source_log.get("photo_url") or "",
+            "by": actor.name.split(" (")[0],
+            "likes": 0,
+            "liked_by": [],
+        })
+
+    updated = storage.respond_activity_log_share_request(
+        request_id, payload.decision, _now_iso(), copied_log_id=copied_log_id
+    )
     if not updated:
         raise HTTPException(status_code=404, detail="ไม่พบคำขอแชร์")
+    if copied_log is not None:
+        return {**updated, "copied_log": copied_log}
     return updated
 
 

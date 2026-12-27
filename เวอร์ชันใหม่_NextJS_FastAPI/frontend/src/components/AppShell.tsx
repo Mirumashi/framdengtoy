@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useThungLom } from '../context/ThungLomContext';
 import { getUnifiedRoleLabel } from '../types/thunglom';
+import FloatingNotificationMascot from './FloatingNotificationMascot';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -190,9 +191,93 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const latestPendingIssue = pendingIssues[0] ?? null;
   const pendingPlots = plots.filter((p) => !p.archived && p.approvalStatus === 'PENDING');
   const pendingPins = servicePins.filter((p) => p.approvalStatus === 'PENDING');
+  const actorShortName = activeActor.name.split(' (')[0].trim();
+  const formatIssueStatusLabel = (issue: (typeof issueReports)[number]) => {
+    if (issue.status === 'แก้ไขแล้ว') return 'แก้ไขแล้ว';
+    if (issue.escalatedToPresident) return 'ส่งต่อถึงประธาน';
+    if (issue.memberReviewed) return 'ผ่านสมาชิกตรวจแล้ว';
+    return issue.status || 'รอดำเนินการ';
+  };
+  const myPlotAlerts = !canAccessInspectionCenter
+    ? plots.filter(
+        (p) =>
+          !p.archived &&
+          (p.ownerName === activeActor.name || p.ownerName === actorShortName) &&
+          (p.approvalStatus === 'PENDING' || p.approvalStatus === 'REJECTED')
+      )
+    : [];
+  const myIssues = !canAccessInspectionCenter
+    ? issueReports.filter(
+        (i) =>
+          (i.ownerMemberId && i.ownerMemberId === activeActor.memberId) ||
+          i.ownerName === activeActor.name ||
+          i.ownerName === actorShortName
+      )
+    : [];
+  const activeMyIssues = myIssues.filter((i) => i.status !== 'แก้ไขแล้ว');
+  const activeTrackedIssues = canAccessInspectionCenter
+    ? issueReports.filter((i) => i.status !== 'แก้ไขแล้ว')
+    : [];
   const totalNotificationCount = canAccessInspectionCenter
     ? pendingIssueCount + pendingPlots.length + pendingPins.length
-    : 0;
+    : myPlotAlerts.length + activeMyIssues.length;
+  const notificationMessages = canAccessInspectionCenter
+    ? [
+        ...pendingPlots.map((p) => ({
+          id: `plot-${p.id}`,
+          kind: 'PLOT' as const,
+          title: 'แปลงนาสร้าง/แก้ไขใหม่รออนุมัติ',
+          message: `${p.name} • เจ้าของ: ${p.ownerName || 'สมาชิก'}`,
+          meta: 'รออนุมัติ',
+          onOpen: () => {
+            handleSelectPlot(p);
+            router.push('/');
+          },
+        })),
+        ...pendingPins.map((pin) => ({
+          id: `pin-${pin.id}`,
+          kind: 'PIN' as const,
+          title: 'หมุดบริการรออนุมัติ',
+          message: `${pin.name} • โดย ${pin.createdBy || pin.ownerName || 'สมาชิก'}`,
+          meta: 'รออนุมัติ',
+          onOpen: () => router.push('/admin'),
+        })),
+        ...activeTrackedIssues.map((issue) => ({
+          id: `issue-${issue.id}`,
+          kind: 'ISSUE' as const,
+          title: `ปัญหา: ${issue.issueType}`,
+          message: `${issue.plotName || 'แปลงนา'} • แจ้งโดย ${issue.ownerName || 'สมาชิก'}`,
+          meta: formatIssueStatusLabel(issue),
+          onOpen: () => router.push('/reports'),
+        })),
+      ]
+    : [
+        ...myPlotAlerts.map((p) => ({
+          id: `my-plot-${p.id}`,
+          kind: p.approvalStatus === 'REJECTED' ? ('ISSUE' as const) : ('PLOT' as const),
+          title:
+            p.approvalStatus === 'REJECTED'
+              ? 'แปลงนาไม่ผ่านการอนุมัติ'
+              : 'แปลงนาของท่านกำลังรออนุมัติ',
+          message:
+            p.approvalStatus === 'REJECTED' && p.pendingEditReason
+              ? `${p.name} • คอมเมนต์: ${p.pendingEditReason}`
+              : p.name,
+          meta: p.approvalStatus === 'REJECTED' ? 'ต้องแก้ไข' : 'รอตรวจ',
+          onOpen: () => {
+            handleSelectPlot(p);
+            router.push('/');
+          },
+        })),
+        ...myIssues.slice(0, 6).map((issue) => ({
+          id: `my-issue-${issue.id}`,
+          kind: 'ISSUE' as const,
+          title: `ติดตามปัญหา: ${issue.issueType}`,
+          message: `${issue.plotName || 'แปลงนา'}${issue.solution ? ` • ${issue.solution}` : ''}`,
+          meta: formatIssueStatusLabel(issue),
+          onOpen: () => router.push('/reports'),
+        })),
+      ];
   const showNewIssueAlertBanner =
     canReceiveIssueAlert &&
     pendingIssueCount > 0 &&
@@ -219,6 +304,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     toast.success(statusBanner, { id: 'status-banner', duration: 3600 });
   }, [statusBanner, router]);
 
+  const isGuest =
+    !activeActor ||
+    activeActor.memberId === 'TL-GUEST-PUBLIC' ||
+    String(activeActor.role) === 'PUBLIC';
+
   const actorInitials = activeActor.name
     .replace(/^(นาย|นางสาว|นาง|น\.ส\.)/, '')
     .trim()
@@ -232,7 +322,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-[1100] bg-[#faf9f5]/[0.92] dark:bg-[#0f1411]/[0.92] backdrop-blur-md border-b border-stone-200/80 dark:border-stone-800/80 print:hidden transition-colors">
         <div className="max-w-screen-2xl mx-auto px-3 sm:px-5 lg:px-6 h-16 flex items-center justify-between gap-3">
           {/* Brand Identity */}
-          <Link href="/" className="flex items-center gap-2.5 min-w-[40px] flex-1 overflow-hidden group">
+          <Link href="/" className="flex items-center gap-2.5 shrink-0 min-w-0 max-w-[65vw] xl:max-w-none group">
             <div className="w-9 h-9 rounded-full bg-white dark:bg-[#0f1411] border border-stone-200 dark:border-stone-700 overflow-hidden flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
               <img
                 src="/images/thunglom-logo.jpg"
@@ -245,11 +335,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 className="hidden w-full h-full object-cover dark:block"
               />
             </div>
-            <div className="min-w-0 flex-1 overflow-hidden">
-              <span className="font-heading font-bold text-xs sm:text-sm tracking-tight text-stone-900 dark:text-stone-100 block leading-tight truncate">
+            <div className="min-w-0">
+              <span className="font-heading font-bold text-sm tracking-tight text-stone-900 dark:text-stone-100 leading-tight whitespace-nowrap hidden sm:block xl:hidden 2xl:block truncate">
                 กลุ่มเมล็ดพันธุ์ข้าวบ้านทุ่งล้อม ม.9
               </span>
-              <span className="hidden xl:block text-[11px] text-stone-500 dark:text-stone-400 font-medium truncate">
+              <span className="font-heading font-bold text-sm tracking-tight text-stone-900 dark:text-stone-100 leading-tight whitespace-nowrap block sm:hidden xl:block 2xl:hidden">
+                ทุ่งล้อม ม.9
+              </span>
+              <span className="hidden 2xl:block text-[11px] text-stone-500 dark:text-stone-400 font-medium truncate">
                 ระบบสารสนเทศการรับแจ้งปัญหาการทำนาและบริการชุมชน
               </span>
             </div>
@@ -339,25 +432,20 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
           {/* User Profile, Theme Toggle, Guide & Logout */}
           <div className="flex items-center gap-1.5 shrink-0">
+            {!isGuest && (
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
                   aria-label="ศูนย์รวมแจ้งเตือน"
-                  title="ศูนย์รวมแจ้งเตือน (แปลงนา, หมุดบริการ, ปัญหาใหม่)"
+                  title="ข้อความแจ้งเตือนทั้งหมด"
                   className={`relative flex min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] xl:min-h-0 xl:min-w-0 xl:h-9 xl:w-9 justify-center rounded-lg text-xs font-semibold shrink-0 transition items-center border ${
                     totalNotificationCount > 0
                       ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700'
-                      : toastEnabled
-                        ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-200'
-                        : 'bg-stone-100 hover:bg-stone-200 text-stone-500 border-stone-200'
+                      : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-800'
                   }`}
                 >
-                  {toastEnabled ? (
-                    <Bell className="w-4 h-4 shrink-0 text-emerald-700 dark:text-emerald-300" />
-                  ) : (
-                    <BellOff className="w-4 h-4 shrink-0 text-stone-500" />
-                  )}
+                  <Bell className="w-4 h-4 shrink-0 text-emerald-700 dark:text-emerald-300" />
                   {totalNotificationCount > 0 && (
                     <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9.5px] font-extrabold text-white shadow-xs">
                       {totalNotificationCount}
@@ -365,103 +453,74 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   )}
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-[min(20rem,calc(100vw-1.5rem))] p-2">
+              <DropdownMenuContent align="end" className="w-[min(22rem,calc(100vw-1.5rem))] p-2">
                 <div className="px-2 py-1.5 text-xs font-bold text-[var(--ink-primary)] border-b border-[var(--border-hairline)] flex items-center justify-between">
-                  <span>ศูนย์แจ้งเตือนและคิวตรวจสอบ</span>
+                  <span>ข้อความแจ้งเตือน</span>
                   {totalNotificationCount > 0 && (
                     <span className="rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-200 px-2 py-0.5 text-[10px] font-bold">
-                      รอตรวจ {totalNotificationCount}
+                      {totalNotificationCount} รายการ
                     </span>
                   )}
                 </div>
-                <div className="py-1.5 space-y-1 text-xs">
-                  {canAccessInspectionCenter ? (
-                    <>
+                <div className="py-1.5 max-h-72 overflow-y-auto space-y-1 text-xs">
+                  {notificationMessages.length > 0 ? (
+                    notificationMessages.slice(0, 12).map((item) => (
                       <DropdownMenuItem
-                        onSelect={() => {
-                          if (pendingPlots[0]) handleSelectPlot(pendingPlots[0]);
-                          router.push('/');
-                        }}
-                        className="flex items-start justify-between gap-2 rounded-md p-2 cursor-pointer"
+                        key={item.id}
+                        onSelect={item.onOpen}
+                        className="flex items-start gap-2.5 rounded-lg p-2 cursor-pointer"
                       >
-                        <div className="min-w-0">
-                          <div className="font-bold text-[var(--ink-primary)]">
-                            แปลงนาสร้าง/แก้ไขใหม่รออนุมัติ
-                          </div>
-                          <div className="text-[11px] text-[var(--ink-muted)] truncate">
-                            {pendingPlots.length > 0
-                              ? `ล่าสุด: ${pendingPlots[0].name}`
-                              : 'ไม่มีแปลงรออนุมัติ'}
-                          </div>
-                        </div>
                         <span
-                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
-                            pendingPlots.length > 0
-                              ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
-                              : 'bg-stone-100 text-stone-500 dark:bg-stone-800 dark:text-stone-400'
+                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
+                            item.kind === 'PLOT'
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                              : item.kind === 'PIN'
+                                ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/70 dark:text-sky-300'
+                                : 'bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300'
                           }`}
                         >
-                          {pendingPlots.length}
+                          {item.kind === 'PLOT' ? (
+                            <Sprout className="h-3.5 w-3.5" />
+                          ) : item.kind === 'PIN' ? (
+                            <MapPin className="h-3.5 w-3.5" />
+                          ) : (
+                            <AlertTriangle className="h-3.5 w-3.5" />
+                          )}
                         </span>
-                      </DropdownMenuItem>
-
-                      <DropdownMenuItem
-                        onSelect={() => router.push('/admin')}
-                        className="flex items-start justify-between gap-2 rounded-md p-2 cursor-pointer"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-bold text-[var(--ink-primary)]">
-                            หมุดบริการใหม่/แก้ไขรออนุมัติ
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-[var(--ink-primary)] truncate">
+                              {item.title}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                                item.meta === 'แก้ไขแล้ว'
+                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : item.meta === 'ส่งต่อถึงประธาน'
+                                    ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+                                    : item.meta === 'ผ่านสมาชิกตรวจแล้ว'
+                                      ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300'
+                                      : item.meta === 'ต้องแก้ไข' || item.meta === 'รอดำเนินการ'
+                                        ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              }`}
+                            >
+                              {item.meta}
+                            </span>
                           </div>
-                          <div className="text-[11px] text-[var(--ink-muted)] truncate">
-                            {pendingPins.length > 0
-                              ? `ล่าสุด: ${pendingPins[0].name}`
-                              : 'ไม่มีหมุดบริการรออนุมัติ'}
+                          <div className="text-[11px] text-[var(--ink-secondary)] line-clamp-2">
+                            {item.message}
                           </div>
                         </div>
-                        <span
-                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
-                            pendingPins.length > 0
-                              ? 'bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-200'
-                              : 'bg-stone-100 text-stone-500 dark:bg-stone-800 dark:text-stone-400'
-                          }`}
-                        >
-                          {pendingPins.length}
-                        </span>
                       </DropdownMenuItem>
-
-                      <DropdownMenuItem
-                        onSelect={() => router.push('/reports')}
-                        className="flex items-start justify-between gap-2 rounded-md p-2 cursor-pointer"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-bold text-[var(--ink-primary)]">
-                            ปัญหาแปลงนารอดำเนินการ
-                          </div>
-                          <div className="text-[11px] text-[var(--ink-muted)] truncate">
-                            {latestPendingIssue
-                              ? `ล่าสุด: ${latestPendingIssue.plotName}`
-                              : 'ไม่มีปัญหาค้างตรวจ'}
-                          </div>
-                        </div>
-                        <span
-                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
-                            pendingIssueCount > 0
-                              ? 'bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-200'
-                              : 'bg-stone-100 text-stone-500 dark:bg-stone-800 dark:text-stone-400'
-                          }`}
-                        >
-                          {pendingIssueCount}
-                        </span>
-                      </DropdownMenuItem>
-                    </>
+                    ))
                   ) : (
-                    <div className="px-2 py-2 text-[11px] text-[var(--ink-muted)]">
-                      การสร้างหรือแก้ไขแปลงนา/หมุดบริการของท่านจะส่งเข้าคิวให้สมาชิกกลุ่มและผู้บริหารตรวจสอบอัตโนมัติ
+                    <div className="px-2 py-4 text-center text-[11px] text-[var(--ink-muted)]">
+                      ไม่มีข้อความแจ้งเตือนค้างในตอนนี้
                     </div>
                   )}
                 </div>
-                <div className="pt-1.5 mt-1 border-t border-[var(--border-hairline)] space-y-1">
+                <div className="pt-1.5 mt-1 border-t border-[var(--border-hairline)]">
                   <DropdownMenuItem asChild>
                     <Link
                       href="/notifications"
@@ -471,19 +530,31 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                       <span>→</span>
                     </Link>
                   </DropdownMenuItem>
-                  <button
-                    type="button"
-                    onClick={toggleToastEnabled}
-                    className="w-full flex items-center justify-between rounded-md px-2 py-1.5 text-[11px] font-semibold text-[var(--ink-secondary)] hover:bg-[var(--surface-hover)]"
-                  >
-                    <span>แจ้งเตือนป๊อปอัปมุมจอ</span>
-                    <span className={toastEnabled ? 'text-emerald-700 font-bold' : 'text-stone-500'}>
-                      {toastEnabled ? 'เปิดอยู่' : 'ปิดอยู่'}
-                    </span>
-                  </button>
                 </div>
               </DropdownMenuContent>
             </DropdownMenu>
+            )}
+
+            {!isGuest && (
+            <button
+              type="button"
+              onClick={toggleToastEnabled}
+              aria-label={toastEnabled ? 'ปิดแจ้งเตือนป๊อปอัปมุมจอ' : 'เปิดแจ้งเตือนป๊อปอัปมุมจอ'}
+              aria-pressed={toastEnabled}
+              title={toastEnabled ? 'ป๊อปอัปมุมจอ: เปิดอยู่ (คลิกเพื่อปิด)' : 'ป๊อปอัปมุมจอ: ปิดอยู่ (คลิกเพื่อเปิด)'}
+              className={`flex min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] xl:min-h-0 xl:min-w-0 xl:h-9 xl:w-9 justify-center rounded-lg text-xs font-semibold shrink-0 transition items-center border ${
+                toastEnabled
+                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                  : 'bg-stone-100 hover:bg-stone-200 text-stone-500 border-stone-200 dark:bg-stone-900 dark:text-stone-400 dark:border-stone-700'
+              }`}
+            >
+              {toastEnabled ? (
+                <MessageSquare className="w-4 h-4 shrink-0" />
+              ) : (
+                <BellOff className="w-4 h-4 shrink-0" />
+              )}
+            </button>
+            )}
 
             <button
               type="button"
@@ -628,7 +699,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         {showNewIssueAlertBanner && latestPendingIssue && (
           <div
             role="alert"
-            className="rounded-lg border border-stone-200 border-l-4 border-l-rose-600 bg-white px-3.5 py-1 xl:py-0 flex flex-wrap items-center justify-between gap-2 xl:gap-3 text-xs print:hidden"
+            className="rounded-lg border border-rose-300/90 dark:border-rose-800/80 bg-rose-50/50 dark:bg-rose-950/30 px-3.5 py-1.5 xl:py-1 flex flex-wrap items-center justify-between gap-2 xl:gap-3 text-xs print:hidden"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
@@ -893,6 +964,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
       </nav>
+
+      {/* ฟองอากาศมาสคอตแจ้งเตือนลอยมุมจอ (ทุกหน้ายกเว้น login / welcome / callback) */}
+      {!['/login', '/welcome', '/auth/callback'].some((prefix) => pathname.startsWith(prefix)) && (
+        <FloatingNotificationMascot
+          actionCount={totalNotificationCount}
+          inProgressCount={canAccessInspectionCenter ? activeTrackedIssues.length : activeMyIssues.length}
+          issueCount={canAccessInspectionCenter ? pendingIssueCount : activeMyIssues.length}
+          alerts={notificationMessages}
+        />
+      )}
     </div>
   );
 }

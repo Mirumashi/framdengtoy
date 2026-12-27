@@ -320,6 +320,7 @@ interface ThungLomContextValue {
     done?: boolean;
     photoUrl?: string;
   }) => Promise<void>;
+  handlePrependLocalActivityLog: (log: FarmingActivityLog) => void;
   handleDeleteActivityLog: (logId: string) => Promise<boolean>;
   handleApproveServicePin: (pinId: string, decision: PinApprovalStatus) => Promise<boolean>;
   handleUpdateServicePin: (
@@ -1559,6 +1560,10 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     setStatusBanner(`บันทึกกิจกรรมการทำนา "${createdLog.title}" ลงในแปลง "${targetPlot.name}" แล้ว`);
   };
 
+  const handlePrependLocalActivityLog = (log: FarmingActivityLog) => {
+    setActivityLogs((prev) => [log, ...prev.filter((item) => item.id !== log.id)]);
+  };
+
   const handleDeleteActivityLog = async (logId: string): Promise<boolean> => {
     const targetLog = activityLogs.find((item) => item.id === logId);
     if (!targetLog) return false;
@@ -2557,6 +2562,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     handleToggleLogDone,
     handleUpdateActivityLog,
     handleAddActivityLog,
+    handlePrependLocalActivityLog,
     handleDeleteActivityLog,
     handleApproveServicePin,
     handleUpdateServicePin,

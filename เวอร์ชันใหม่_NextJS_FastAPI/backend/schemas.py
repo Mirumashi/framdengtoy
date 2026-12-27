@@ -407,10 +407,12 @@ class GoogleMapsResolveResponse(BaseModel):
 
 class ActivityLogShareRequestCreate(BaseModel):
     recipient_identifier: str = Field(..., min_length=3, max_length=255)
+    share_mode: Literal["VIEW_ONLY", "COPY_TO_USE"] = "VIEW_ONLY"
 
 
 class ActivityLogShareDecision(BaseModel):
     decision: Literal["ACCEPTED", "REJECTED"]
+    target_plot_id: Optional[str] = None
 
 
 class UserAccountResponse(BaseModel):

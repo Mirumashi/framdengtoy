@@ -63,6 +63,7 @@ import {
   HISTORY_VISIBILITY_META,
   NoteFolder,
   QuickNote,
+  ShareLogMode,
   canManagePlot,
   canViewActivityLog,
   normalizeVisibilityMode,
@@ -400,6 +401,7 @@ export default function FarmingChecklistsPage() {
     handleToggleLogDone,
     handleUpdateActivityLog,
     handleAddActivityLog,
+    handlePrependLocalActivityLog,
     handleDeleteActivityLog,
     handleSubmitIssueReport,
   } = useThungLom();
@@ -1193,6 +1195,8 @@ export default function FarmingChecklistsPage() {
     plotName: string;
   } | null>(null);
   const [shareRecipientInput, setShareRecipientInput] = useState<string>('');
+  const [shareMode, setShareMode] = useState<ShareLogMode>('VIEW_ONLY');
+  const [shareTargetPlotByRequest, setShareTargetPlotByRequest] = useState<Record<string, string>>({});
   const [incomingShareRequests, setIncomingShareRequests] = useState<ActivityLogShareRequest[]>([]);
 
   // ฟอร์มเพิ่มบันทึกกิจกรรมการทำนารายแปลง
@@ -1564,34 +1568,62 @@ export default function FarmingChecklistsPage() {
     e.preventDefault();
     if (!sharingLog || !shareRecipientInput.trim()) return;
     const recipientQuery = shareRecipientInput.trim();
-    const res = await apiClient.createLogShareRequest(sharingLog.log.id, recipientQuery, activeActor);
+    const res = await apiClient.createLogShareRequest(
+      sharingLog.log.id,
+      recipientQuery,
+      activeActor,
+      shareMode
+    );
     if (!res.ok || !res.data) {
       setStatusBanner(res.errorMessage || 'ไม่สามารถส่งคำขอแชร์บันทึกได้ กรุณาตรวจสอบชื่อผู้ใช้หรือรหัสสมาชิก');
       return;
     }
+    const modeText = shareMode === 'COPY_TO_USE' ? 'แบบให้นำไปใช้ต่อ (คัดลอกเข้าแปลง)' : 'แบบให้ดูอย่างเดียว';
     setStatusBanner(
-      `ส่งคำขอแชร์บันทึก "${sharingLog.log.title}" ให้ "${res.data.recipientName}" แล้ว (รอผู้รับกดยอมรับ)`
+      `ส่งคำขอแชร์บันทึก "${sharingLog.log.title}" ${modeText} ให้ "${res.data.recipientName}" แล้ว (รอผู้รับกดยอมรับ)`
     );
     setSharingLog(null);
     setShareRecipientInput('');
+    setShareMode('VIEW_ONLY');
   };
 
-  const onRespondToShareRequest = async (requestId: string, decision: 'ACCEPTED' | 'REJECTED') => {
-    const res = await apiClient.respondToLogShareRequest(requestId, decision, activeActor);
+  const onRespondToShareRequest = async (
+    req: ActivityLogShareRequest,
+    decision: 'ACCEPTED' | 'REJECTED'
+  ) => {
+    const manageablePlots = plots.filter((p) => !p.archived && canManagePlot(activeActor, p));
+    const isCopyMode = req.shareMode === 'COPY_TO_USE';
+    const targetPlotId =
+      decision === 'ACCEPTED' && isCopyMode
+        ? shareTargetPlotByRequest[req.id] || manageablePlots[0]?.id || ''
+        : undefined;
+    if (decision === 'ACCEPTED' && isCopyMode && !targetPlotId) {
+      setStatusBanner('คุณยังไม่มีแปลงนาสำหรับคัดลอกบันทึก กรุณาสร้างแปลงนาก่อนกดยอมรับ');
+      return;
+    }
+    const res = await apiClient.respondToLogShareRequest(req.id, decision, activeActor, targetPlotId);
     if (!res.ok || !res.data) {
       setStatusBanner(res.errorMessage || 'ไม่สามารถตอบรับคำขอแชร์ได้');
       return;
     }
+    if (decision === 'ACCEPTED' && res.data.copiedLog) {
+      handlePrependLocalActivityLog(res.data.copiedLog);
+    }
     setIncomingShareRequests((prev) =>
       decision === 'REJECTED'
-        ? prev.filter((item) => item.id !== requestId)
-        : prev.map((item) => (item.id === requestId ? { ...item, ...res.data, status: 'ACCEPTED' } : item))
+        ? prev.filter((item) => item.id !== req.id)
+        : prev.map((item) => (item.id === req.id ? { ...item, ...res.data, status: 'ACCEPTED' } : item))
     );
-    setStatusBanner(
-      decision === 'ACCEPTED'
-        ? `ยอมรับบันทึกที่แชร์ "${res.data.title}" แล้ว`
-        : 'ปฏิเสธคำขอแชร์บันทึกแล้ว'
-    );
+    if (decision === 'ACCEPTED' && isCopyMode && res.data.copiedLog) {
+      const targetName = plots.find((p) => p.id === res.data?.copiedLog?.plotId)?.name ?? 'แปลงของคุณ';
+      setStatusBanner(`รับและคัดลอกบันทึก "${res.data.title}" เข้าแปลง "${targetName}" เรียบร้อยแล้ว`);
+    } else {
+      setStatusBanner(
+        decision === 'ACCEPTED'
+          ? `ยอมรับบันทึกที่แชร์ "${res.data.title}" แล้ว (เปิดดูอย่างเดียว)`
+          : 'ปฏิเสธคำขอแชร์บันทึกแล้ว'
+      );
+    }
   };
 
   useEffect(() => {
@@ -2381,9 +2413,9 @@ export default function FarmingChecklistsPage() {
             onMoveQuickNote={handleMoveQuickNote}
             onOpenCreateFolder={() => setIsCreateFolderOpen(true)}
             onOpenCreateNote={() => {
-              setViewMode('FOLDERS');
-              setIsInboxFormOpen(true);
+              openUnifiedCreate('NOTE', '', 'โน้ตด่วนนอกแฟ้ม');
             }}
+            scheduledAlerts={scheduledAlerts}
             onNotify={setStatusBanner}
             noteColors={noteColors}
             onChangeNoteColor={handleChangeNoteColor}
@@ -2510,243 +2542,6 @@ export default function FarmingChecklistsPage() {
                   </div>
                 </div>
 
-                {isInboxFormOpen && (
-                  <form onSubmit={(e) => void handleCreateQuickNote(e)} className="mt-3 space-y-2.5 rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <Input
-                        required
-                        value={newNoteTitle}
-                        onChange={(e) => setNewNoteTitle(e.target.value)}
-                        placeholder="หัวข้อโน้ต เช่น นัดตรวจน้ำแปลงเหนือ / ซื้อปุ๋ย"
-                      />
-                      <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-2">
-                        <label className="flex min-w-0 items-center gap-1.5">
-                          <span className="shrink-0 text-xs font-bold text-stone-700">เก็บไว้ที่:</span>
-                          <select
-                            aria-label="เลือกแฟ้มปลายทาง"
-                            value={newNoteTargetFolderId}
-                            onChange={(e) => setNewNoteTargetFolderId(e.target.value)}
-                            className="min-h-10 w-full min-w-0 rounded-lg border border-stone-300 bg-white px-2 text-xs font-semibold text-stone-900"
-                          >
-                            <option value="">อยู่นอกแฟ้มก่อน (Inbox)</option>
-                            {noteFolders.map((f) => (
-                              <option key={f.id} value={f.id}>
-                                แฟ้ม: {f.name}
-                              </option>
-                            ))}
-                            {memberPlots.filter((p) => canManagePlot(activeActor, p)).map((p) => (
-                              <option key={p.id} value={p.id}>
-                                แปลง: {p.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <select
-                          aria-label="ระดับสิทธิ์การมองเห็นของโน้ต"
-                          value={newNoteVisibility}
-                          onChange={(e) => setNewNoteVisibility(e.target.value as CanonicalVisibilityMode)}
-                          className="min-h-10 rounded-lg border border-stone-300 bg-white px-2 text-xs font-semibold text-stone-900"
-                        >
-                          <option value="PRIVATE">{HISTORY_VISIBILITY_META.PRIVATE.shortLabel}</option>
-                          <option value="GROUP_ONLY">{HISTORY_VISIBILITY_META.GROUP_ONLY.shortLabel}</option>
-                          <option value="PUBLIC">{HISTORY_VISIBILITY_META.PUBLIC.shortLabel}</option>
-                        </select>
-                      </div>
-                    </div>
-                    <Textarea
-                      rows={2}
-                      value={newNoteBody}
-                      onChange={(e) => setNewNoteBody(e.target.value)}
-                      placeholder="รายละเอียดเพิ่มเติม (ไม่บังคับ)..."
-                    />
-                    <div className="space-y-3 rounded-lg border border-stone-200 bg-white px-3 py-2.5">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] font-bold text-stone-700">สีโน้ต:</span>
-                          {['', '#15803d', '#0284c7', '#d97706', '#dc2626', '#7c3aed', '#db2777'].map((c) => (
-                            <button
-                              key={c || 'default'}
-                              type="button"
-                              aria-label={c ? `เลือกสี ${c}` : 'สีปกติ'}
-                              onClick={() => setNewNoteColor(c)}
-                              style={c ? { backgroundColor: c } : undefined}
-                              className={`h-5 w-5 rounded-full border transition ${
-                                c ? 'border-white shadow-2xs' : 'border-stone-300 bg-stone-100'
-                              } ${newNoteColor === c ? 'ring-2 ring-emerald-700 ring-offset-1 scale-110' : ''}`}
-                            />
-                          ))}
-                          <input
-                            type="color"
-                            value={newNoteColor || '#15803d'}
-                            onChange={(e) => setNewNoteColor(e.target.value)}
-                            aria-label="เลือกสีโน้ตอิสระ"
-                            className="h-6 w-6 cursor-pointer rounded border border-stone-300 bg-transparent p-0"
-                          />
-                        </div>
-                        <label className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-stone-300 bg-stone-50 px-2.5 py-1 text-[11px] font-bold text-stone-800 hover:bg-stone-100">
-                          <Camera className="h-3.5 w-3.5 text-emerald-700" />
-                          <span>{newNotePhotoUrl ? 'เปลี่ยนรูปภาพ' : 'แนบรูปภาพ'}</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-                              const reader = new FileReader();
-                              reader.onload = () => {
-                                if (typeof reader.result === 'string') setNewNotePhotoUrl(reader.result);
-                              };
-                              reader.readAsDataURL(file);
-                            }}
-                            className="hidden"
-                          />
-                        </label>
-                        <label className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1 text-[11px] font-bold text-amber-950">
-                          <input
-                            type="checkbox"
-                            checked={newNoteEnableAlert}
-                            onChange={(e) => setNewNoteEnableAlert(e.target.checked)}
-                            className="h-4 w-4 accent-amber-600"
-                          />
-                          <Bell className="h-3.5 w-3.5 text-amber-700" />
-                          <span>ตั้งเวลาแจ้งเตือน</span>
-                        </label>
-                      </div>
-                      {newNotePhotoUrl && (
-                        <div className="flex items-center gap-2">
-                          <img src={newNotePhotoUrl} alt="ตัวอย่างรูปแนบโน้ต" className="h-14 w-20 rounded-md border border-stone-200 object-cover" />
-                          <button
-                            type="button"
-                            onClick={() => setNewNotePhotoUrl('')}
-                            className="text-[11px] font-bold text-rose-700 hover:underline"
-                          >
-                            ลบรูปแนบ
-                          </button>
-                        </div>
-                      )}
-                      {newNoteEnableAlert && (
-                        <div className="space-y-2.5 rounded-lg border border-amber-200/80 bg-amber-50/40 p-2.5">
-                          <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
-                            {(
-                              [
-                                ['SINGLE_DATE', 'เฉพาะวันที่'],
-                                ['DATE_RANGE', 'ช่วงวันที่ (ลากแถบปฏิทิน)'],
-                                ['EVERY_DAY', 'ทุกวัน'],
-                              ] as const
-                            ).map(([m, lbl]) => (
-                              <button
-                                key={m}
-                                type="button"
-                                onClick={() => setNewNoteAlertDateMode(m)}
-                                className={`rounded-md px-2.5 py-1 transition ${
-                                  newNoteAlertDateMode === m
-                                    ? 'bg-emerald-800 text-white'
-                                    : 'border border-stone-300 bg-white text-stone-700'
-                                }`}
-                              >
-                                {lbl}
-                              </button>
-                            ))}
-                          </div>
-                          {newNoteAlertDateMode !== 'EVERY_DAY' && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Input
-                                type="date"
-                                value={newNoteAlertDate}
-                                onChange={(e) => setNewNoteAlertDate(e.target.value)}
-                                aria-label="วันที่เริ่มแจ้งเตือน"
-                                className="h-9 w-36 text-xs"
-                              />
-                              {newNoteAlertDateMode === 'DATE_RANGE' && (
-                                <>
-                                  <span className="text-[11px] text-stone-600">ถึง</span>
-                                  <Input
-                                    type="date"
-                                    min={newNoteAlertDate}
-                                    value={newNoteAlertEndDate}
-                                    onChange={(e) => setNewNoteAlertEndDate(e.target.value)}
-                                    aria-label="ถึงวันที่"
-                                    className="h-9 w-36 text-xs"
-                                  />
-                                </>
-                              )}
-                            </div>
-                          )}
-                          <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
-                            <button
-                              type="button"
-                              onClick={() => setNewNoteAlertMode('ONCE')}
-                              className={`rounded-md px-2.5 py-1 ${
-                                newNoteAlertMode === 'ONCE'
-                                  ? 'bg-amber-600 text-white'
-                                  : 'border border-stone-300 bg-white text-stone-700'
-                              }`}
-                            >
-                              ตั้งเวลาเดี่ยว
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setNewNoteAlertMode('WINDOW')}
-                              className={`rounded-md px-2.5 py-1 ${
-                                newNoteAlertMode === 'WINDOW'
-                                  ? 'bg-amber-600 text-white'
-                                  : 'border border-stone-300 bg-white text-stone-700'
-                              }`}
-                            >
-                              ช่วงเวลา (เช่น 08:00–17:00)
-                            </button>
-                          </div>
-                          {newNoteAlertMode === 'ONCE' ? (
-                            <TimeWheelPicker
-                              label="เวลาแจ้งเตือน (24 ชม.)"
-                              value={newNoteAlertTime}
-                              onChange={setNewNoteAlertTime}
-                            />
-                          ) : (
-                            <div className="space-y-2.5">
-                              <div className="flex flex-wrap items-start gap-3">
-                                <TimeWheelPicker
-                                  label="เวลาเริ่มต้น"
-                                  value={newNoteAlertWindowStart}
-                                  onChange={setNewNoteAlertWindowStart}
-                                />
-                                <TimeWheelPicker
-                                  label="เวลาสิ้นสุด"
-                                  value={newNoteAlertWindowEnd}
-                                  onChange={setNewNoteAlertWindowEnd}
-                                />
-                              </div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-[11px] font-bold text-stone-700">ความถี่แจ้งเตือน:</span>
-                                <select
-                                  value={newNoteAlertIntervalMins}
-                                  onChange={(e) => setNewNoteAlertIntervalMins(Number(e.target.value))}
-                                  className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-semibold text-stone-900 focus:border-emerald-700 focus:outline-none"
-                                >
-                                  <option value={15}>ทุก 15 นาที</option>
-                                  <option value={30}>ทุก 30 นาที</option>
-                                  <option value={60}>ทุก 1 ชม.</option>
-                                </select>
-                                <span className="text-[11px] text-amber-800">
-                                  ({newNoteAlertWindowStart || '08:00'} – {newNoteAlertWindowEnd || '17:00'} น.)
-                                </span>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex justify-end gap-2">
-                      <Button type="button" size="sm" variant="outline" onClick={() => setIsInboxFormOpen(false)}>
-                        ยกเลิก
-                      </Button>
-                      <Button type="submit" size="sm">
-                        บันทึกโน้ต
-                      </Button>
-                    </div>
-                  </form>
-                )}
-
                 {inboxNotes.length > 0 && (
                   <div className="mt-3 space-y-2">
                     {inboxNotes.map((note) => {
@@ -2847,14 +2642,42 @@ export default function FarmingChecklistsPage() {
                                     />
                                   </button>
                                 )}
-                                <div className="mt-0.5 text-[10px] text-stone-500">
-                                  {note.ownerName} • {HISTORY_VISIBILITY_META[note.visibilityMode].shortLabel}
-                                  {note.createdAt && (
-                                    <span> • สร้างเมื่อ {formatThaiDateTime(note.createdAt)}</span>
-                                  )}
-                                  {note.updatedAt && note.updatedAt !== note.createdAt && (
-                                    <span> • แก้ไข {formatThaiDateTime(note.updatedAt)}</span>
-                                  )}
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-stone-500">
+                                  <span>
+                                    {note.ownerName} • {HISTORY_VISIBILITY_META[note.visibilityMode].shortLabel}
+                                    {note.createdAt && ` • สร้างเมื่อ ${formatThaiDateTime(note.createdAt)}`}
+                                    {note.updatedAt && note.updatedAt !== note.createdAt && ` • แก้ไข ${formatThaiDateTime(note.updatedAt)}`}
+                                  </span>
+                                  {(() => {
+                                    const matched = scheduledAlerts.find(
+                                      (a) =>
+                                        a.enabled &&
+                                        a.subject.replace(/^แจ้งเตือน:\s*/, '').trim().toLowerCase() ===
+                                          note.title.trim().toLowerCase()
+                                    );
+                                    if (!matched) return null;
+                                    const timeStr = matched.mode === 'WINDOW' ? matched.windowStart || matched.time : matched.time;
+                                    const dateStr = matched.date || matched.dateStart;
+                                    const target = dateStr ? new Date(`${dateStr}T${timeStr || '08:00'}:00`) : null;
+                                    const overdue = Boolean(target && !Number.isNaN(target.getTime()) && target.getTime() < Date.now());
+                                    const label = matched.repeatDaily || matched.dateMode === 'EVERY_DAY'
+                                      ? `แจ้งเตือน ทุกวัน ${timeStr}`
+                                      : dateStr
+                                        ? `แจ้งเตือน ${dateStr.split('-')[2]}/${dateStr.split('-')[1]} ${timeStr}`
+                                        : `แจ้งเตือน ${timeStr}`;
+                                    return (
+                                      <span
+                                        className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${
+                                          overdue
+                                            ? 'bg-rose-100 text-rose-800'
+                                            : 'bg-amber-100 text-amber-900'
+                                        }`}
+                                      >
+                                        <Bell className="h-2.5 w-2.5" />
+                                        <span>{label}</span>
+                                      </span>
+                                    );
+                                  })()}
                                 </div>
                               </div>
                             </div>
@@ -3511,14 +3334,42 @@ export default function FarmingChecklistsPage() {
                                     />
                                   </button>
                                 )}
-                                <div className="mt-0.5 text-[10px] text-stone-500">
-                                  {note.ownerName} • {HISTORY_VISIBILITY_META[note.visibilityMode].shortLabel}
-                                  {note.createdAt && (
-                                    <span> • สร้างเมื่อ {formatThaiDateTime(note.createdAt)}</span>
-                                  )}
-                                  {note.updatedAt && note.updatedAt !== note.createdAt && (
-                                    <span> • แก้ไข {formatThaiDateTime(note.updatedAt)}</span>
-                                  )}
+                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-stone-500">
+                                  <span>
+                                    {note.ownerName} • {HISTORY_VISIBILITY_META[note.visibilityMode].shortLabel}
+                                    {note.createdAt && ` • สร้างเมื่อ ${formatThaiDateTime(note.createdAt)}`}
+                                    {note.updatedAt && note.updatedAt !== note.createdAt && ` • แก้ไข ${formatThaiDateTime(note.updatedAt)}`}
+                                  </span>
+                                  {(() => {
+                                    const matched = scheduledAlerts.find(
+                                      (a) =>
+                                        a.enabled &&
+                                        a.subject.replace(/^แจ้งเตือน:\s*/, '').trim().toLowerCase() ===
+                                          note.title.trim().toLowerCase()
+                                    );
+                                    if (!matched) return null;
+                                    const timeStr = matched.mode === 'WINDOW' ? matched.windowStart || matched.time : matched.time;
+                                    const dateStr = matched.date || matched.dateStart;
+                                    const target = dateStr ? new Date(`${dateStr}T${timeStr || '08:00'}:00`) : null;
+                                    const overdue = Boolean(target && !Number.isNaN(target.getTime()) && target.getTime() < Date.now());
+                                    const label = matched.repeatDaily || matched.dateMode === 'EVERY_DAY'
+                                      ? `แจ้งเตือน ทุกวัน ${timeStr}`
+                                      : dateStr
+                                        ? `แจ้งเตือน ${dateStr.split('-')[2]}/${dateStr.split('-')[1]} ${timeStr}`
+                                        : `แจ้งเตือน ${timeStr}`;
+                                    return (
+                                      <span
+                                        className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${
+                                          overdue
+                                            ? 'bg-rose-100 text-rose-800'
+                                            : 'bg-amber-100 text-amber-900'
+                                        }`}
+                                      >
+                                        <Bell className="h-2.5 w-2.5" />
+                                        <span>{label}</span>
+                                      </span>
+                                    );
+                                  })()}
                                 </div>
                               </div>
                             </div>
@@ -3682,7 +3533,7 @@ export default function FarmingChecklistsPage() {
                                         ? ''
                                         : log.done
                                         ? 'border-stone-200 bg-white'
-                                        : 'border-stone-200 border-l-4 border-l-amber-500 bg-white'
+                                        : 'border-amber-300/85 bg-amber-50/25'
                                     }`}
                                   >
                                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -3690,7 +3541,7 @@ export default function FarmingChecklistsPage() {
                                         {isOwnerOrAdmin && canManageThisPlot && (
                                           <span
                                             title="ลากเพื่อจัดลำดับบันทึก"
-                                            className="mt-0.5 inline-flex h-7 w-6 shrink-0 cursor-grab items-center justify-center rounded border border-stone-200 bg-stone-50 text-stone-400 hover:text-emerald-700 active:cursor-grabbing"
+                                            className="mt-0.5 inline-flex h-7 w-6 shrink-0 cursor-grab items-center justify-center rounded border border-stone-200 bg-stone-50 text-stone-500 hover:text-emerald-700 active:cursor-grabbing"
                                           >
                                             <GripVertical className="h-3.5 w-3.5" />
                                           </span>
@@ -4842,7 +4693,7 @@ export default function FarmingChecklistsPage() {
                                   ? ''
                                   : log.done
                                   ? 'border-stone-200 bg-white'
-                                  : 'border-stone-200 border-l-4 border-l-amber-500 bg-white'
+                                  : 'border-amber-300/85 bg-amber-50/25'
                               }`}
                             >
                               <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -4850,7 +4701,7 @@ export default function FarmingChecklistsPage() {
                                   {isPlotOwnerOrAdmin && (
                                     <span
                                       title="ลากเพื่อจัดลำดับบันทึก"
-                                      className="inline-flex min-h-9 min-w-8 shrink-0 cursor-grab items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-stone-400 hover:text-emerald-700 active:cursor-grabbing"
+                                      className="inline-flex min-h-9 min-w-8 shrink-0 cursor-grab items-center justify-center rounded-lg border border-stone-200 bg-stone-50 text-stone-500 hover:text-emerald-700 active:cursor-grabbing"
                                     >
                                       <GripVertical className="h-4 w-4" />
                                     </span>
@@ -5273,7 +5124,12 @@ export default function FarmingChecklistsPage() {
                   </span>
                 </div>
                 <div className="space-y-2.5">
-                    {incomingShareRequests.map((req) => (
+                    {incomingShareRequests.map((req) => {
+                      const isCopyMode = req.shareMode === 'COPY_TO_USE';
+                      const manageablePlots = plots.filter((p) => !p.archived && canManagePlot(activeActor, p));
+                      const chosenTargetPlotId =
+                        shareTargetPlotByRequest[req.id] || manageablePlots[0]?.id || '';
+                      return (
                       <div
                         key={req.id}
                         className={`rounded-xl border p-3 text-xs space-y-1.5 ${
@@ -5282,17 +5138,28 @@ export default function FarmingChecklistsPage() {
                             : 'border-emerald-200 bg-emerald-50/40'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
                           <span className="font-bold text-stone-950">{req.title}</span>
-                          <span
-                            className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
-                              req.status === 'PENDING'
-                                ? 'bg-amber-700 text-white'
-                                : 'bg-emerald-800 text-white'
-                            }`}
-                          >
-                            {req.status === 'PENDING' ? 'รอยืนยันรับ' : 'รับแล้ว'}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span
+                              className={`rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${
+                                isCopyMode
+                                  ? 'border-emerald-300 bg-emerald-100 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200'
+                                  : 'border-sky-300 bg-sky-100 text-sky-900 dark:border-sky-700 dark:bg-sky-950/60 dark:text-sky-200'
+                              }`}
+                            >
+                              {isCopyMode ? 'นำไปใช้ต่อ' : 'ให้ดูอย่างเดียว'}
+                            </span>
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                                req.status === 'PENDING'
+                                  ? 'bg-amber-700 text-white'
+                                  : 'bg-emerald-800 text-white'
+                              }`}
+                            >
+                              {req.status === 'PENDING' ? 'รอยืนยันรับ' : 'รับแล้ว'}
+                            </span>
+                          </div>
                         </div>
                         <div className="text-stone-700">
                           จาก <strong>{req.senderName}</strong> · แปลง {req.plotName} ({req.stage})
@@ -5308,28 +5175,66 @@ export default function FarmingChecklistsPage() {
                             <div className="text-[11px] text-stone-500">
                               วันที่บันทึก: {req.date} · สถานะ: {req.done ? 'ทำเสร็จแล้ว' : 'ยังไม่เสร็จ'}
                             </div>
+                            {isCopyMode && req.copiedLogId && (
+                              <div className="text-[11px] font-semibold text-emerald-800">
+                                คัดลอกเข้าแปลงของคุณแล้ว (แก้ไข/ติ๊กทำต่อได้อิสระ)
+                              </div>
+                            )}
                           </div>
                         ) : (
-                          <div className="flex items-center gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => void onRespondToShareRequest(req.id, 'ACCEPTED')}
-                              className="inline-flex min-h-9 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-800 px-2.5 py-1.5 font-bold text-white hover:bg-emerald-900"
-                            >
-                              <Check className="h-3.5 w-3.5" />
-                              <span>ยืนยันรับ</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void onRespondToShareRequest(req.id, 'REJECTED')}
-                              className="inline-flex min-h-9 items-center justify-center rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 font-bold text-stone-700 hover:bg-stone-100"
-                            >
-                              ปฏิเสธ
-                            </button>
+                          <div className="space-y-2 pt-1">
+                            {isCopyMode && (
+                              <div>
+                                <label className="mb-1 block text-[11px] font-bold text-stone-700">
+                                  เลือกแปลงที่จะคัดลอกบันทึกไปใช้:
+                                </label>
+                                {manageablePlots.length > 0 ? (
+                                  <select
+                                    value={chosenTargetPlotId}
+                                    onChange={(e) =>
+                                      setShareTargetPlotByRequest((prev) => ({
+                                        ...prev,
+                                        [req.id]: e.target.value,
+                                      }))
+                                    }
+                                    className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-900"
+                                  >
+                                    {manageablePlots.map((p) => (
+                                      <option key={p.id} value={p.id}>
+                                        {p.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <div className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] text-rose-800">
+                                    ยังไม่มีแปลงนาของคุณ กรุณาสร้างแปลงนาก่อนกดรับ
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={isCopyMode && manageablePlots.length === 0}
+                                onClick={() => void onRespondToShareRequest(req, 'ACCEPTED')}
+                                className="inline-flex min-h-9 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-800 px-2.5 py-1.5 font-bold text-white hover:bg-emerald-900 disabled:opacity-50"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                <span>{isCopyMode ? 'รับและคัดลอกเข้าแปลง' : 'ยืนยันรับเพื่อดู'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void onRespondToShareRequest(req, 'REJECTED')}
+                                className="inline-flex min-h-9 items-center justify-center rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 font-bold text-stone-700 hover:bg-stone-100"
+                              >
+                                ปฏิเสธ
+                              </button>
+                            </div>
                           </div>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
               </section>
             )}
@@ -5490,6 +5395,41 @@ export default function FarmingChecklistsPage() {
               <div className="rounded-lg border border-stone-200 bg-stone-50 p-3 space-y-1">
                 <div className="font-bold text-stone-900">{sharingLog.log.title}</div>
                 <div>แปลง: {sharingLog.plotName} • {sharingLog.log.stage}</div>
+              </div>
+              <div className="space-y-1.5">
+                <div className="font-bold text-stone-800">เลือกรูปแบบการแชร์:</div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    aria-pressed={shareMode === 'VIEW_ONLY'}
+                    onClick={() => setShareMode('VIEW_ONLY')}
+                    className={`rounded-lg border-2 p-2.5 text-left transition ${
+                      shareMode === 'VIEW_ONLY'
+                        ? 'border-sky-600 bg-sky-50 text-sky-950 dark:border-sky-500 dark:bg-sky-950/50 dark:text-sky-100'
+                        : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-900/50 dark:text-stone-300 dark:hover:bg-stone-800'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">แชร์แบบให้ดูอย่างเดียว</div>
+                    <div className="mt-0.5 text-xs leading-snug text-stone-600 dark:text-stone-400">
+                      ผู้รับเปิดอ่านได้อย่างเดียว ไม่เพิ่มเข้าแปลงของเขา
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={shareMode === 'COPY_TO_USE'}
+                    onClick={() => setShareMode('COPY_TO_USE')}
+                    className={`rounded-lg border-2 p-2.5 text-left transition ${
+                      shareMode === 'COPY_TO_USE'
+                        ? 'border-emerald-700 bg-emerald-50 text-emerald-950 dark:border-emerald-500 dark:bg-emerald-950/50 dark:text-emerald-100'
+                        : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-900/50 dark:text-stone-300 dark:hover:bg-stone-800'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">แชร์แบบให้นำไปใช้ต่อ</div>
+                    <div className="mt-0.5 text-xs leading-snug text-stone-600 dark:text-stone-400">
+                      ผู้รับคัดลอกเข้าแปลงของตัวเอง แก้ไข/ทำต่อได้อิสระ
+                    </div>
+                  </button>
+                </div>
               </div>
               <div>
                 <FieldLabel htmlFor="share-recipient-input" className="text-stone-800">
@@ -6074,7 +6014,7 @@ export default function FarmingChecklistsPage() {
           setStatusBanner(res.errorMessage || 'ไม่สามารถสร้างแฟ้มได้');
           return false;
         }}
-        onCreateNote={async ({ folderId, title, note, visibilityMode, color, photoUrl }) => {
+        onCreateNote={async ({ folderId, title, note, visibilityMode, color, photoUrl, reminder }) => {
           const res = await apiClient.createQuickNote(
             { folderId, title, note, visibilityMode },
             activeActor
@@ -6093,6 +6033,28 @@ export default function FarmingChecklistsPage() {
                 }
                 return next;
               });
+            }
+            if (reminder?.enabled) {
+              const newScheduled: ScheduledAlert = {
+                id:
+                  typeof crypto !== 'undefined' && crypto.randomUUID
+                    ? crypto.randomUUID()
+                    : `sched-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                mode: 'ONCE',
+                time: reminder.time || '08:00',
+                windowStart: reminder.time || '08:00',
+                windowEnd: '17:00',
+                intervalMins: 30,
+                subject: createdNote.title,
+                body: note.trim(),
+                withEmail: false,
+                dateMode: 'SINGLE_DATE',
+                date: reminder.date || new Date().toISOString().slice(0, 10),
+                repeatDaily: false,
+                enabled: true,
+                createdAt: new Date().toISOString(),
+              };
+              setScheduledAlerts((prev) => [newScheduled, ...prev]);
             }
             setStatusBanner(`บันทึกโน้ต "${createdNote.title}" เรียบร้อยแล้ว`);
             return true;
