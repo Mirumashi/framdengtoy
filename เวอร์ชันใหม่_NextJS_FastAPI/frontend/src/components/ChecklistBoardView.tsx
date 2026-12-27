@@ -92,6 +92,19 @@ interface BoardNode {
   rawSubNote?: BoardLogSubNote;
 }
 
+export interface BoardScheduledAlertLike {
+  id: string;
+  subject: string;
+  mode: string;
+  time: string;
+  windowStart?: string;
+  dateMode?: string;
+  date?: string;
+  dateStart?: string;
+  repeatDaily?: boolean;
+  enabled?: boolean;
+}
+
 export interface ChecklistBoardViewProps {
   activeActor: ActorContextLike;
   plots: FarmPlot[];
@@ -125,6 +138,56 @@ export interface ChecklistBoardViewProps {
   }) => Promise<void> | void;
   logSubNotes?: Record<string, BoardLogSubNote[]>;
   onDetachSubNote?: (subnoteId: string, logId: string) => Promise<void> | void;
+  scheduledAlerts?: BoardScheduledAlertLike[];
+}
+
+function formatShortCardTime(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(5, 16).replace('T', ' ');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm} ${hh}:${min}`;
+}
+
+function formatClockOnly(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${min}`;
+}
+
+function getAlertBadgeForNode(
+  title: string,
+  alerts?: BoardScheduledAlertLike[]
+): { label: string; overdue: boolean } | null {
+  if (!alerts || alerts.length === 0) return null;
+  const cleanTitle = title.trim().toLowerCase();
+  const matched = alerts.find(
+    (a) =>
+      a.enabled &&
+      a.subject
+        .replace(/^แจ้งเตือน:\s*/, '')
+        .trim()
+        .toLowerCase() === cleanTitle
+  );
+  if (!matched) return null;
+  const timeStr = matched.mode === 'WINDOW' ? matched.windowStart || matched.time : matched.time;
+  if (matched.repeatDaily || matched.dateMode === 'EVERY_DAY') {
+    return { label: `แจ้งเตือน ทุกวัน ${timeStr}`, overdue: false };
+  }
+  const dateStr = matched.date || matched.dateStart;
+  if (!dateStr) {
+    return { label: `แจ้งเตือน ${timeStr}`, overdue: false };
+  }
+  const [, m = '', d = ''] = dateStr.split('-');
+  const target = new Date(`${dateStr}T${timeStr || '08:00'}:00`);
+  const overdue = !Number.isNaN(target.getTime()) && target.getTime() < Date.now();
+  return { label: `แจ้งเตือน ${d}/${m} ${timeStr}`, overdue };
 }
 
 const CARD_WIDTH = 248;
@@ -171,6 +234,7 @@ export default function ChecklistBoardView({
   onAddPlotLogQuick,
   logSubNotes,
   onDetachSubNote,
+  scheduledAlerts,
 }: ChecklistBoardViewProps) {
   const actorKey = activeActor.memberId || activeActor.userId || 'guest';
   const layoutStorageKey = `thunglom_miro_layout_v1_${actorKey}`;
@@ -393,7 +457,11 @@ export default function ChecklistBoardView({
   const visibleNodes = useMemo(() => {
     const q = boardSearch.trim().toLowerCase();
     return nodes.filter((node) => {
-      if ((node.kind === 'NOTE' || node.kind === 'LOG' || node.kind === 'SUBNOTE') && node.folderId && collapsedFolders[node.folderId]) {
+      // ซ่อนโน้ตที่เก็บอยู่ในแฟ้มแล้วออกจากกระดาน เพื่อไม่ให้ขึ้นซ้ำกับรายการข้างในแฟ้ม
+      if (node.kind === 'NOTE' && node.folderId) {
+        return false;
+      }
+      if ((node.kind === 'LOG' || node.kind === 'SUBNOTE') && node.folderId && collapsedFolders[node.folderId]) {
         return false;
       }
       if (boardScope === 'MINE' && activeActor.memberId) {
@@ -621,6 +689,29 @@ export default function ChecklistBoardView({
             onNotify('เชื่อมโยงได้เฉพาะการ์ดที่มีสิทธิ์จัดการ (การ์ดของตนเอง)');
             return;
           }
+          const fromIsNote = fromNode.kind === 'NOTE' && Boolean(fromNode.rawNote);
+          const targetIsNote = targetNode.kind === 'NOTE' && Boolean(targetNode.rawNote);
+          const fromIsFolder = fromNode.kind === 'CUSTOM_FOLDER' || fromNode.kind === 'PLOT_FOLDER';
+          const targetIsFolder = targetNode.kind === 'CUSTOM_FOLDER' || targetNode.kind === 'PLOT_FOLDER';
+          if ((fromIsNote && targetIsFolder) || (targetIsNote && fromIsFolder)) {
+            const noteNode = fromIsNote ? fromNode : targetNode;
+            const folderNode = fromIsFolder ? fromNode : targetNode;
+            const targetFolderId =
+              folderNode.kind === 'CUSTOM_FOLDER'
+                ? folderNode.id.replace('cfolder:', '')
+                : folderNode.id.replace('pfolder:', '');
+            setConnections((prev) =>
+              prev.filter(
+                (c) =>
+                  !((c.fromId === noteNode.id && c.toId === folderNode.id) ||
+                    (c.fromId === folderNode.id && c.toId === noteNode.id))
+              )
+            );
+            void onMoveQuickNote(noteNode.rawNote!.id, targetFolderId);
+            onNotify(`ย้ายโน้ต "${noteNode.title}" เข้าแฟ้ม "${folderNode.title}" เรียบร้อยแล้ว`);
+            return;
+          }
+
           if (!toEdge && canvasRef.current) {
             const rect = canvasRef.current.getBoundingClientRect();
             const dropX = (e.clientX - rect.left) / zoom;
@@ -734,6 +825,31 @@ export default function ChecklistBoardView({
       setLinkingFromId(null);
       return;
     }
+    const fromNode = visibleNodes.find((n) => n.id === linkingFromId);
+    const fromIsNote = fromNode?.kind === 'NOTE' && Boolean(fromNode.rawNote);
+    const clickedIsNote = clickedNode.kind === 'NOTE' && Boolean(clickedNode.rawNote);
+    const fromIsFolder = fromNode?.kind === 'CUSTOM_FOLDER' || fromNode?.kind === 'PLOT_FOLDER';
+    const clickedIsFolder = clickedNode.kind === 'CUSTOM_FOLDER' || clickedNode.kind === 'PLOT_FOLDER';
+    if (fromNode && ((fromIsNote && clickedIsFolder) || (clickedIsNote && fromIsFolder))) {
+      const noteNode = fromIsNote ? fromNode : clickedNode;
+      const folderNode = fromIsFolder ? fromNode : clickedNode;
+      const targetFolderId =
+        folderNode.kind === 'CUSTOM_FOLDER'
+          ? folderNode.id.replace('cfolder:', '')
+          : folderNode.id.replace('pfolder:', '');
+      setConnections((prev) =>
+        prev.filter(
+          (c) =>
+            !((c.fromId === noteNode.id && c.toId === folderNode.id) ||
+              (c.fromId === folderNode.id && c.toId === noteNode.id))
+        )
+      );
+      void onMoveQuickNote(noteNode.rawNote!.id, targetFolderId);
+      onNotify(`ย้ายโน้ต "${noteNode.title}" เข้าแฟ้ม "${folderNode.title}" เรียบร้อยแล้ว`);
+      setLinkingFromId(null);
+      return;
+    }
+
     const exists = connections.some(
       (c) =>
         (c.fromId === linkingFromId && c.toId === nodeId) ||
@@ -1407,7 +1523,7 @@ export default function ChecklistBoardView({
                       className="h-8 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-semibold text-stone-800 dark:border-stone-700 dark:bg-[#16201a] dark:text-stone-200"
                     >
                       <option value="PRIVATE">🔒 ส่วนตัว</option>
-                      <option value="GROUP_ONLY">👥 เฉพาะกลุ่ม</option>
+                      <option value="GROUP_ONLY">👥 เฉพาะคนที่เลือก</option>
                       <option value="PUBLIC">🌐 สาธารณะ</option>
                     </select>
                   </div>
@@ -1882,7 +1998,7 @@ export default function ChecklistBoardView({
                       ) : node.kind === 'SUBNOTE' ? (
                         <StickyNote className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" />
                       ) : node.kind === 'PHOTO' ? (
-                        <Camera className="mt-0.5 h-4 w-4 shrink-0 text-violet-700" />
+                        <Camera className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
                       ) : (
                         <GitBranch className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
                       )}
@@ -1974,6 +2090,44 @@ export default function ChecklistBoardView({
                     {node.subtitle}
                   </p>
 
+                  {(() => {
+                    const createdIso =
+                      node.rawNote?.createdAt ||
+                      node.rawFolder?.createdAt ||
+                      node.rawSubNote?.createdAt ||
+                      node.rawLog?.date;
+                    const updatedIso = node.rawNote?.updatedAt || node.rawFolder?.updatedAt;
+                    const showUpdated =
+                      createdIso &&
+                      updatedIso &&
+                      updatedIso !== createdIso &&
+                      Math.abs(new Date(updatedIso).getTime() - new Date(createdIso).getTime()) > 60_000;
+                    const alertBadge = getAlertBadgeForNode(node.title, scheduledAlerts);
+                    if (!createdIso && !alertBadge) return null;
+                    return (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-stone-500 dark:text-stone-400">
+                        {createdIso && (
+                          <span>
+                            สร้าง {formatShortCardTime(createdIso)}
+                            {showUpdated ? ` · แก้ ${formatClockOnly(updatedIso)}` : ''}
+                          </span>
+                        )}
+                        {alertBadge && (
+                          <span
+                            className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${
+                              alertBadge.overdue
+                                ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-200'
+                                : 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                            }`}
+                          >
+                            <Bell className="h-2.5 w-2.5" />
+                            <span>{alertBadge.label}</span>
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {isFolder && childCount > 0 && (
                     <div className="mt-2 space-y-1.5 border-t border-stone-100 pt-1.5 dark:border-stone-800">
                       <button
@@ -2039,6 +2193,16 @@ export default function ChecklistBoardView({
                               >
                                 {child.title}
                               </span>
+                              {child.rawNote && canManageBoardNode(child) && (
+                                <button
+                                  type="button"
+                                  onClick={() => void onMoveQuickNote(child.rawNote!.id, '')}
+                                  className="shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+                                  title="แยกโน้ตออกจากแฟ้มมาวางอิสระบนกระดาน"
+                                >
+                                  แยกออก
+                                </button>
+                              )}
                             </div>
                           ))}
                         </div>

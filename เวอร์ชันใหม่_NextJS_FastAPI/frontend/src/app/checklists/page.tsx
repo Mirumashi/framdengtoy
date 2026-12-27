@@ -60,6 +60,7 @@ import {
   CanonicalVisibilityMode,
   FarmPlot,
   FarmingActivityLog,
+  FolderShareLinkPreview,
   HISTORY_VISIBILITY_META,
   NoteFolder,
   QuickNote,
@@ -594,6 +595,36 @@ export default function FarmingChecklistsPage() {
   } | null>(null);
   const [scheduledAlerts, setScheduledAlerts] = useState<ScheduledAlert[]>([]);
   const scheduledAlertsHydratedRef = useRef<boolean>(false);
+
+  const [folderShareTarget, setFolderShareTarget] = useState<{
+    sourceType: 'PLOT' | 'CUSTOM_FOLDER';
+    id: string;
+    name: string;
+    visibilityMode: CanonicalVisibilityMode;
+    sharedWith: string[];
+  } | null>(null);
+  const [sharedWithInput, setSharedWithInput] = useState<string>('');
+  const [folderShareMode, setFolderShareMode] = useState<'VIEW_ONLY' | 'COPY_TO_USE'>('VIEW_ONLY');
+  const [folderShareUrl, setFolderShareUrl] = useState<string>('');
+  const [folderShareBusy, setFolderShareBusy] = useState<boolean>(false);
+  const [incomingFolderShare, setIncomingFolderShare] = useState<FolderShareLinkPreview | null>(null);
+  const [incomingFolderTargetPlotId, setIncomingFolderTargetPlotId] = useState<string>('');
+  const [copyingFolderShare, setCopyingFolderShare] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('folderShare')?.trim();
+    if (!token) return;
+    void (async () => {
+      const res = await apiClient.getFolderShareLinkPreview(token);
+      if (res.ok && res.data) {
+        setIncomingFolderShare(res.data);
+      } else {
+        setStatusBanner(res.errorMessage || 'ไม่พบลิงก์แชร์แฟ้มนี้ หรือลิงก์หมดอายุแล้ว');
+      }
+    })();
+  }, [setStatusBanner]);
 
   useEffect(() => {
     let active = true;
@@ -4044,6 +4075,34 @@ export default function FarmingChecklistsPage() {
                           </span>
                         )}
 
+                        {isPlotOwnerOrAdmin && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setFolderShareTarget({
+                                sourceType: 'PLOT',
+                                id: plot.id,
+                                name: plot.name,
+                                visibilityMode,
+                                sharedWith: plot.sharedWith ?? [],
+                              });
+                              setSharedWithInput((plot.sharedWith ?? []).join(', '));
+                              setFolderShareUrl('');
+                              setFolderShareMode('VIEW_ONLY');
+                            }}
+                            className="min-h-9 rounded-lg px-2.5 text-xs whitespace-nowrap"
+                          >
+                            <Share2 className="h-3.5 w-3.5 text-emerald-700" />
+                            <span>
+                              {visibilityMode === 'GROUP_ONLY'
+                                ? `แชร์แฟ้ม (${(plot.sharedWith ?? []).length} คน)`
+                                : 'ลิงก์แชร์แฟ้ม'}
+                            </span>
+                          </Button>
+                        )}
+
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button
@@ -7228,6 +7287,310 @@ export default function FarmingChecklistsPage() {
                 <Button type="submit">บันทึกการแก้ไข</Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {folderShareTarget && (
+        <div
+          className="fixed inset-0 z-[1350] flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="ตั้งค่าคนเห็นและลิงก์แชร์แฟ้ม"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-stone-200 bg-white p-5 shadow-2xl dark:border-emerald-900/60 dark:bg-[#141c17]">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-heading text-base font-bold text-stone-950 dark:text-stone-50">
+                  แชร์แฟ้ม: {folderShareTarget.name}
+                </h3>
+                <p className="mt-0.5 text-xs text-stone-600 dark:text-stone-300">
+                  กำหนดรายชื่อคนที่มีสิทธิ์เห็นเมื่อเลือก &ldquo;เฉพาะคนที่เลือก&rdquo; หรือสร้างลิงก์แชร์ทั้งแฟ้ม
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFolderShareTarget(null)}
+                className="rounded-lg p-1 text-stone-500 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-[#1d2a22]"
+                aria-label="ปิดหน้าต่าง"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 dark:border-emerald-900/50 dark:bg-[#1d2a22]">
+                <label className="block text-xs font-bold text-stone-800 dark:text-stone-100">
+                  รายชื่อคนที่อนุญาตให้เห็น (เฉพาะคนที่เลือก)
+                </label>
+                <p className="mt-0.5 text-[11px] text-stone-600 dark:text-stone-300">
+                  คั่นด้วยเครื่องหมายจุลภาค เช่น M-102, M-104 หรือชื่อสมาชิก (ประธาน/รองประธานจะไม่เห็นหากไม่ได้ระบุชื่อ)
+                </p>
+                <input
+                  type="text"
+                  value={sharedWithInput}
+                  onChange={(e) => setSharedWithInput(e.target.value)}
+                  placeholder="เช่น M-102, นายสมชาย"
+                  className="mt-2 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900 focus:border-emerald-700 focus:outline-none dark:border-emerald-800 dark:bg-[#0c120f] dark:text-stone-100"
+                />
+                <div className="mt-2 flex justify-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={folderShareBusy}
+                    onClick={async () => {
+                      const list = sharedWithInput
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      setFolderShareBusy(true);
+                      try {
+                        if (folderShareTarget.sourceType === 'PLOT') {
+                          await handleChangePlotVisibility('GROUP_ONLY', folderShareTarget.id, list);
+                        } else {
+                          const res = await apiClient.updateNoteFolder(
+                            folderShareTarget.id,
+                            { visibilityMode: 'GROUP_ONLY', sharedWith: list },
+                            activeActor
+                          );
+                          if (res.ok && res.data) {
+                            setNoteFolders((prev) =>
+                              prev.map((f) => (f.id === folderShareTarget.id ? res.data! : f))
+                            );
+                          }
+                        }
+                        setFolderShareTarget((prev) =>
+                          prev ? { ...prev, visibilityMode: 'GROUP_ONLY', sharedWith: list } : null
+                        );
+                        setStatusBanner(`บันทึกรายชื่อผู้มีสิทธิ์เห็น (${list.length} คน) เรียบร้อยแล้ว`);
+                      } finally {
+                        setFolderShareBusy(false);
+                      }
+                    }}
+                    className="whitespace-nowrap text-xs"
+                  >
+                    บันทึกเฉพาะคนที่เลือก
+                  </Button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 dark:border-emerald-800/60 dark:bg-[#16231b]">
+                <div className="text-xs font-bold text-emerald-950 dark:text-emerald-200">
+                  สร้างลิงก์แชร์ทั้งแฟ้ม
+                </div>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => setFolderShareMode('VIEW_ONLY')}
+                    className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
+                      folderShareMode === 'VIEW_ONLY'
+                        ? 'border-emerald-700 bg-white font-bold text-emerald-900 dark:bg-[#0c120f] dark:text-emerald-300'
+                        : 'border-stone-200 bg-white/70 text-stone-700 dark:border-emerald-900/50 dark:bg-[#141c17] dark:text-stone-300'
+                    }`}
+                  >
+                    <div>ลิงก์ให้ดูอย่างเดียว</div>
+                    <div className="mt-0.5 text-[11px] font-normal opacity-80">
+                      ผู้เปิดลิงก์ดูรายการได้อย่างเดียว
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFolderShareMode('COPY_TO_USE')}
+                    className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
+                      folderShareMode === 'COPY_TO_USE'
+                        ? 'border-emerald-700 bg-white font-bold text-emerald-900 dark:bg-[#0c120f] dark:text-emerald-300'
+                        : 'border-stone-200 bg-white/70 text-stone-700 dark:border-emerald-900/50 dark:bg-[#141c17] dark:text-stone-300'
+                    }`}
+                  >
+                    <div>ลิงก์ให้นำไปทำตาม</div>
+                    <div className="mt-0.5 text-[11px] font-normal opacity-80">
+                      คัดลอกทั้งแฟ้มเข้าแปลง/แฟ้มตัวเองได้
+                    </div>
+                  </button>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={folderShareBusy}
+                    onClick={async () => {
+                      setFolderShareBusy(true);
+                      try {
+                        const res = await apiClient.createFolderShareLink(
+                          {
+                            sourceType: folderShareTarget.sourceType,
+                            sourceId: folderShareTarget.id,
+                            shareMode: folderShareMode,
+                          },
+                          activeActor
+                        );
+                        if (res.ok && res.data) {
+                          const origin =
+                            typeof window !== 'undefined' ? window.location.origin : '';
+                          const url = `${origin}/checklists?folderShare=${res.data.token}`;
+                          setFolderShareUrl(url);
+                          setStatusBanner('สร้างลิงก์แชร์แฟ้มเรียบร้อยแล้ว');
+                        } else {
+                          setStatusBanner(res.errorMessage || 'ไม่สามารถสร้างลิงก์แชร์ได้');
+                        }
+                      } finally {
+                        setFolderShareBusy(false);
+                      }
+                    }}
+                    className="whitespace-nowrap text-xs"
+                  >
+                    สร้างลิงก์แชร์
+                  </Button>
+                  {folderShareUrl && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                          void navigator.clipboard.writeText(folderShareUrl);
+                          setStatusBanner('คัดลอกลิงก์แชร์แฟ้มแล้ว');
+                        }
+                      }}
+                      className="whitespace-nowrap text-xs"
+                    >
+                      คัดลอกลิงก์
+                    </Button>
+                  )}
+                </div>
+                {folderShareUrl && (
+                  <input
+                    type="text"
+                    readOnly
+                    value={folderShareUrl}
+                    className="mt-2 w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-[11px] text-stone-800 dark:border-emerald-800 dark:bg-[#0c120f] dark:text-stone-100"
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {incomingFolderShare && (
+        <div
+          className="fixed inset-0 z-[1360] flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="แฟ้มบันทึกที่แชร์ผ่านลิงก์"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-stone-200 bg-white p-5 shadow-2xl dark:border-emerald-900/60 dark:bg-[#141c17]">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-200">
+                    {incomingFolderShare.shareMode === 'COPY_TO_USE'
+                      ? 'นำไปทำตามได้'
+                      : 'ให้ดูอย่างเดียว'}
+                  </span>
+                  <span className="text-[11px] text-stone-500 dark:text-stone-300">
+                    จาก {incomingFolderShare.ownerName}
+                  </span>
+                </div>
+                <h3 className="mt-1 font-heading text-base font-bold text-stone-950 dark:text-stone-50">
+                  {incomingFolderShare.sourceName}
+                </h3>
+                <p className="text-xs text-stone-600 dark:text-stone-300">
+                  ทั้งหมด {incomingFolderShare.itemCount} รายการ
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIncomingFolderShare(null)}
+                className="rounded-lg p-1 text-stone-500 hover:bg-stone-100 dark:text-stone-300 dark:hover:bg-[#1d2a22]"
+                aria-label="ปิดหน้าต่าง"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-3 max-h-60 space-y-2 overflow-y-auto pr-1">
+              {incomingFolderShare.items.length === 0 ? (
+                <p className="text-xs text-stone-500 dark:text-stone-300">ยังไม่มีรายการในแฟ้มนี้</p>
+              ) : (
+                incomingFolderShare.items.map((it) => (
+                  <div
+                    key={it.id}
+                    className="rounded-xl border border-stone-200 bg-stone-50 p-2.5 text-xs dark:border-emerald-900/50 dark:bg-[#1d2a22]"
+                  >
+                    <div className="font-bold text-stone-900 dark:text-stone-100">{it.title}</div>
+                    <div className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-300">
+                      {it.stage} • {it.date}
+                    </div>
+                    {it.note && (
+                      <p className="mt-1 text-[11px] text-stone-700 dark:text-stone-200">{it.note}</p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {incomingFolderShare.shareMode === 'COPY_TO_USE' && (
+              <div className="mt-4 space-y-2 border-t border-stone-200 pt-3 dark:border-emerald-900/50">
+                <label className="block text-xs font-bold text-stone-800 dark:text-stone-100">
+                  เลือกปลายทางที่จะคัดลอกไปทำตาม
+                </label>
+                <select
+                  value={incomingFolderTargetPlotId}
+                  onChange={(e) => setIncomingFolderTargetPlotId(e.target.value)}
+                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900 dark:border-emerald-800 dark:bg-[#0c120f] dark:text-stone-100"
+                >
+                  <option value="">สร้างเป็นแฟ้มบันทึกใหม่ของฉัน</option>
+                  {plots
+                    .filter((p) => canManagePlot(activeActor, p))
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        คัดลอกเข้าแปลง: {p.name}
+                      </option>
+                    ))}
+                </select>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIncomingFolderShare(null)}
+                  >
+                    ปิด
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={copyingFolderShare}
+                    onClick={async () => {
+                      setCopyingFolderShare(true);
+                      try {
+                        const res = await apiClient.copySharedFolder(
+                          incomingFolderShare.token,
+                          incomingFolderTargetPlotId
+                            ? { targetPlotId: incomingFolderTargetPlotId }
+                            : {},
+                          activeActor
+                        );
+                        if (res.ok && res.data) {
+                          setStatusBanner(
+                            `คัดลอก ${res.data.copiedCount} รายการไปยัง "${res.data.targetName}" เรียบร้อยแล้ว`
+                          );
+                          setIncomingFolderShare(null);
+                        } else {
+                          setStatusBanner(res.errorMessage || 'ไม่สามารถคัดลอกแฟ้มได้');
+                        }
+                      } finally {
+                        setCopyingFolderShare(false);
+                      }
+                    }}
+                  >
+                    {copyingFolderShare ? 'กำลังคัดลอก...' : 'คัดลอกไปทำตาม'}
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

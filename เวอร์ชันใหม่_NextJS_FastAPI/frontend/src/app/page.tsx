@@ -4,6 +4,7 @@ import { Input, Textarea } from '../components/ui/form-controls';
 import React, { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import { motion, useReducedMotion } from 'framer-motion';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -93,6 +94,7 @@ const PRESET_PLOT_COLORS = [
 ];
 
 export default function HomeVillageGisPage() {
+  const prefersReducedMotion = useReducedMotion();
   const {
     apiClient,
     activeActor,
@@ -156,6 +158,7 @@ export default function HomeVillageGisPage() {
   const [isResolvingPlotLink, setIsResolvingPlotLink] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [varietyFilter, setVarietyFilter] = useState<string>('ALL');
+  const [otherPlotMaxDistanceKm, setOtherPlotMaxDistanceKm] = useState<string>('ALL');
   const [requireApprovalBeforePublish, setRequireApprovalBeforePublish] = useState<boolean>(true);
   const [pendingSizeRequests, setPendingSizeRequests] = useState<PlotSizeRequest[]>([]);
 
@@ -351,11 +354,52 @@ export default function HomeVillageGisPage() {
     );
   }, [mapSearchQuery]);
 
+  const getPlotCentroid = (plot: FarmPlot): [number, number] | null => {
+    if (!plot.points || plot.points.length === 0) return null;
+    const sum = plot.points.reduce(
+      (acc, [lat, lng]) => [acc[0] + lat, acc[1] + lng] as [number, number],
+      [0, 0] as [number, number]
+    );
+    return [sum[0] / plot.points.length, sum[1] / plot.points.length];
+  };
+
+  const calcDistanceKm = (a: [number, number], b: [number, number]): number => {
+    const toRad = (deg: number) => (deg * Math.PI) / 180;
+    const R = 6371;
+    const dLat = toRad(b[0] - a[0]);
+    const dLng = toRad(b[1] - a[1]);
+    const sinLat = Math.sin(dLat / 2);
+    const sinLng = Math.sin(dLng / 2);
+    const h =
+      sinLat * sinLat +
+      Math.cos(toRad(a[0])) * Math.cos(toRad(b[0])) * sinLng * sinLng;
+    return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+  };
+
+  const referenceCenter = useMemo<[number, number]>(() => {
+    const firstMine = plots.find(
+      (p) => p.memberId === activeActor.memberId || p.userId === activeActor.userId
+    );
+    const mineCenter = firstMine ? getPlotCentroid(firstMine) : null;
+    if (mineCenter) return mineCenter;
+    const selectedCenter = selectedPlot ? getPlotCentroid(selectedPlot) : null;
+    return selectedCenter ?? [18.226, 100.24];
+  }, [plots, activeActor.memberId, activeActor.userId, selectedPlot]);
+
+  const maxDistanceNum = otherPlotMaxDistanceKm === 'ALL' ? null : Number(otherPlotMaxDistanceKm);
+
   const filteredMapPlots = useMemo(() => {
     const q = mapSearchQuery.trim().toLowerCase();
     return plots.filter((p) => {
-      if (myOnlyFilter && p.memberId !== activeActor.memberId && p.userId !== activeActor.userId) {
+      const isMine = p.memberId === activeActor.memberId || p.userId === activeActor.userId;
+      if (myOnlyFilter && !isMine) {
         return false;
+      }
+      if (!isMine && maxDistanceNum !== null && Number.isFinite(maxDistanceNum)) {
+        const c = getPlotCentroid(p);
+        if (c && calcDistanceKm(referenceCenter, c) > maxDistanceNum) {
+          return false;
+        }
       }
       if (!q || isSearchCoordOrLink) return true;
       return (
@@ -364,7 +408,16 @@ export default function HomeVillageGisPage() {
         p.riceVariety.toLowerCase().includes(q)
       );
     });
-  }, [plots, mapSearchQuery, isSearchCoordOrLink, myOnlyFilter, activeActor.memberId, activeActor.userId]);
+  }, [
+    plots,
+    mapSearchQuery,
+    isSearchCoordOrLink,
+    myOnlyFilter,
+    activeActor.memberId,
+    activeActor.userId,
+    maxDistanceNum,
+    referenceCenter,
+  ]);
 
   const filteredMapPins = useMemo(() => {
     const q = mapSearchQuery.trim().toLowerCase();
@@ -399,16 +452,50 @@ export default function HomeVillageGisPage() {
     return map;
   }, [riceVarieties]);
 
-  // แยกแปลงนาของเราไว้ข้างบนสุดก่อนรายการแปลงนาสมาชิกท่านอื่น
-  const { myPlots, otherPlots } = useMemo(() => {
+  // แยกแปลงนาของเราไว้ข้างบนสุดก่อนรายการแปลงนาสมาชิกท่านอื่น (กรองตามคำค้นชื่อ พันธุ์ข้าว และระยะ กม.)
+  const { myPlots, otherPlots, otherPlotDistanceMap } = useMemo(() => {
+    const q = mapSearchQuery.trim().toLowerCase();
     const mine = plots.filter(
       (p) => p.memberId === activeActor.memberId || p.userId === activeActor.userId
     );
-    const others = plots.filter(
-      (p) => p.memberId !== activeActor.memberId && p.userId !== activeActor.userId
-    );
-    return { myPlots: mine, otherPlots: others };
-  }, [plots, activeActor.memberId, activeActor.userId]);
+    const distanceMap: Record<string, number> = {};
+    const others = plots
+      .filter((p) => {
+        const isOther = p.memberId !== activeActor.memberId && p.userId !== activeActor.userId;
+        if (!isOther) return false;
+        const c = getPlotCentroid(p);
+        const distKm = c ? calcDistanceKm(referenceCenter, c) : null;
+        if (distKm !== null) distanceMap[p.id] = distKm;
+        if (maxDistanceNum !== null && Number.isFinite(maxDistanceNum) && distKm !== null && distKm > maxDistanceNum) {
+          return false;
+        }
+        if (varietyFilter !== 'ALL' && p.riceVariety.toUpperCase() !== varietyFilter.toUpperCase()) {
+          return false;
+        }
+        if (!q || isSearchCoordOrLink) return true;
+        return (
+          p.ownerName.toLowerCase().includes(q) ||
+          p.name.toLowerCase().includes(q) ||
+          p.riceVariety.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (maxDistanceNum === null) return 0;
+        const da = distanceMap[a.id] ?? Number.POSITIVE_INFINITY;
+        const db = distanceMap[b.id] ?? Number.POSITIVE_INFINITY;
+        return da - db;
+      });
+    return { myPlots: mine, otherPlots: others, otherPlotDistanceMap: distanceMap };
+  }, [
+    plots,
+    activeActor.memberId,
+    activeActor.userId,
+    mapSearchQuery,
+    isSearchCoordOrLink,
+    varietyFilter,
+    maxDistanceNum,
+    referenceCenter,
+  ]);
 
   const handlePinPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -805,9 +892,10 @@ export default function HomeVillageGisPage() {
       <div className="space-y-4">
         {/* คิวตรวจสอบและอนุมัติการแก้ไขขนาด/ข้อมูลแปลงนา (พับได้เพื่อไม่ดันแผนที่ตกขอบ) */}
         {pendingApprovalPlots.length > 0 && (
-          <details className="group rounded-lg border border-stone-200 dark:border-stone-800 border-l-4 border-l-amber-500 bg-white dark:bg-[#121714] px-3.5 py-2.5 text-xs transition-colors">
+          <details className="group rounded-lg border border-amber-300/80 dark:border-amber-800/70 bg-amber-50/40 dark:bg-[#121714] px-3.5 py-2.5 text-xs transition-colors">
             <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
-              <strong className="font-heading text-xs sm:text-sm text-stone-900 dark:text-stone-100">
+              <strong className="inline-flex items-center gap-2 font-heading text-xs sm:text-sm text-stone-900 dark:text-stone-100">
+                <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
                 แปลงนารอตรวจสอบและอนุมัติการแก้ไข ({pendingApprovalPlots.length})
               </strong>
               <span className="text-[11px] font-medium text-amber-800 dark:text-amber-400">
@@ -923,9 +1011,10 @@ export default function HomeVillageGisPage() {
 
         {/* คิวอนุมัติหมุดบริการหมู่บ้าน (แสดงให้ผู้มีสิทธิ์ตรวจสอบและเจ้าของหมุดที่รอตรวจ) */}
         {pendingPins.length > 0 && (
-          <section className="rounded-lg border border-stone-200 dark:border-stone-800 border-l-4 border-l-amber-500 bg-white dark:bg-[#121714] px-4 py-3 space-y-2.5 text-xs transition-colors">
+          <section className="rounded-lg border border-amber-300/80 dark:border-amber-800/70 bg-amber-50/40 dark:bg-[#121714] px-4 py-3 space-y-2.5 text-xs transition-colors">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <strong className="font-heading text-xs sm:text-sm text-stone-900 dark:text-stone-100">
+              <strong className="inline-flex items-center gap-2 font-heading text-xs sm:text-sm text-stone-900 dark:text-stone-100">
+                <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
                 หมุดบริการรอตรวจสอบ ({pendingPins.length})
               </strong>
               <span className="text-[11px] font-medium text-amber-800 dark:text-amber-400">
@@ -991,11 +1080,11 @@ export default function HomeVillageGisPage() {
         {/* แถบหัวเรื่องและตัวกรองหมวดหมู่บริการ (วางบนพื้นกระดาษโดยตรง ลดความซ้อนของกล่อง) */}
         <section className="pt-0.5 pb-2 border-b border-stone-200/80 dark:border-stone-800/80 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 transition-colors">
           <div className="min-w-0">
-            <h1 className="font-heading font-bold text-lg sm:text-xl text-stone-900 dark:text-stone-100 tracking-tight leading-snug truncate sm:whitespace-normal">
+            <h1 className="font-heading font-bold text-base sm:text-xl text-stone-900 dark:text-stone-100 tracking-tight leading-snug">
               แผนที่แปลงนาสมาชิก โรงสีข้าว และบริการชุมชน
             </h1>
             <p className="hidden sm:block text-xs text-stone-600 dark:text-stone-400 mt-0.5 leading-relaxed">
-              บ้านทุ่งล้อม หมู่ที่ 9 — ดูขอบเขตแปลงนา พิกัดโรงสีข้าว รถไถ และรถดูดข้าวได้ในหน้าเดียว
+              บ้านทุ่งล้อม หมู่ที่ 9: ดูขอบเขตแปลงนา พิกัดโรงสีข้าว รถไถ และรถดูดข้าวได้ในหน้าเดียว
             </p>
           </div>
 
@@ -1014,13 +1103,25 @@ export default function HomeVillageGisPage() {
                 type="button"
                 aria-pressed={pinCategoryFilter === key}
                 onClick={() => setPinCategoryFilter(key)}
-                className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 active:scale-[0.96] ${
+                className={`relative min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 active:scale-[0.96] ${
                   pinCategoryFilter === key
-                    ? 'bg-emerald-900 dark:bg-emerald-800 text-white font-bold shadow-2xs'
+                    ? 'text-white font-bold'
                     : 'text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-100 hover:bg-white/60 dark:hover:bg-stone-700/50'
                 }`}
               >
-                {label}
+                {pinCategoryFilter === key && (
+                  <motion.span
+                    layoutId="category-filter-pill"
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { type: 'spring', stiffness: 460, damping: 34 }
+                    }
+                    className="absolute inset-0 rounded-lg bg-emerald-900 dark:bg-emerald-800 shadow-2xs"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">{label}</span>
               </button>
             ))}
           </div>
@@ -1862,33 +1963,69 @@ export default function HomeVillageGisPage() {
                           ))}
                         </div>
                       )}
-                      <div className="space-y-1">
-                        <div className="text-[11px] font-bold text-stone-700">
-                          รายการแปลงนาสมาชิกท่านอื่น
-                        </div>
-                        {otherPlots.map((plot) => (
-                          <button
-                            key={plot.id}
-                            type="button"
-                            onClick={() => handleSelectPlot(plot)}
-                            className={`w-full rounded-lg border px-2.5 py-1.5 text-left transition flex items-center gap-2 ${
-                              plot.id === selectedPlot.id
-                                ? 'border-emerald-700 bg-emerald-50 ring-1 ring-emerald-700'
-                                : 'border-stone-200 bg-stone-50/70 hover:bg-white'
-                            }`}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-stone-700 dark:text-stone-200">
+                            รายการแปลงนาสมาชิกท่านอื่น ({otherPlots.length})
+                          </span>
+                          <select
+                            aria-label="ตั้งระยะการแสดงแปลงนาคนอื่น"
+                            value={otherPlotMaxDistanceKm}
+                            onChange={(e) => setOtherPlotMaxDistanceKm(e.target.value)}
+                            className="rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 px-1.5 py-0.5 text-[11px] font-bold text-stone-800 dark:text-stone-200"
                           >
-                            <span
-                              className="h-2.5 w-2.5 shrink-0 rounded-full"
-                              style={{ backgroundColor: plot.color || '#1b5e20' }}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate font-bold text-stone-900">{plot.name}</div>
-                              <div className="text-[10px] text-stone-600">
-                                {plot.ownerName} • {formatDynamicThaiArea(plot.rai, plot.ngan, plot.wah)}
-                              </div>
-                            </div>
-                          </button>
-                        ))}
+                            <option value="ALL">ทุกระยะ</option>
+                            <option value="1">≤ 1 กม.</option>
+                            <option value="3">≤ 3 กม.</option>
+                            <option value="5">≤ 5 กม.</option>
+                            <option value="10">≤ 10 กม.</option>
+                            <option value="30">≤ 30 กม.</option>
+                          </select>
+                        </div>
+                        {otherPlots.length === 0 ? (
+                          <div className="rounded-lg border border-dashed border-stone-300 dark:border-stone-700 bg-stone-50/70 dark:bg-stone-900/40 px-2.5 py-2 text-[11px] text-stone-600 dark:text-stone-400">
+                            ไม่พบแปลงนาที่ตรงกับเงื่อนไข
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMapSearchQuery('');
+                                setOtherPlotMaxDistanceKm('ALL');
+                                setVarietyFilter('ALL');
+                              }}
+                              className="ml-1.5 font-bold text-emerald-800 dark:text-emerald-400 underline"
+                            >
+                              ล้างตัวกรอง
+                            </button>
+                          </div>
+                        ) : (
+                          otherPlots.map((plot) => {
+                            const distKm = otherPlotDistanceMap[plot.id];
+                            return (
+                              <button
+                                key={plot.id}
+                                type="button"
+                                onClick={() => handleSelectPlot(plot)}
+                                className={`w-full rounded-lg border px-2.5 py-1.5 text-left transition flex items-center gap-2 ${
+                                  plot.id === selectedPlot.id
+                                    ? 'border-emerald-700 bg-emerald-50 ring-1 ring-emerald-700'
+                                    : 'border-stone-200 bg-stone-50/70 hover:bg-white'
+                                }`}
+                              >
+                                <span
+                                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: plot.color || '#1b5e20' }}
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate font-bold text-stone-900">{plot.name}</div>
+                                  <div className="text-[11px] text-stone-600">
+                                    {plot.ownerName} • {formatDynamicThaiArea(plot.rai, plot.ngan, plot.wah)}
+                                    {distKm !== undefined && ` • ${distKm.toFixed(1)} กม.`}
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })
+                        )}
                       </div>
                     </div>
                   ),
@@ -2016,7 +2153,7 @@ export default function HomeVillageGisPage() {
               <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#121714] p-4 sm:p-5 shadow-2xs space-y-3 text-xs">
                 <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-stone-100 dark:border-stone-800">
                   <div className="min-w-0">
-                    <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-400 uppercase">
+                    <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-400">
                       หน้าปกติ · ดูแปลงนาและหมุดบริการ
                     </span>
                     <h2 className="font-heading font-bold text-base text-stone-950 dark:text-stone-100 mt-0.5 truncate">
@@ -2074,14 +2211,14 @@ export default function HomeVillageGisPage() {
                     </strong>{' '}
                     · {selectedPlot.rai} ไร่ {selectedPlot.ngan} งาน {selectedPlot.wah} ตร.ว.
                   </div>
-                  <div className="text-[11px] text-stone-600 dark:text-stone-400">
+                  <div className="text-[11px] text-stone-600 dark:text-stone-400 tabular-nums">
                     พิกัด GPS: {selectedPlotCenter.lat.toFixed(5)}, {selectedPlotCenter.lng.toFixed(5)}
                   </div>
                 </div>
                 <div className="grid grid-cols-3 gap-2 pt-1">
                   <Link
                     href={`/checklists?plotId=${selectedPlot.id}`}
-                    className="inline-flex min-h-[44px] sm:min-h-[36px] items-center justify-center gap-1 rounded-lg bg-emerald-800 px-2 py-2 text-xs font-bold text-white hover:bg-emerald-900"
+                    className="inline-flex min-h-[44px] sm:min-h-[38px] items-center justify-center gap-1 rounded-lg bg-emerald-800 px-2 py-2 text-xs font-bold text-white transition-all duration-150 active:scale-[0.97] hover:bg-emerald-900"
                   >
                     <ClipboardList className="h-3.5 w-3.5 shrink-0" />
                     <span>บันทึก</span>
@@ -2089,7 +2226,7 @@ export default function HomeVillageGisPage() {
                   <button
                     type="button"
                     onClick={() => setMapMode('MEASURE_PLOT')}
-                    className="inline-flex min-h-[44px] sm:min-h-[36px] items-center justify-center gap-1 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 px-2 py-2 text-xs font-bold text-stone-800 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800"
+                    className="inline-flex min-h-[44px] sm:min-h-[38px] items-center justify-center gap-1 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-900 px-2 py-2 text-xs font-bold text-stone-800 dark:text-stone-200 transition-all duration-150 active:scale-[0.97] hover:bg-stone-50 dark:hover:bg-stone-800"
                   >
                     <Ruler className="h-3.5 w-3.5 shrink-0" />
                     <span>วัด/แก้</span>
@@ -2119,7 +2256,7 @@ export default function HomeVillageGisPage() {
               <div className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-4">
                 <div className="pb-3 border-b border-stone-100">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-emerald-800 uppercase">
+                    <span className="text-xs font-bold text-emerald-800">
                       ปักหมุดง่ายใน 3 ขั้นตอน
                     </span>
                     <button
@@ -2356,7 +2493,7 @@ export default function HomeVillageGisPage() {
               <div className="rounded-xl border border-stone-200 bg-white p-5 shadow-2xs space-y-4 text-xs">
                 <div className="pb-3 border-b border-stone-100 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-amber-800 uppercase">
+                    <span className="text-[11px] font-bold text-amber-800">
                       เครื่องมือปรับปรุงขอบเขตแปลงนา &amp; ข้อมูลแปลง
                     </span>
                     <button
@@ -2836,60 +2973,114 @@ export default function HomeVillageGisPage() {
               </div>
 
               {/* 2. รายการแปลงนาสมาชิกท่านอื่นบนแผนที่ */}
-              <div className="border-t border-stone-100 pt-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-heading text-xs font-bold uppercase tracking-wider text-stone-500">
-                    รายการแปลงนาสมาชิกท่านอื่น
+              <div className="border-t border-stone-100 dark:border-stone-800 pt-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-heading text-xs font-bold text-stone-700 dark:text-stone-200">
+                    รายการแปลงนาสมาชิกท่านอื่น ({otherPlots.length})
                   </h3>
                   <Link
                     href="/community"
-                    className="text-[11px] font-bold text-emerald-800 hover:underline"
+                    className="text-[11px] font-bold text-emerald-800 dark:text-emerald-400 hover:underline"
                   >
-                    ดูทะเบียนสมาชิก →
+                    ดูทะเบียนสมาชิก
                   </Link>
                 </div>
 
+                {/* ตั้งระยะการแสดงแปลงนาคนอื่น + คำค้นปัจจุบัน */}
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50/80 dark:bg-stone-900/50 px-2.5 py-1.5">
+                  <label htmlFor="other-plot-distance-select" className="text-[11px] font-bold text-stone-700 dark:text-stone-300 whitespace-nowrap">
+                    ระยะการแสดง:
+                  </label>
+                  <select
+                    id="other-plot-distance-select"
+                    value={otherPlotMaxDistanceKm}
+                    onChange={(e) => setOtherPlotMaxDistanceKm(e.target.value)}
+                    className="flex-1 rounded-md border border-stone-300 dark:border-stone-600 bg-white dark:bg-stone-800 px-2 py-1 text-xs font-bold text-stone-900 dark:text-stone-100 focus:border-emerald-700 focus:outline-none"
+                  >
+                    <option value="ALL">ทุกระยะ</option>
+                    <option value="1">ไม่เกิน 1 กม.</option>
+                    <option value="3">ไม่เกิน 3 กม.</option>
+                    <option value="5">ไม่เกิน 5 กม.</option>
+                    <option value="10">ไม่เกิน 10 กม.</option>
+                    <option value="30">ไม่เกิน 30 กม.</option>
+                  </select>
+                </div>
+
+                {mapSearchQuery.trim() && !isSearchCoordOrLink && (
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-emerald-900 dark:text-emerald-300">
+                    <span className="truncate">
+                      กำลังแสดงตามชื่อที่หา: <strong>&ldquo;{mapSearchQuery.trim()}&rdquo;</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMapSearchQuery('')}
+                      className="shrink-0 font-bold underline"
+                    >
+                      ล้าง
+                    </button>
+                  </div>
+                )}
+
                 <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
-                  {otherPlots.map((plot) => {
-                    const isSelected = plot.id === selectedPlot.id;
-                    const avatarSrc =
-                      plot.profilePhoto ||
-                      createOwnerAvatarSvg(
-                        plot.ownerName.replace(/^(นาย|นางสาว|นาง)/, '').slice(0, 2),
-                        plot.color || '#1b5e20',
-                        '#2e7d32'
-                      );
-                    return (
+                  {otherPlots.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-stone-300 dark:border-stone-700 bg-stone-50/70 dark:bg-stone-900/40 p-3 text-center text-xs text-stone-600 dark:text-stone-400 space-y-1.5">
+                      <div>ไม่พบแปลงนาสมาชิกท่านอื่นที่ตรงกับเงื่อนไข</div>
                       <button
-                        key={plot.id}
                         type="button"
                         onClick={() => {
-                          handleSelectPlot(plot);
-                          setMapMode('MEASURE_PLOT');
+                          setMapSearchQuery('');
+                          setOtherPlotMaxDistanceKm('ALL');
+                          setVarietyFilter('ALL');
                         }}
-                        className={`w-full rounded-lg border p-2.5 text-left transition flex items-center gap-2.5 ${
-                          isSelected
-                            ? 'border-emerald-700 bg-stone-50 ring-1 ring-emerald-700'
-                            : 'border-stone-200 bg-stone-50/60 hover:bg-white'
-                        }`}
+                        className="rounded-md border border-emerald-700 px-2.5 py-1 text-[11px] font-bold text-emerald-800 dark:border-emerald-500 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
                       >
-                        <img
-                          src={avatarSrc}
-                          alt={plot.ownerName}
-                          className="h-9 w-9 shrink-0 rounded-full border-2 object-cover"
-                          style={{ borderColor: plot.color || '#1b5e20' }}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-bold text-stone-900">
-                            {plot.name}
-                          </div>
-                          <div className="mt-0.5 text-[11px] text-stone-600">
-                            {plot.ownerName} • {formatDynamicThaiArea(plot.rai, plot.ngan, plot.wah)}
-                          </div>
-                        </div>
+                        ล้างคำค้นและระยะ
                       </button>
-                    );
-                  })}
+                    </div>
+                  ) : (
+                    otherPlots.map((plot) => {
+                      const isSelected = plot.id === selectedPlot.id;
+                      const distKm = otherPlotDistanceMap[plot.id];
+                      const avatarSrc =
+                        plot.profilePhoto ||
+                        createOwnerAvatarSvg(
+                          plot.ownerName.replace(/^(นาย|นางสาว|นาง)/, '').slice(0, 2),
+                          plot.color || '#1b5e20',
+                          '#2e7d32'
+                        );
+                      return (
+                        <button
+                          key={plot.id}
+                          type="button"
+                          onClick={() => {
+                            handleSelectPlot(plot);
+                            setMapMode('MEASURE_PLOT');
+                          }}
+                          className={`w-full rounded-lg border p-2.5 text-left transition flex items-center gap-2.5 ${
+                            isSelected
+                              ? 'border-emerald-700 bg-stone-50 ring-1 ring-emerald-700'
+                              : 'border-stone-200 bg-stone-50/60 hover:bg-white'
+                          }`}
+                        >
+                          <img
+                            src={avatarSrc}
+                            alt={plot.ownerName}
+                            className="h-9 w-9 shrink-0 rounded-full border-2 object-cover"
+                            style={{ borderColor: plot.color || '#1b5e20' }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-bold text-stone-900">
+                              {plot.name}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-stone-600">
+                              {plot.ownerName} • {formatDynamicThaiArea(plot.rai, plot.ngan, plot.wah)}
+                              {distKm !== undefined && ` • ${distKm.toFixed(1)} กม.`}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             </div>
@@ -3037,7 +3228,7 @@ export default function HomeVillageGisPage() {
 
         {/* Modal แก้ไขข้อมูลหมุดบริการ */}
         {editingPin && (
-          <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/50 p-4">
             <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-5 shadow-2xl space-y-4">
               <div className="flex items-start justify-between border-b border-stone-100 pb-3">
                 <div>
@@ -3192,7 +3383,7 @@ export default function HomeVillageGisPage() {
 
         {/* Modal ยืนยันก่อนลบหมุดบริการ */}
         {confirmDeletePin && (
-          <div className="fixed inset-0 z-[1350] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="fixed inset-0 z-[1350] flex items-center justify-center bg-black/50 p-4">
             <div className="w-full max-w-sm rounded-2xl border border-rose-200 bg-white p-5 shadow-2xl space-y-4">
               <div className="flex items-start gap-3">
                 <div className="rounded-full bg-rose-100 p-2 text-rose-700 shrink-0">
@@ -3232,7 +3423,7 @@ export default function HomeVillageGisPage() {
 
         {/* Modal รายงานแปลงนา (ส่งเข้าศูนย์แจ้งปัญหา & หน้าแอดมิน/ประธานตรวจสอบ) */}
         {reportingPlot && (
-          <div className="fixed inset-0 z-[1350] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="fixed inset-0 z-[1350] flex items-center justify-center bg-black/50 p-4">
             <div className="w-full max-w-md rounded-2xl border border-amber-300 bg-white p-5 shadow-2xl space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <div>

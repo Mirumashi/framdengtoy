@@ -292,7 +292,7 @@ interface ThungLomContextValue {
   loadPlotEditHistory: (plotId: string) => Promise<void>;
   handleRollbackPlot: (plotId: string, historyId: string) => Promise<boolean>;
   handleApprovePlot: (plotId: string, decision: PinApprovalStatus, comment?: string) => void;
-  handleChangePlotVisibility: (mode: AnyHistoryVisibilityMode, plotId?: string) => Promise<void>;
+  handleChangePlotVisibility: (mode: AnyHistoryVisibilityMode, plotId?: string, sharedWith?: string[]) => Promise<void>;
   handleSetPlotArchived: (plotId: string, archived: boolean, plotHint?: FarmPlot) => Promise<FarmPlot | undefined>;
   handleDeletePlot: (plotId: string) => Promise<boolean>;
   handleDeleteIssueReport: (issueId: string) => Promise<boolean>;
@@ -1349,7 +1349,8 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
 
   const handleChangePlotVisibility = async (
     mode: AnyHistoryVisibilityMode,
-    plotId?: string
+    plotId?: string,
+    sharedWith?: string[]
   ) => {
     const targetPlot = (plotId ? plots.find((p) => p.id === plotId) : undefined) ?? selectedPlot;
     if (!canManagePlot(activeActor, targetPlot)) {
@@ -1358,11 +1359,17 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     }
 
     const canonical = normalizeVisibilityMode(mode);
-    const syncResult = await apiClient.updatePlotPrivacy(targetPlot.id, canonical, {
-      role: activeActor.role,
-      memberCode: activeActor.memberId,
-      name: activeActor.name,
-    });
+    const nextSharedWith = sharedWith !== undefined ? sharedWith : targetPlot.sharedWith;
+    const syncResult = await apiClient.updatePlotPrivacy(
+      targetPlot.id,
+      canonical,
+      {
+        role: activeActor.role,
+        memberCode: activeActor.memberId,
+        name: activeActor.name,
+      },
+      nextSharedWith
+    );
 
     if (syncResult.statusCode && syncResult.statusCode >= 400 && syncResult.errorMessage) {
       setStatusBanner(syncResult.errorMessage);
@@ -1376,6 +1383,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
               ...p,
               visibilityMode: canonical,
               historyVisibility: toLegacyVisibilityMode(canonical),
+              ...(nextSharedWith !== undefined ? { sharedWith: nextSharedWith } : {}),
             }
           : p
       )

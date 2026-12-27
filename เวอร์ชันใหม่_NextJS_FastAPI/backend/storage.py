@@ -100,6 +100,32 @@ def normalize_visibility_mode_str(raw: Optional[str]) -> str:
     return "PUBLIC"
 
 
+def normalize_shared_with(raw: Any) -> List[str]:
+    if not raw:
+        return []
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                raw = parsed
+            else:
+                raw = [raw]
+        except Exception:
+            raw = [part.strip() for part in raw.split(",")]
+    result: List[str] = []
+    seen = set()
+    for item in raw:
+        token = str(item or "").strip()
+        if not token:
+            continue
+        key = token.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(token)
+    return result
+
+
 # =============================================================================
 # ข้อมูลเริ่มต้นที่สอดคล้องกันทั้งฝั่ง Backend และ Frontend (Aligned Seeds)
 # =============================================================================
@@ -752,6 +778,7 @@ def _row_to_plot(row: sqlite3.Row) -> Dict[str, Any]:
         "lock_frame_on_manual_size": bool(row["lock_frame_on_manual_size"]),
         "manual_size_note": row["manual_size_note"] or "",
         "history_visibility": normalize_visibility_mode_str(row["history_visibility"]),
+        "shared_with": normalize_shared_with(row["shared_with_json"]) if "shared_with_json" in row.keys() else [],
         "profile_photo": row["profile_photo"] or "",
         "archived": bool(row["archived"]) if "archived" in row.keys() else False,
         "live_status": row["live_status"] if "live_status" in row.keys() and row["live_status"] else "IDLE",
@@ -906,6 +933,7 @@ def init_db(db_path: Optional[Path] = None) -> Path:
                 lock_frame_on_manual_size INTEGER NOT NULL DEFAULT 0,
                 manual_size_note TEXT NOT NULL DEFAULT '',
                 history_visibility TEXT NOT NULL DEFAULT 'PUBLIC',
+                shared_with_json TEXT NOT NULL DEFAULT '[]',
                 profile_photo TEXT NOT NULL DEFAULT '',
                 archived INTEGER NOT NULL DEFAULT 0
             );
@@ -1095,6 +1123,8 @@ def init_db(db_path: Optional[Path] = None) -> Path:
             conn.execute("ALTER TABLE plots ADD COLUMN live_status_updated_at TEXT DEFAULT NULL")
         if "live_steps_json" not in plot_cols:
             conn.execute("ALTER TABLE plots ADD COLUMN live_steps_json TEXT NOT NULL DEFAULT '[]'")
+        if "shared_with_json" not in plot_cols:
+            conn.execute("ALTER TABLE plots ADD COLUMN shared_with_json TEXT NOT NULL DEFAULT '[]'")
 
         user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_accounts)").fetchall()}
         if "account_status" not in user_cols:
@@ -1113,6 +1143,31 @@ def init_db(db_path: Optional[Path] = None) -> Path:
             conn.execute("ALTER TABLE activity_log_share_requests ADD COLUMN share_mode TEXT NOT NULL DEFAULT 'VIEW_ONLY'")
         if "copied_log_id" not in share_cols:
             conn.execute("ALTER TABLE activity_log_share_requests ADD COLUMN copied_log_id TEXT DEFAULT NULL")
+
+        folder_cols = {r["name"] for r in conn.execute("PRAGMA table_info(note_folders)").fetchall()}
+        if folder_cols and "shared_with_json" not in folder_cols:
+            conn.execute("ALTER TABLE note_folders ADD COLUMN shared_with_json TEXT NOT NULL DEFAULT '[]'")
+
+        qnote_cols = {r["name"] for r in conn.execute("PRAGMA table_info(quick_notes)").fetchall()}
+        if qnote_cols and "shared_with_json" not in qnote_cols:
+            conn.execute("ALTER TABLE quick_notes ADD COLUMN shared_with_json TEXT NOT NULL DEFAULT '[]'")
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS folder_share_links (
+                id TEXT PRIMARY KEY,
+                token TEXT NOT NULL UNIQUE,
+                source_type TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                source_name TEXT NOT NULL,
+                share_mode TEXT NOT NULL DEFAULT 'VIEW_ONLY',
+                owner_member_id TEXT NOT NULL,
+                owner_name TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
 
         conn.execute(
             """
@@ -1191,6 +1246,7 @@ def init_db(db_path: Optional[Path] = None) -> Path:
                 owner_member_id TEXT NOT NULL,
                 owner_name TEXT NOT NULL,
                 visibility_mode TEXT NOT NULL DEFAULT 'PRIVATE',
+                shared_with_json TEXT NOT NULL DEFAULT '[]',
                 color TEXT NOT NULL DEFAULT '#1b5e20',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
@@ -1207,6 +1263,7 @@ def init_db(db_path: Optional[Path] = None) -> Path:
                 stage TEXT NOT NULL DEFAULT 'บันทึกทั่วไป',
                 date TEXT NOT NULL,
                 visibility_mode TEXT NOT NULL DEFAULT 'PRIVATE',
+                shared_with_json TEXT NOT NULL DEFAULT '[]',
                 is_done INTEGER NOT NULL DEFAULT 0,
                 owner_member_id TEXT NOT NULL,
                 owner_name TEXT NOT NULL,
@@ -1376,6 +1433,7 @@ def _insert_plot_with_conn(conn: sqlite3.Connection, data: Dict[str, Any]) -> Di
         "lock_frame_on_manual_size": bool(data.get("lock_frame_on_manual_size", False)),
         "manual_size_note": data.get("manual_size_note", "") or "",
         "history_visibility": normalize_visibility_mode_str(data.get("history_visibility")),
+        "shared_with": normalize_shared_with(data.get("shared_with")),
         "profile_photo": data.get("profile_photo", "") or "",
         "archived": bool(data.get("archived", False)),
     }
@@ -1385,8 +1443,8 @@ def _insert_plot_with_conn(conn: sqlite3.Connection, data: Dict[str, Any]) -> Di
             id, member_id, user_id, owner_name, owner_role, name, rice_variety,
             color, stroke_color, fill_opacity, start_date, rai, ngan, wah,
             decimal_rai, area_sqm, points_json, lock_frame_on_manual_size,
-            manual_size_note, history_visibility, profile_photo, archived
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            manual_size_note, history_visibility, shared_with_json, profile_photo, archived
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             record["id"],
@@ -1409,6 +1467,7 @@ def _insert_plot_with_conn(conn: sqlite3.Connection, data: Dict[str, Any]) -> Di
             1 if record["lock_frame_on_manual_size"] else 0,
             record["manual_size_note"],
             record["history_visibility"],
+            json.dumps(record["shared_with"], ensure_ascii=False),
             record["profile_photo"],
             1 if record["archived"] else 0,
         ),
@@ -1721,6 +1780,8 @@ def update_plot(plot_id: str, fields: Dict[str, Any], db_path: Optional[Path] = 
             mapped[k] = 1 if v else 0
         elif k == "history_visibility":
             mapped[k] = normalize_visibility_mode_str(v)
+        elif k == "shared_with":
+            mapped["shared_with_json"] = json.dumps(normalize_shared_with(v), ensure_ascii=False)
         elif k == "archived":
             mapped[k] = 1 if v else 0
         elif k == "live_steps":
@@ -2874,6 +2935,7 @@ def _row_to_note_folder(row: sqlite3.Row) -> Dict[str, Any]:
         "owner_member_id": row["owner_member_id"],
         "owner_name": row["owner_name"],
         "visibility_mode": row["visibility_mode"],
+        "shared_with": normalize_shared_with(row["shared_with_json"]) if "shared_with_json" in row.keys() else [],
         "color": row["color"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -2894,11 +2956,12 @@ def get_note_folder(folder_id: str, db_path: Optional[Path] = None) -> Optional[
 
 def insert_note_folder(record: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
     now = _utc_now_iso()
+    shared_with = normalize_shared_with(record.get("shared_with"))
     with get_conn(db_path) as conn:
         conn.execute(
             """
-            INSERT INTO note_folders (id, name, description, owner_member_id, owner_name, visibility_mode, color, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO note_folders (id, name, description, owner_member_id, owner_name, visibility_mode, shared_with_json, color, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record["id"],
@@ -2907,6 +2970,7 @@ def insert_note_folder(record: Dict[str, Any], db_path: Optional[Path] = None) -
                 record["owner_member_id"],
                 record["owner_name"],
                 record.get("visibility_mode", "PRIVATE"),
+                json.dumps(shared_with, ensure_ascii=False),
                 record.get("color", "#1b5e20"),
                 now,
                 now,
@@ -2917,8 +2981,15 @@ def insert_note_folder(record: Dict[str, Any], db_path: Optional[Path] = None) -
 
 
 def update_note_folder(folder_id: str, updates: Dict[str, Any], db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
-    allowed = {"name", "description", "visibility_mode", "color"}
-    fields = {k: v for k, v in updates.items() if k in allowed}
+    allowed = {"name", "description", "visibility_mode", "color", "shared_with"}
+    fields: Dict[str, Any] = {}
+    for k, v in updates.items():
+        if k not in allowed:
+            continue
+        if k == "shared_with":
+            fields["shared_with_json"] = json.dumps(normalize_shared_with(v), ensure_ascii=False)
+        else:
+            fields[k] = v
     if not fields:
         return get_note_folder(folder_id, db_path=db_path)
     fields["updated_at"] = _utc_now_iso()
@@ -2947,6 +3018,7 @@ def _row_to_quick_note(row: sqlite3.Row) -> Dict[str, Any]:
         "stage": row["stage"],
         "date": row["date"],
         "visibility_mode": row["visibility_mode"],
+        "shared_with": normalize_shared_with(row["shared_with_json"]) if "shared_with_json" in row.keys() else [],
         "is_done": bool(row["is_done"]),
         "owner_member_id": row["owner_member_id"],
         "owner_name": row["owner_name"],
@@ -2969,11 +3041,12 @@ def get_quick_note(note_id: str, db_path: Optional[Path] = None) -> Optional[Dic
 
 def insert_quick_note(record: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
     now = _utc_now_iso()
+    shared_with = normalize_shared_with(record.get("shared_with"))
     with get_conn(db_path) as conn:
         conn.execute(
             """
-            INSERT INTO quick_notes (id, folder_id, title, note, stage, date, visibility_mode, is_done, owner_member_id, owner_name, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO quick_notes (id, folder_id, title, note, stage, date, visibility_mode, shared_with_json, is_done, owner_member_id, owner_name, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record["id"],
@@ -2983,6 +3056,7 @@ def insert_quick_note(record: Dict[str, Any], db_path: Optional[Path] = None) ->
                 record.get("stage", "บันทึกทั่วไป"),
                 record.get("date", now[:10]),
                 record.get("visibility_mode", "PRIVATE"),
+                json.dumps(shared_with, ensure_ascii=False),
                 1 if record.get("is_done") else 0,
                 record["owner_member_id"],
                 record["owner_name"],
@@ -2995,12 +3069,17 @@ def insert_quick_note(record: Dict[str, Any], db_path: Optional[Path] = None) ->
 
 
 def update_quick_note(note_id: str, updates: Dict[str, Any], db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
-    allowed = {"folder_id", "title", "note", "stage", "date", "visibility_mode", "is_done"}
+    allowed = {"folder_id", "title", "note", "stage", "date", "visibility_mode", "is_done", "shared_with"}
     fields: Dict[str, Any] = {}
     for k, v in updates.items():
         if k not in allowed:
             continue
-        fields[k] = (1 if v else 0) if k == "is_done" else v
+        if k == "is_done":
+            fields[k] = 1 if v else 0
+        elif k == "shared_with":
+            fields["shared_with_json"] = json.dumps(normalize_shared_with(v), ensure_ascii=False)
+        else:
+            fields[k] = v
     if not fields:
         return get_quick_note(note_id, db_path=db_path)
     fields["updated_at"] = _utc_now_iso()
@@ -3484,3 +3563,55 @@ def list_note_replies(note_id: str, db_path: Optional[Path] = None) -> List[Dict
             (note_id,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def _row_to_folder_share_link(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "token": row["token"],
+        "source_type": row["source_type"],
+        "source_id": row["source_id"],
+        "source_name": row["source_name"],
+        "share_mode": row["share_mode"],
+        "owner_member_id": row["owner_member_id"],
+        "owner_name": row["owner_name"],
+        "is_active": bool(row["is_active"]),
+        "created_at": row["created_at"],
+    }
+
+
+def insert_folder_share_link(record: Dict[str, Any], db_path: Optional[Path] = None) -> Dict[str, Any]:
+    now = _utc_now_iso()
+    link_id = record.get("id") or f"FSL-{uuid.uuid4().hex[:8].upper()}"
+    token = record.get("token") or uuid.uuid4().hex[:16]
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO folder_share_links (
+                id, token, source_type, source_id, source_name,
+                share_mode, owner_member_id, owner_name, is_active, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+            """,
+            (
+                link_id,
+                token,
+                str(record["source_type"]).upper(),
+                str(record["source_id"]),
+                str(record["source_name"]),
+                str(record.get("share_mode") or "VIEW_ONLY").upper(),
+                str(record["owner_member_id"]),
+                str(record["owner_name"]),
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM folder_share_links WHERE id = ?", (link_id,)).fetchone()
+        return _row_to_folder_share_link(row)
+
+
+def get_folder_share_link_by_token(token: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM folder_share_links WHERE token = ? AND is_active = 1",
+            (token.strip(),),
+        ).fetchone()
+        return _row_to_folder_share_link(row) if row else None

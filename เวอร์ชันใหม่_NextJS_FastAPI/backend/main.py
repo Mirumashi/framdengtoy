@@ -67,6 +67,8 @@ from backend.schemas import (
     NoteFolderCreate,
     NoteFolderResponse,
     NoteFolderUpdate,
+    FolderShareLinkCreate,
+    FolderShareLinkCopyRequest,
     PasswordChangeRequest,
     PlotSizeRequestCreate,
     PlotSizeRequestDecision,
@@ -273,13 +275,46 @@ def _record_plot_history_before_edit(plot: dict, actor: ActorContext, change_sum
     )
 
 
+def _is_actor_in_shared_with(shared_with: Optional[List[str]], actor: ActorContext) -> bool:
+    if not shared_with:
+        return False
+    allowed = {str(x or "").strip().lower() for x in shared_with if str(x or "").strip()}
+    if not allowed:
+        return False
+    candidates = set()
+    if actor.member_code:
+        candidates.add(actor.member_code.strip().lower())
+    base_name = (actor.name or "").split(" (")[0].strip().lower()
+    if base_name:
+        candidates.add(base_name)
+    full_name = (actor.name or "").strip().lower()
+    if full_name:
+        candidates.add(full_name)
+    if actor.role_tier != "public":
+        # Check user account username/email/member_code if matched
+        try:
+            for u in storage.list_user_accounts():
+                u_code = str(u.get("member_code") or "").strip().lower()
+                u_name = str(u.get("name") or "").strip().lower()
+                if (actor.member_code and u_code == actor.member_code.strip().lower()) or (base_name and u_name == base_name):
+                    for field in ("username", "email", "id", "member_code", "name"):
+                        val = str(u.get(field) or "").strip().lower()
+                        if val:
+                            candidates.add(val)
+                    break
+        except Exception:
+            pass
+    return bool(allowed & candidates)
+
+
 def can_actor_view_log(log_item: dict, plot: dict, actor: ActorContext) -> bool:
     """
     ตรวจสอบสิทธิ์การเปิดดูบันทึกการทำนาภายใต้สิทธิ์การแชร์ 3 ระดับ:
     - เจ้าของแปลงนา (member_id ตรงกัน) และ ADMIN: ดูได้เสมอ
     - รายการที่เจ้าของตั้งค่า is_public=False: ซ่อนจากผู้อื่นเสมอ
     - PRIVATE: ซ่อนจากผู้อื่นทั้งหมด
-    - GROUP_ONLY: เปิดให้สมาชิกกลุ่ม ประธาน รองประธาน และแอดมินดูได้ (ซ่อนจาก FARMER และ PUBLIC)
+    - GROUP_ONLY: เปิดให้เฉพาะรายชื่อคนที่เจ้าของเลือกแชร์ด้วยเท่านั้น (shared_with)
+      ประธาน/รองประธานจะไม่เห็นหากไม่ถูกเลือกชื่อไว้
     - PUBLIC: เปิดเผยให้ทุกบทบาทรวมถึงเกษตรกรเครือข่ายและผู้เยี่ยมชมดูได้
     """
     if actor.role_tier == "admin":
@@ -292,7 +327,7 @@ def can_actor_view_log(log_item: dict, plot: dict, actor: ActorContext) -> bool:
     if vis == "PRIVATE":
         return False
     if vis == "GROUP_ONLY":
-        return actor.role_tier in {"org_member", "president", "vice_president", "admin"}
+        return _is_actor_in_shared_with(plot.get("shared_with"), actor)
     return True
 
 
@@ -576,7 +611,10 @@ def update_plot_history_privacy(
 
     verify_plot_ownership_or_admin(plot, actor)
     normalized = normalize_visibility_mode(payload.history_visibility)
-    updated = storage.update_plot(plot_id, {"history_visibility": normalized})
+    updates: dict = {"history_visibility": normalized}
+    if payload.shared_with is not None:
+        updates["shared_with"] = payload.shared_with
+    updated = storage.update_plot(plot_id, updates)
     assert updated is not None
     return updated
 
@@ -2773,14 +2811,19 @@ def admin_export_backup(actor: ActorContext = Depends(get_actor_context)) -> dic
 # Custom Note Folders, Inbox Quick Notes (Drag/Move), & Email/Browser Alerts
 # =============================================================================
 
-def _can_actor_view_3tier(visibility_mode: str, owner_member_id: str, actor: ActorContext) -> bool:
+def _can_actor_view_3tier(
+    visibility_mode: str,
+    owner_member_id: str,
+    actor: ActorContext,
+    shared_with: Optional[List[str]] = None,
+) -> bool:
     is_owner = bool(actor.member_code) and actor.member_code == owner_member_id
     if actor.role_tier == "admin" or is_owner:
         return True
     if visibility_mode == "PRIVATE":
         return False
     if visibility_mode == "GROUP_ONLY":
-        return actor.role_tier in {"org_member", "president", "vice_president", "admin"}
+        return _is_actor_in_shared_with(shared_with, actor)
     return True
 
 
@@ -2801,7 +2844,16 @@ def _verify_note_ownership_or_admin(owner_member_id: str, actor: ActorContext) -
 )
 def list_note_folders_endpoint(actor: ActorContext = Depends(get_actor_context)) -> List[dict]:
     folders = storage.list_note_folders()
-    return [f for f in folders if _can_actor_view_3tier(f.get("visibility_mode", "PRIVATE"), f.get("owner_member_id", ""), actor)]
+    return [
+        f
+        for f in folders
+        if _can_actor_view_3tier(
+            f.get("visibility_mode", "PRIVATE"),
+            f.get("owner_member_id", ""),
+            actor,
+            f.get("shared_with"),
+        )
+    ]
 
 
 @app.post(
@@ -2824,6 +2876,7 @@ def create_note_folder_endpoint(
             "owner_member_id": actor.member_code or actor.name,
             "owner_name": actor.name.split(" (")[0],
             "visibility_mode": payload.visibility_mode,
+            "shared_with": payload.shared_with,
             "color": (payload.color or "#1b5e20").strip(),
         }
     )
@@ -2875,16 +2928,16 @@ def list_quick_notes_endpoint(actor: ActorContext = Depends(get_actor_context)) 
     plots_by_id = {p["id"]: p for p in storage.list_plots(include_archived=True)}
     results: List[dict] = []
     for n in notes:
-        if not _can_actor_view_3tier(n.get("visibility_mode", "PRIVATE"), n.get("owner_member_id", ""), actor):
+        if not _can_actor_view_3tier(n.get("visibility_mode", "PRIVATE"), n.get("owner_member_id", ""), actor, n.get("shared_with")):
             continue
         fid = n.get("folder_id", "")
         if fid and fid in folders_by_id:
             fld = folders_by_id[fid]
-            if not _can_actor_view_3tier(fld.get("visibility_mode", "PRIVATE"), fld.get("owner_member_id", ""), actor):
+            if not _can_actor_view_3tier(fld.get("visibility_mode", "PRIVATE"), fld.get("owner_member_id", ""), actor, fld.get("shared_with")):
                 continue
         elif fid and fid in plots_by_id:
             plt = plots_by_id[fid]
-            if not _can_actor_view_3tier(plt.get("visibility_mode", "PUBLIC"), plt.get("member_id", ""), actor):
+            if not _can_actor_view_3tier(plt.get("history_visibility", "PUBLIC"), plt.get("member_id", ""), actor, plt.get("shared_with")):
                 continue
         results.append(n)
     return results
@@ -2921,6 +2974,7 @@ def create_quick_note_endpoint(
             "stage": (payload.stage or "บันทึกทั่วไป").strip(),
             "date": (payload.date or _now_iso()[:10]).strip(),
             "visibility_mode": payload.visibility_mode,
+            "shared_with": payload.shared_with,
             "is_done": bool(payload.is_done),
             "owner_member_id": actor.member_code or actor.name,
             "owner_name": actor.name.split(" (")[0],
@@ -3687,3 +3741,204 @@ def create_note_reply_endpoint(
         except Exception:
             pass
     return reply
+
+
+# =============================================================================
+# Folder Share Links (VIEW_ONLY & COPY_TO_USE)
+# =============================================================================
+
+@app.post(
+    "/api/v1/folder-shares",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Custom Folders & Quick Notes"],
+)
+def create_folder_share_link_endpoint(
+    payload: FolderShareLinkCreate,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนสร้างลิงก์แชร์แฟ้ม")
+    source_type = payload.source_type.upper()
+    if source_type == "PLOT":
+        plot = storage.get_plot(payload.source_id)
+        if not plot:
+            raise HTTPException(status_code=404, detail="ไม่พบแฟ้มแปลงนาที่ระบุ")
+        verify_plot_ownership_or_admin(plot, actor)
+        source_name = plot["name"]
+        owner_member_id = plot["member_id"]
+        owner_name = plot["owner_name"]
+    else:
+        folder = storage.get_note_folder(payload.source_id)
+        if not folder:
+            raise HTTPException(status_code=404, detail="ไม่พบแฟ้มบันทึกที่ระบุ")
+        _verify_note_ownership_or_admin(folder["owner_member_id"], actor)
+        source_name = folder["name"]
+        owner_member_id = folder["owner_member_id"]
+        owner_name = folder["owner_name"]
+
+    return storage.insert_folder_share_link(
+        {
+            "source_type": source_type,
+            "source_id": payload.source_id,
+            "source_name": source_name,
+            "share_mode": payload.share_mode,
+            "owner_member_id": owner_member_id,
+            "owner_name": owner_name,
+        }
+    )
+
+
+@app.get(
+    "/api/v1/folder-shares/{token}",
+    tags=["Custom Folders & Quick Notes"],
+)
+def get_folder_share_link_preview(token: str) -> dict:
+    link = storage.get_folder_share_link_by_token(token)
+    if not link:
+        raise HTTPException(status_code=404, detail="ไม่พบลิงก์แชร์แฟ้มนี้ หรือลิงก์ถูกปิดใช้งานแล้ว")
+    items: List[dict] = []
+    if link["source_type"] == "PLOT":
+        logs = storage.list_activity_logs(plot_id=link["source_id"])
+        for lg in logs:
+            items.append(
+                {
+                    "id": lg["id"],
+                    "title": lg["title"],
+                    "stage": lg["stage"],
+                    "date": lg["date"],
+                    "note": lg.get("note", ""),
+                }
+            )
+    else:
+        qnotes = [n for n in storage.list_quick_notes() if n.get("folder_id") == link["source_id"]]
+        for qn in qnotes:
+            items.append(
+                {
+                    "id": qn["id"],
+                    "title": qn["title"],
+                    "stage": qn.get("stage", "บันทึกทั่วไป"),
+                    "date": qn.get("date", ""),
+                    "note": qn.get("note", ""),
+                }
+            )
+    return {
+        **link,
+        "item_count": len(items),
+        "items": items,
+    }
+
+
+@app.post(
+    "/api/v1/folder-shares/{token}/copy",
+    tags=["Custom Folders & Quick Notes"],
+)
+def copy_shared_folder_endpoint(
+    token: str,
+    payload: FolderShareLinkCopyRequest,
+    actor: ActorContext = Depends(get_actor_context),
+) -> dict:
+    if actor.role_tier == "public":
+        raise HTTPException(status_code=403, detail="กรุณาเข้าสู่ระบบก่อนคัดลอกแฟ้มไปใช้ต่อ")
+    link = storage.get_folder_share_link_by_token(token)
+    if not link:
+        raise HTTPException(status_code=404, detail="ไม่พบลิงก์แชร์แฟ้มนี้")
+    if link["share_mode"] != "COPY_TO_USE":
+        raise HTTPException(status_code=400, detail="ลิงก์นี้เป็นแบบให้ดูอย่างเดียว ไม่สามารถคัดลอกได้")
+
+    owner_member_id = actor.member_code or actor.name
+    owner_name = actor.name.split(" (")[0]
+    today = _now_iso()[:10]
+
+    # Collect source items
+    source_items: List[dict] = []
+    if link["source_type"] == "PLOT":
+        for lg in storage.list_activity_logs(plot_id=link["source_id"]):
+            source_items.append(
+                {
+                    "title": lg["title"],
+                    "stage": lg.get("stage") or "บันทึกทั่วไป",
+                    "note": lg.get("note", ""),
+                    "date": lg.get("date") or today,
+                }
+            )
+    else:
+        for qn in storage.list_quick_notes():
+            if qn.get("folder_id") == link["source_id"]:
+                source_items.append(
+                    {
+                        "title": qn["title"],
+                        "stage": qn.get("stage") or "บันทึกทั่วไป",
+                        "note": qn.get("note", ""),
+                        "date": qn.get("date") or today,
+                    }
+                )
+
+    if payload.target_plot_id:
+        target_plot = storage.get_plot(payload.target_plot_id)
+        if not target_plot:
+            raise HTTPException(status_code=404, detail="ไม่พบแปลงนาปลายทาง")
+        verify_plot_ownership_or_admin(target_plot, actor)
+        created_logs = []
+        for item in source_items:
+            created_logs.append(
+                storage.insert_activity_log(
+                    {
+                        "id": _new_id("LOG"),
+                        "plot_id": target_plot["id"],
+                        "date": today,
+                        "stage": item["stage"],
+                        "title": item["title"],
+                        "note": item["note"],
+                        "done": False,
+                        "is_public": False,
+                        "photo_url": "",
+                        "by": owner_name,
+                    }
+                )
+            )
+        return {
+            "copied_type": "PLOT",
+            "target_id": target_plot["id"],
+            "target_name": target_plot["name"],
+            "copied_count": len(created_logs),
+        }
+
+    # Default: create a new custom note folder + copy all notes into it
+    folder_name = (payload.new_folder_name or f"สำเนา: {link['source_name']}").strip()
+    new_folder = storage.insert_note_folder(
+        {
+            "id": _new_id("FLD"),
+            "name": folder_name,
+            "description": f"คัดลอกมาจากแฟ้มของ {link['owner_name']}",
+            "owner_member_id": owner_member_id,
+            "owner_name": owner_name,
+            "visibility_mode": "PRIVATE",
+            "shared_with": [],
+            "color": "#1b5e20",
+        }
+    )
+    created_notes = []
+    for item in source_items:
+        created_notes.append(
+            storage.insert_quick_note(
+                {
+                    "id": _new_id("QNT"),
+                    "folder_id": new_folder["id"],
+                    "title": item["title"],
+                    "note": item["note"],
+                    "stage": item["stage"],
+                    "date": today,
+                    "visibility_mode": "PRIVATE",
+                    "shared_with": [],
+                    "is_done": False,
+                    "owner_member_id": owner_member_id,
+                    "owner_name": owner_name,
+                }
+            )
+        )
+    return {
+        "copied_type": "CUSTOM_FOLDER",
+        "target_id": new_folder["id"],
+        "target_name": new_folder["name"],
+        "copied_count": len(created_notes),
+    }

@@ -25,10 +25,10 @@ export const HISTORY_VISIBILITY_META: Record<
     description: 'เปิดดูได้เฉพาะเจ้าของแปลงนาและแอดมินผู้ดูแลระบบเท่านั้น',
   },
   GROUP_ONLY: {
-    label: 'เฉพาะกลุ่ม (สมาชิก ประธาน รองประธาน และแอดมิน)',
-    shortLabel: 'เฉพาะกลุ่ม',
+    label: 'เฉพาะคนที่เลือก (แชร์เฉพาะรายชื่อที่ระบุ)',
+    shortLabel: 'เฉพาะคนที่เลือก',
     description:
-      'สมาชิกกลุ่มหลัก ประธาน รองประธาน และแอดมินสามารถดูบันทึกได้ (ซ่อนจากเกษตรกรเครือข่ายและผู้เยี่ยมชม)',
+      'เปิดดูได้เฉพาะเจ้าของ รายชื่อคนที่เลือกแชร์ด้วย และแอดมินผู้ดูแลระบบเท่านั้น (ประธาน/รองประธานจะไม่เห็นหากไม่ได้ถูกเลือกชื่อ)',
   },
   PUBLIC: {
     label: 'สาธารณะ (ทุกคนดูได้)',
@@ -186,6 +186,8 @@ export interface FarmPlot {
   historyVisibility?: HistoryVisibilityMode;
   /** โหมดสิทธิ์การแชร์ 3 ระดับมาตรฐาน (PRIVATE | GROUP_ONLY | PUBLIC) */
   visibilityMode?: CanonicalVisibilityMode;
+  /** รายชื่อรหัสสมาชิก/ชื่อ/อีเมลที่เลือกแชร์ด้วยเมื่อเป็น GROUP_ONLY */
+  sharedWith?: string[];
   profilePhoto?: string;
   /** สถานะรออนุมัติเมื่อแก้ไขขนาด/ขอบเขต/ข้อมูลแปลงนา */
   approvalStatus?: PinApprovalStatus;
@@ -279,6 +281,7 @@ export interface NoteFolder {
   ownerMemberId: string;
   ownerName: string;
   visibilityMode: CanonicalVisibilityMode;
+  sharedWith?: string[];
   color: string;
   createdAt: string;
   updatedAt: string;
@@ -292,11 +295,36 @@ export interface QuickNote {
   stage: string;
   date: string;
   visibilityMode: CanonicalVisibilityMode;
+  sharedWith?: string[];
   isDone: boolean;
   ownerMemberId: string;
   ownerName: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface FolderShareLink {
+  id: string;
+  token: string;
+  sourceType: 'PLOT' | 'CUSTOM_FOLDER';
+  sourceId: string;
+  sourceName: string;
+  shareMode: 'VIEW_ONLY' | 'COPY_TO_USE';
+  ownerMemberId: string;
+  ownerName: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface FolderShareLinkPreview extends FolderShareLink {
+  itemCount: number;
+  items: Array<{
+    id: string;
+    title: string;
+    stage: string;
+    date: string;
+    note: string;
+  }>;
 }
 
 export interface PlotSizeRequest {
@@ -1086,7 +1114,11 @@ export function canViewActivityLog(
     return false;
   }
   if (mode === 'GROUP_ONLY') {
-    return ['MEMBER', 'PRESIDENT', 'VICE_PRESIDENT', 'ADMIN'].includes(actor.role);
+    const sharedList = (plot.sharedWith ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean);
+    if (sharedList.length === 0) return false;
+    const actorBaseName = (actor.name ?? '').split(' (')[0].trim().toLowerCase();
+    const candidates = [actorCode.trim().toLowerCase(), actorBaseName, (actor.name ?? '').trim().toLowerCase()].filter(Boolean);
+    return candidates.some((c) => sharedList.includes(c));
   }
   return true;
 }
@@ -1484,6 +1516,11 @@ export function mapFarmPlotFromApi(raw: Record<string, unknown>): FarmPlot {
     manualSizeNote: String(raw.manual_size_note ?? raw.manualSizeNote ?? ''),
     historyVisibility: toLegacyVisibilityMode(canonical),
     visibilityMode: canonical,
+    sharedWith: Array.isArray(raw.shared_with)
+      ? (raw.shared_with as unknown[]).map((x) => String(x ?? '').trim()).filter(Boolean)
+      : Array.isArray(raw.sharedWith)
+      ? (raw.sharedWith as unknown[]).map((x) => String(x ?? '').trim()).filter(Boolean)
+      : [],
     profilePhoto: String(raw.profile_photo ?? raw.profilePhoto ?? ''),
     archived: Boolean(raw.archived ?? false),
     liveStatus: ((raw.live_status ?? raw.liveStatus ?? 'IDLE') as PlotLiveStatus),
@@ -2026,10 +2063,12 @@ export class ThungLomApiClient {
   async updatePlotPrivacy(
     plotId: string,
     historyVisibility: AnyHistoryVisibilityMode,
-    actor: { role: ActorRole; memberCode?: string; memberId?: string; name?: string }
+    actor: { role: ActorRole; memberCode?: string; memberId?: string; name?: string },
+    sharedWith?: string[]
   ): Promise<{
     historyVisibility: AnyHistoryVisibilityMode;
     visibilityMode: CanonicalVisibilityMode;
+    sharedWith?: string[];
     syncedWithBackend: boolean;
     statusCode?: number;
     errorMessage?: string;
@@ -2045,12 +2084,14 @@ export class ThungLomApiClient {
         },
         body: JSON.stringify({
           history_visibility: canonical,
+          ...(sharedWith !== undefined ? { shared_with: sharedWith } : {}),
         }),
       }
     );
     return {
       historyVisibility: toLegacyVisibilityMode(canonical),
       visibilityMode: canonical,
+      sharedWith,
       syncedWithBackend: res.ok,
       statusCode: res.statusCode,
       errorMessage: res.errorMessage,
@@ -2706,6 +2747,9 @@ export class ThungLomApiClient {
         ownerMemberId: String(r.owner_member_id ?? ''),
         ownerName: String(r.owner_name ?? ''),
         visibilityMode: normalizeVisibilityMode(String(r.visibility_mode ?? 'PRIVATE')),
+        sharedWith: Array.isArray(r.shared_with)
+          ? (r.shared_with as unknown[]).map((x) => String(x ?? '').trim()).filter(Boolean)
+          : [],
         color: String(r.color ?? '#1b5e20'),
         createdAt: String(r.created_at ?? ''),
         updatedAt: String(r.updated_at ?? ''),
@@ -2714,7 +2758,7 @@ export class ThungLomApiClient {
   }
 
   async createNoteFolder(
-    payload: { name: string; description?: string; visibilityMode?: CanonicalVisibilityMode; color?: string },
+    payload: { name: string; description?: string; visibilityMode?: CanonicalVisibilityMode; sharedWith?: string[]; color?: string },
     actor: ActorContextLike
   ): Promise<ApiResult<NoteFolder>> {
     const res = await this.requestJson<Record<string, unknown>>('/api/v1/note-folders', {
@@ -2724,6 +2768,7 @@ export class ThungLomApiClient {
         name: payload.name,
         description: payload.description ?? '',
         visibility_mode: payload.visibilityMode ?? 'PRIVATE',
+        shared_with: payload.sharedWith ?? [],
         color: payload.color ?? '#1b5e20',
       }),
     });
@@ -2738,6 +2783,9 @@ export class ThungLomApiClient {
         ownerMemberId: String(r.owner_member_id ?? ''),
         ownerName: String(r.owner_name ?? ''),
         visibilityMode: normalizeVisibilityMode(String(r.visibility_mode ?? 'PRIVATE')),
+        sharedWith: Array.isArray(r.shared_with)
+          ? (r.shared_with as unknown[]).map((x) => String(x ?? '').trim()).filter(Boolean)
+          : [],
         color: String(r.color ?? '#1b5e20'),
         createdAt: String(r.created_at ?? ''),
         updatedAt: String(r.updated_at ?? ''),
@@ -2747,7 +2795,7 @@ export class ThungLomApiClient {
 
   async updateNoteFolder(
     folderId: string,
-    payload: { name?: string; description?: string; visibilityMode?: CanonicalVisibilityMode; color?: string },
+    payload: { name?: string; description?: string; visibilityMode?: CanonicalVisibilityMode; sharedWith?: string[]; color?: string },
     actor: ActorContextLike
   ): Promise<ApiResult<NoteFolder>> {
     const res = await this.requestJson<Record<string, unknown>>(
@@ -2759,6 +2807,7 @@ export class ThungLomApiClient {
           ...(payload.name !== undefined ? { name: payload.name } : {}),
           ...(payload.description !== undefined ? { description: payload.description } : {}),
           ...(payload.visibilityMode !== undefined ? { visibility_mode: payload.visibilityMode } : {}),
+          ...(payload.sharedWith !== undefined ? { shared_with: payload.sharedWith } : {}),
           ...(payload.color !== undefined ? { color: payload.color } : {}),
         }),
       }
@@ -2774,6 +2823,9 @@ export class ThungLomApiClient {
         ownerMemberId: String(r.owner_member_id ?? ''),
         ownerName: String(r.owner_name ?? ''),
         visibilityMode: normalizeVisibilityMode(String(r.visibility_mode ?? 'PRIVATE')),
+        sharedWith: Array.isArray(r.shared_with)
+          ? (r.shared_with as unknown[]).map((x) => String(x ?? '').trim()).filter(Boolean)
+          : [],
         color: String(r.color ?? '#1b5e20'),
         createdAt: String(r.created_at ?? ''),
         updatedAt: String(r.updated_at ?? ''),
@@ -3291,5 +3343,98 @@ export class ThungLomApiClient {
       }
     );
     return res.ok && res.data ? { ...res, data: mapIssueReportFromApi(res.data) } : { ...res, data: undefined };
+  }
+
+  async createFolderShareLink(
+    payload: { sourceType: 'PLOT' | 'CUSTOM_FOLDER'; sourceId: string; shareMode: 'VIEW_ONLY' | 'COPY_TO_USE' },
+    actor: ActorContextLike
+  ): Promise<ApiResult<FolderShareLink>> {
+    const res = await this.requestJson<Record<string, unknown>>('/api/v1/folder-shares', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+      body: JSON.stringify({
+        source_type: payload.sourceType,
+        source_id: payload.sourceId,
+        share_mode: payload.shareMode,
+      }),
+    });
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    const r = res.data;
+    return {
+      ...res,
+      data: {
+        id: String(r.id ?? ''),
+        token: String(r.token ?? ''),
+        sourceType: (String(r.source_type ?? 'PLOT') === 'CUSTOM_FOLDER' ? 'CUSTOM_FOLDER' : 'PLOT'),
+        sourceId: String(r.source_id ?? ''),
+        sourceName: String(r.source_name ?? ''),
+        shareMode: (String(r.share_mode ?? 'VIEW_ONLY') === 'COPY_TO_USE' ? 'COPY_TO_USE' : 'VIEW_ONLY'),
+        ownerMemberId: String(r.owner_member_id ?? ''),
+        ownerName: String(r.owner_name ?? ''),
+        isActive: Boolean(r.is_active ?? true),
+        createdAt: String(r.created_at ?? ''),
+      },
+    };
+  }
+
+  async getFolderShareLinkPreview(token: string): Promise<ApiResult<FolderShareLinkPreview>> {
+    const res = await this.requestJson<Record<string, unknown>>(
+      `/api/v1/folder-shares/${encodeURIComponent(token)}`
+    );
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    const r = res.data;
+    return {
+      ...res,
+      data: {
+        id: String(r.id ?? ''),
+        token: String(r.token ?? ''),
+        sourceType: (String(r.source_type ?? 'PLOT') === 'CUSTOM_FOLDER' ? 'CUSTOM_FOLDER' : 'PLOT'),
+        sourceId: String(r.source_id ?? ''),
+        sourceName: String(r.source_name ?? ''),
+        shareMode: (String(r.share_mode ?? 'VIEW_ONLY') === 'COPY_TO_USE' ? 'COPY_TO_USE' : 'VIEW_ONLY'),
+        ownerMemberId: String(r.owner_member_id ?? ''),
+        ownerName: String(r.owner_name ?? ''),
+        isActive: Boolean(r.is_active ?? true),
+        createdAt: String(r.created_at ?? ''),
+        itemCount: Number(r.item_count ?? 0),
+        items: Array.isArray(r.items)
+          ? (r.items as Record<string, unknown>[]).map((it) => ({
+              id: String(it.id ?? ''),
+              title: String(it.title ?? ''),
+              stage: String(it.stage ?? ''),
+              date: String(it.date ?? ''),
+              note: String(it.note ?? ''),
+            }))
+          : [],
+      },
+    };
+  }
+
+  async copySharedFolder(
+    token: string,
+    payload: { targetPlotId?: string; newFolderName?: string },
+    actor: ActorContextLike
+  ): Promise<ApiResult<{ copiedType: string; targetId: string; targetName: string; copiedCount: number }>> {
+    const res = await this.requestJson<Record<string, unknown>>(
+      `/api/v1/folder-shares/${encodeURIComponent(token)}/copy`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...buildActorHeaders(actor) },
+        body: JSON.stringify({
+          ...(payload.targetPlotId ? { target_plot_id: payload.targetPlotId } : {}),
+          ...(payload.newFolderName ? { new_folder_name: payload.newFolderName } : {}),
+        }),
+      }
+    );
+    if (!res.ok || !res.data) return { ...res, data: undefined };
+    return {
+      ...res,
+      data: {
+        copiedType: String(res.data.copied_type ?? ''),
+        targetId: String(res.data.target_id ?? ''),
+        targetName: String(res.data.target_name ?? ''),
+        copiedCount: Number(res.data.copied_count ?? 0),
+      },
+    };
   }
 }

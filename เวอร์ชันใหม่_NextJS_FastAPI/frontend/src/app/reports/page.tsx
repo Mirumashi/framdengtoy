@@ -427,7 +427,7 @@ export default function IssueReportsPage() {
         <section className="rounded-xl border border-stone-200 bg-white p-5 sm:p-6 shadow-2xs space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-amber-800 block">
+              <span className="text-xs font-bold text-amber-800 block">
                 ศูนย์แฟ้มรับแจ้งปัญหาแปลงนา คัดกรองโดยสมาชิกกลุ่ม และส่งต่อถึงประธานและรองประธาน
               </span>
               <h1 className="mt-1 font-heading text-xl sm:text-2xl font-bold text-stone-950">
@@ -636,7 +636,7 @@ export default function IssueReportsPage() {
                     >
                       {ownPlots.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} — {p.rai} ไร่ {p.ngan} งาน
+                          {p.name} ({p.rai} ไร่ {p.ngan} งาน)
                         </option>
                       ))}
                     </select>
@@ -1406,12 +1406,12 @@ export default function IssueReportsPage() {
                           </div>
 
                           {/* 5-Stage Visual Progress Stepper + Custom Workflow Steps */}
-                          <div className="rounded-xl border border-stone-200 bg-white p-3 space-y-2.5 dark:border-stone-700 dark:bg-[#141c17]">
+                          <div className="rounded-xl border border-stone-200 bg-white p-3 space-y-2.5 dark:border-stone-700 dark:bg-[var(--surface-card)]">
                             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-stone-800 dark:text-stone-100">
                               <span>ขั้นตอนการดำเนินงานแก้ไขปัญหา 5 ขั้นตอน:</span>
                               <span className="inline-flex items-center gap-1.5 text-emerald-800 dark:text-emerald-300">
                                 {workflowStage !== 'RESOLVED' && !prefersReducedMotion && (
-                                  <span className="inline-block h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
+                                  <span className="inline-block h-2 w-2 rounded-full bg-amber-500 animate-pulse motion-reduce:animate-none" />
                                 )}
                                 ขั้นที่ {currentStepNum}: {currentStageObj.label}
                               </span>
@@ -1975,7 +1975,7 @@ export default function IssueReportsPage() {
                           )}
 
                           {/* กล่องถาม-ตอบและสื่อสารภายในแฟ้มปัญหา (Q&A) */}
-                          <div className="rounded-xl border border-stone-200 bg-white p-3.5 space-y-2.5 text-xs dark:border-stone-700 dark:bg-[#141c17]">
+                          <div className="rounded-xl border border-stone-200 bg-white p-3.5 space-y-2.5 text-xs dark:border-stone-700 dark:bg-[var(--surface-card)]">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex items-center gap-1.5 font-bold text-stone-900 dark:text-stone-100">
                                 <MessageSquare className="h-4 w-4 text-emerald-800 dark:text-emerald-400" />

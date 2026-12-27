@@ -54,6 +54,10 @@ class FarmPlotBase(BaseModel):
         default="PUBLIC",
         description="การเปิดเผยบันทึกการทำนา 3 ระดับ: PRIVATE, GROUP_ONLY, PUBLIC",
     )
+    shared_with: List[str] = Field(
+        default_factory=list,
+        description="รายชื่อรหัสสมาชิก/ผู้ใช้ที่อนุญาตให้เห็นเมื่อตั้งค่าเป็น GROUP_ONLY (เฉพาะคนที่เลือก)",
+    )
     profile_photo: Optional[str] = Field(default="")
 
     @field_validator("history_visibility", mode="before")
@@ -82,6 +86,7 @@ class FarmPlotUpdate(BaseModel):
     lock_frame_on_manual_size: Optional[bool] = None
     manual_size_note: Optional[str] = Field(default=None, max_length=500)
     history_visibility: Optional[CanonicalVisibilityMode] = None
+    shared_with: Optional[List[str]] = None
     archived: Optional[bool] = None
 
     @field_validator("history_visibility", mode="before")
@@ -118,6 +123,7 @@ class FarmPlotSizeManualUpdate(BaseModel):
 
 class FarmPlotPrivacyUpdate(BaseModel):
     history_visibility: CanonicalVisibilityMode
+    shared_with: Optional[List[str]] = None
 
     @field_validator("history_visibility", mode="before")
     @classmethod
@@ -554,6 +560,7 @@ class NoteFolderCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     description: Optional[str] = Field(default="", max_length=400)
     visibility_mode: Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"] = "PRIVATE"
+    shared_with: List[str] = Field(default_factory=list)
     color: Optional[str] = Field(default="#1b5e20", max_length=20)
 
 
@@ -561,6 +568,7 @@ class NoteFolderUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     description: Optional[str] = Field(default=None, max_length=400)
     visibility_mode: Optional[Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"]] = None
+    shared_with: Optional[List[str]] = None
     color: Optional[str] = Field(default=None, max_length=20)
 
 
@@ -571,6 +579,7 @@ class NoteFolderResponse(BaseModel):
     owner_member_id: str
     owner_name: str
     visibility_mode: Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"]
+    shared_with: List[str] = Field(default_factory=list)
     color: str
     created_at: str
     updated_at: str
@@ -583,6 +592,7 @@ class QuickNoteCreate(BaseModel):
     stage: Optional[str] = Field(default="บันทึกทั่วไป", max_length=80)
     date: Optional[str] = Field(default=None, max_length=20)
     visibility_mode: Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"] = "PRIVATE"
+    shared_with: List[str] = Field(default_factory=list)
     is_done: Optional[bool] = False
 
 
@@ -593,6 +603,7 @@ class QuickNoteUpdate(BaseModel):
     stage: Optional[str] = Field(default=None, max_length=80)
     date: Optional[str] = Field(default=None, max_length=20)
     visibility_mode: Optional[Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"]] = None
+    shared_with: Optional[List[str]] = None
     is_done: Optional[bool] = None
 
 
@@ -604,11 +615,23 @@ class QuickNoteResponse(BaseModel):
     stage: str
     date: str
     visibility_mode: Literal["PRIVATE", "GROUP_ONLY", "PUBLIC"]
+    shared_with: List[str] = Field(default_factory=list)
     is_done: bool
     owner_member_id: str
     owner_name: str
     created_at: str
     updated_at: str
+
+
+class FolderShareLinkCreate(BaseModel):
+    source_type: Literal["PLOT", "CUSTOM_FOLDER"]
+    source_id: str = Field(..., min_length=2, max_length=80)
+    share_mode: Literal["VIEW_ONLY", "COPY_TO_USE"] = "VIEW_ONLY"
+
+
+class FolderShareLinkCopyRequest(BaseModel):
+    target_plot_id: Optional[str] = Field(default=None, max_length=80)
+    new_folder_name: Optional[str] = Field(default=None, max_length=120)
 
 
 class EmailAlertRequest(BaseModel):
