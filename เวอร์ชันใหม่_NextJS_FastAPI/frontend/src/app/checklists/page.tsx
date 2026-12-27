@@ -1197,6 +1197,7 @@ export default function FarmingChecklistsPage() {
   const [shareRecipientInput, setShareRecipientInput] = useState<string>('');
   const [shareMode, setShareMode] = useState<ShareLogMode>('VIEW_ONLY');
   const [shareTargetPlotByRequest, setShareTargetPlotByRequest] = useState<Record<string, string>>({});
+  const [respondingShareId, setRespondingShareId] = useState<string | null>(null);
   const [incomingShareRequests, setIncomingShareRequests] = useState<ActivityLogShareRequest[]>([]);
 
   // ฟอร์มเพิ่มบันทึกกิจกรรมการทำนารายแปลง
@@ -1591,6 +1592,7 @@ export default function FarmingChecklistsPage() {
     req: ActivityLogShareRequest,
     decision: 'ACCEPTED' | 'REJECTED'
   ) => {
+    if (respondingShareId === req.id) return;
     const manageablePlots = plots.filter((p) => !p.archived && canManagePlot(activeActor, p));
     const isCopyMode = req.shareMode === 'COPY_TO_USE';
     const targetPlotId =
@@ -1601,28 +1603,33 @@ export default function FarmingChecklistsPage() {
       setStatusBanner('คุณยังไม่มีแปลงนาสำหรับคัดลอกบันทึก กรุณาสร้างแปลงนาก่อนกดยอมรับ');
       return;
     }
-    const res = await apiClient.respondToLogShareRequest(req.id, decision, activeActor, targetPlotId);
-    if (!res.ok || !res.data) {
-      setStatusBanner(res.errorMessage || 'ไม่สามารถตอบรับคำขอแชร์ได้');
-      return;
-    }
-    if (decision === 'ACCEPTED' && res.data.copiedLog) {
-      handlePrependLocalActivityLog(res.data.copiedLog);
-    }
-    setIncomingShareRequests((prev) =>
-      decision === 'REJECTED'
-        ? prev.filter((item) => item.id !== req.id)
-        : prev.map((item) => (item.id === req.id ? { ...item, ...res.data, status: 'ACCEPTED' } : item))
-    );
-    if (decision === 'ACCEPTED' && isCopyMode && res.data.copiedLog) {
-      const targetName = plots.find((p) => p.id === res.data?.copiedLog?.plotId)?.name ?? 'แปลงของคุณ';
-      setStatusBanner(`รับและคัดลอกบันทึก "${res.data.title}" เข้าแปลง "${targetName}" เรียบร้อยแล้ว`);
-    } else {
-      setStatusBanner(
-        decision === 'ACCEPTED'
-          ? `ยอมรับบันทึกที่แชร์ "${res.data.title}" แล้ว (เปิดดูอย่างเดียว)`
-          : 'ปฏิเสธคำขอแชร์บันทึกแล้ว'
+    setRespondingShareId(req.id);
+    try {
+      const res = await apiClient.respondToLogShareRequest(req.id, decision, activeActor, targetPlotId);
+      if (!res.ok || !res.data) {
+        setStatusBanner(res.errorMessage || 'ไม่สามารถตอบรับคำขอแชร์ได้');
+        return;
+      }
+      if (decision === 'ACCEPTED' && res.data.copiedLog) {
+        handlePrependLocalActivityLog(res.data.copiedLog);
+      }
+      setIncomingShareRequests((prev) =>
+        decision === 'REJECTED'
+          ? prev.filter((item) => item.id !== req.id)
+          : prev.map((item) => (item.id === req.id ? { ...item, ...res.data, status: 'ACCEPTED' } : item))
       );
+      if (decision === 'ACCEPTED' && isCopyMode && res.data.copiedLog) {
+        const targetName = plots.find((p) => p.id === res.data?.copiedLog?.plotId)?.name ?? 'แปลงของคุณ';
+        setStatusBanner(`รับและคัดลอกบันทึก "${res.data.title}" เข้าแปลง "${targetName}" เรียบร้อยแล้ว`);
+      } else {
+        setStatusBanner(
+          decision === 'ACCEPTED'
+            ? `ยอมรับบันทึกที่แชร์ "${res.data.title}" แล้ว (เปิดดูอย่างเดียว)`
+            : 'ปฏิเสธคำขอแชร์บันทึกแล้ว'
+        );
+      }
+    } finally {
+      setRespondingShareId((cur) => (cur === req.id ? null : cur));
     }
   };
 
@@ -5215,17 +5222,24 @@ export default function FarmingChecklistsPage() {
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                disabled={isCopyMode && manageablePlots.length === 0}
+                                disabled={respondingShareId === req.id || (isCopyMode && manageablePlots.length === 0)}
                                 onClick={() => void onRespondToShareRequest(req, 'ACCEPTED')}
                                 className="inline-flex min-h-9 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-800 px-2.5 py-1.5 font-bold text-white hover:bg-emerald-900 disabled:opacity-50"
                               >
                                 <Check className="h-3.5 w-3.5" />
-                                <span>{isCopyMode ? 'รับและคัดลอกเข้าแปลง' : 'ยืนยันรับเพื่อดู'}</span>
+                                <span>
+                                  {respondingShareId === req.id
+                                    ? 'กำลังบันทึก...'
+                                    : isCopyMode
+                                    ? 'รับและคัดลอกเข้าแปลง'
+                                    : 'ยืนยันรับเพื่อดู'}
+                                </span>
                               </button>
                               <button
                                 type="button"
+                                disabled={respondingShareId === req.id}
                                 onClick={() => void onRespondToShareRequest(req, 'REJECTED')}
-                                className="inline-flex min-h-9 items-center justify-center rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 font-bold text-stone-700 hover:bg-stone-100"
+                                className="inline-flex min-h-9 items-center justify-center rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 font-bold text-stone-700 hover:bg-stone-100 disabled:opacity-50"
                               >
                                 ปฏิเสธ
                               </button>

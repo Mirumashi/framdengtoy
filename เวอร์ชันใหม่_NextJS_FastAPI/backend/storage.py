@@ -58,7 +58,7 @@ def get_conn(
     conn = sqlite3.connect(str(target), check_same_thread=False, timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
-    conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA busy_timeout = 15000;")
 
     if track_cloud:
         def _trace_sql(stmt: str) -> None:
@@ -882,6 +882,7 @@ def _row_to_rice_variety_request(row: sqlite3.Row) -> Dict[str, Any]:
 def init_db(db_path: Optional[Path] = None) -> Path:
     target = resolve_db_path(db_path)
     with get_conn(target, _skip_cloud_sync=True) as conn:
+        conn.execute("PRAGMA journal_mode = WAL;")
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS plots (
@@ -1985,6 +1986,121 @@ def respond_activity_log_share_request(
             (request_id,),
         ).fetchone()
         return dict(row) if row else None
+
+
+def respond_activity_log_share_request_atomic(
+    request_id: str,
+    recipient_member_id: str,
+    decision: str,
+    responded_at: str,
+    target_plot_id: Optional[str] = None,
+    actor_name: str = "",
+    new_log_id: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Atomically validate, optionally copy log for COPY_TO_USE, and finalize a share request."""
+    target = resolve_db_path(db_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    is_primary_db = (
+        db_path is None
+        and not os.environ.get("THUNGLOM_DB_PATH", "").strip()
+    )
+    conn = sqlite3.connect(str(target), check_same_thread=False, timeout=15.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA busy_timeout = 15000;")
+    try:
+        conn.execute("BEGIN IMMEDIATE;")
+        req_row = conn.execute(
+            "SELECT * FROM activity_log_share_requests WHERE id = ?", (request_id,)
+        ).fetchone()
+        if not req_row:
+            conn.execute("ROLLBACK;")
+            return {"ok": False, "code": 404, "detail": "ไม่พบคำขอแชร์"}
+        req = dict(req_row)
+        if not recipient_member_id or req["recipient_member_id"] != recipient_member_id:
+            conn.execute("ROLLBACK;")
+            return {"ok": False, "code": 403, "detail": "คำขอนี้ส่งถึงบัญชีสมาชิกอื่น"}
+        if req["status"] != "PENDING":
+            conn.execute("ROLLBACK;")
+            return {"ok": False, "code": 409, "detail": "คำขอนี้ได้รับการตอบแล้ว"}
+
+        copied_log_id: Optional[str] = None
+        copied_log: Optional[Dict[str, Any]] = None
+        if decision == "ACCEPTED" and req.get("share_mode") == "COPY_TO_USE":
+            if not target_plot_id:
+                conn.execute("ROLLBACK;")
+                return {"ok": False, "code": 400, "detail": "กรุณาเลือกแปลงนาปลายทางสำหรับคัดลอกบันทึก"}
+            src_row = conn.execute(
+                "SELECT * FROM activity_logs WHERE id = ?", (req["log_id"],)
+            ).fetchone()
+            if not src_row:
+                conn.execute("ROLLBACK;")
+                return {"ok": False, "code": 404, "detail": "ไม่พบบันทึกต้นฉบับที่ถูกแชร์มา"}
+            source_log = dict(src_row)
+            copied_log_id = new_log_id or f"LOG-{uuid.uuid4().hex[:10].upper()}"
+            sender_label = req.get("sender_name") or "สมาชิก"
+            original_note = (source_log.get("note") or "").strip()
+            copy_suffix = f"\n(คัดลอกจากการแชร์ของ {sender_label})"
+            copied_log = _insert_activity_log_with_conn(
+                conn,
+                {
+                    "id": copied_log_id,
+                    "plot_id": target_plot_id,
+                    "date": source_log.get("date") or responded_at[:10],
+                    "stage": source_log.get("stage") or "ระยะเตรียมดินและเพาะกล้า",
+                    "title": source_log.get("title") or "บันทึกที่คัดลอก",
+                    "note": f"{original_note}{copy_suffix}".strip(),
+                    "done": False,
+                    "is_public": False,
+                    "photo_url": source_log.get("photo_url") or "",
+                    "by": actor_name or "สมาชิก",
+                    "likes": 0,
+                    "liked_by": [],
+                },
+            )
+
+        cur = conn.execute(
+            "UPDATE activity_log_share_requests SET status = ?, responded_at = ?, copied_log_id = COALESCE(?, copied_log_id) WHERE id = ? AND status = 'PENDING'",
+            (decision, responded_at, copied_log_id, request_id),
+        )
+        if cur.rowcount == 0:
+            conn.execute("ROLLBACK;")
+            return {"ok": False, "code": 409, "detail": "คำขอนี้ได้รับการตอบแล้ว"}
+
+        row = conn.execute(
+            """SELECT r.*, l.date, l.stage, l.title, l.note, l.done, l.photo_url,
+                      l.by AS log_by, p.name AS plot_name
+               FROM activity_log_share_requests r
+               JOIN activity_logs l ON l.id = r.log_id
+               JOIN plots p ON p.id = l.plot_id
+               WHERE r.id = ?""",
+            (request_id,),
+        ).fetchone()
+        conn.execute("COMMIT;")
+
+        if (
+            is_primary_db
+            and supabase_bridge.is_supabase_configured()
+            and not supabase_bridge.is_internal_sync_active()
+        ):
+            touched = {"activity_log_share_requests"}
+            if copied_log is not None:
+                touched.add("activity_logs")
+            supabase_bridge.schedule_background_table_sync(target, touched)
+
+        result: Dict[str, Any] = {"ok": True, "data": dict(row) if row else None}
+        if copied_log is not None:
+            result["copied_log"] = copied_log
+        return result
+    except Exception:
+        try:
+            conn.execute("ROLLBACK;")
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
 
 
 # --- Issue Reports ---
