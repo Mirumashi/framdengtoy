@@ -2392,8 +2392,9 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === 'undefined') return;
     const checkGlobalAlerts = () => {
       try {
+        if (typeof document !== 'undefined' && document.hidden) return;
         const raw = window.localStorage.getItem('thunglom_scheduled_alerts_v1');
-        if (!raw) return;
+        if (!raw || raw === '[]') return;
         const list = JSON.parse(raw) as Array<{
           id: string;
           mode: 'ONCE' | 'WINDOW';
@@ -2517,7 +2518,7 @@ export function ThungLomProvider({ children }: { children: React.ReactNode }) {
       }
     };
     checkGlobalAlerts();
-    const timer = window.setInterval(checkGlobalAlerts, 10_000);
+    const timer = window.setInterval(checkGlobalAlerts, 30_000);
     return () => window.clearInterval(timer);
   }, []);
 

@@ -1373,6 +1373,12 @@ def init_db(db_path: Optional[Path] = None) -> Path:
             """
         )
 
+        # Indexes to speed up common page-load queries without changing behavior
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_activity_logs_plot_id ON activity_logs(plot_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_quick_notes_folder_id ON quick_notes(folder_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_folder_share_links_token ON folder_share_links(token)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_member_id)")
+
         if conn.execute("SELECT COUNT(*) FROM plots").fetchone()[0] == 0:
             for item in SEED_PLOTS:
                 _insert_plot_with_conn(conn, item)

@@ -275,12 +275,10 @@ def _record_plot_history_before_edit(plot: dict, actor: ActorContext, change_sum
     )
 
 
-def _is_actor_in_shared_with(shared_with: Optional[List[str]], actor: ActorContext) -> bool:
-    if not shared_with:
-        return False
-    allowed = {str(x or "").strip().lower() for x in shared_with if str(x or "").strip()}
-    if not allowed:
-        return False
+def _build_actor_identity_tokens(
+    actor: ActorContext,
+    user_accounts: Optional[List[dict]] = None,
+) -> set:
     candidates = set()
     if actor.member_code:
         candidates.add(actor.member_code.strip().lower())
@@ -291,12 +289,13 @@ def _is_actor_in_shared_with(shared_with: Optional[List[str]], actor: ActorConte
     if full_name:
         candidates.add(full_name)
     if actor.role_tier != "public":
-        # Check user account username/email/member_code if matched
         try:
-            for u in storage.list_user_accounts():
+            accounts = user_accounts if user_accounts is not None else storage.list_user_accounts()
+            actor_code_lc = (actor.member_code or "").strip().lower()
+            for u in accounts:
                 u_code = str(u.get("member_code") or "").strip().lower()
                 u_name = str(u.get("name") or "").strip().lower()
-                if (actor.member_code and u_code == actor.member_code.strip().lower()) or (base_name and u_name == base_name):
+                if (actor_code_lc and u_code == actor_code_lc) or (base_name and u_name == base_name):
                     for field in ("username", "email", "id", "member_code", "name"):
                         val = str(u.get(field) or "").strip().lower()
                         if val:
@@ -304,10 +303,29 @@ def _is_actor_in_shared_with(shared_with: Optional[List[str]], actor: ActorConte
                     break
         except Exception:
             pass
+    return candidates
+
+
+def _is_actor_in_shared_with(
+    shared_with: Optional[List[str]],
+    actor: ActorContext,
+    actor_tokens: Optional[set] = None,
+) -> bool:
+    if not shared_with:
+        return False
+    allowed = {str(x or "").strip().lower() for x in shared_with if str(x or "").strip()}
+    if not allowed:
+        return False
+    candidates = actor_tokens if actor_tokens is not None else _build_actor_identity_tokens(actor)
     return bool(allowed & candidates)
 
 
-def can_actor_view_log(log_item: dict, plot: dict, actor: ActorContext) -> bool:
+def can_actor_view_log(
+    log_item: dict,
+    plot: dict,
+    actor: ActorContext,
+    actor_tokens: Optional[set] = None,
+) -> bool:
     """
     ตรวจสอบสิทธิ์การเปิดดูบันทึกการทำนาภายใต้สิทธิ์การแชร์ 3 ระดับ:
     - เจ้าของแปลงนา (member_id ตรงกัน) และ ADMIN: ดูได้เสมอ
@@ -327,7 +345,7 @@ def can_actor_view_log(log_item: dict, plot: dict, actor: ActorContext) -> bool:
     if vis == "PRIVATE":
         return False
     if vis == "GROUP_ONLY":
-        return _is_actor_in_shared_with(plot.get("shared_with"), actor)
+        return _is_actor_in_shared_with(plot.get("shared_with"), actor, actor_tokens=actor_tokens)
     return True
 
 
@@ -635,10 +653,15 @@ def list_activity_logs(
 ) -> List[dict]:
     plots_by_id = {p["id"]: p for p in storage.list_plots()}
     logs = storage.list_activity_logs(plot_id=plot_id, member_id=member_id)
+    needs_group_check = any(
+        normalize_visibility_mode(plots_by_id.get(lg["plot_id"], {}).get("history_visibility")) == "GROUP_ONLY"
+        for lg in logs
+    )
+    actor_tokens = _build_actor_identity_tokens(actor) if needs_group_check and actor.role_tier != "admin" else None
     results: List[dict] = []
     for log_item in logs:
         plot = plots_by_id.get(log_item["plot_id"], {})
-        if can_actor_view_log(log_item, plot, actor):
+        if can_actor_view_log(log_item, plot, actor, actor_tokens=actor_tokens):
             results.append(log_item)
     return results
 
@@ -2816,6 +2839,7 @@ def _can_actor_view_3tier(
     owner_member_id: str,
     actor: ActorContext,
     shared_with: Optional[List[str]] = None,
+    actor_tokens: Optional[set] = None,
 ) -> bool:
     is_owner = bool(actor.member_code) and actor.member_code == owner_member_id
     if actor.role_tier == "admin" or is_owner:
@@ -2823,7 +2847,7 @@ def _can_actor_view_3tier(
     if visibility_mode == "PRIVATE":
         return False
     if visibility_mode == "GROUP_ONLY":
-        return _is_actor_in_shared_with(shared_with, actor)
+        return _is_actor_in_shared_with(shared_with, actor, actor_tokens=actor_tokens)
     return True
 
 
@@ -2844,6 +2868,8 @@ def _verify_note_ownership_or_admin(owner_member_id: str, actor: ActorContext) -
 )
 def list_note_folders_endpoint(actor: ActorContext = Depends(get_actor_context)) -> List[dict]:
     folders = storage.list_note_folders()
+    needs_group_check = any(f.get("visibility_mode") == "GROUP_ONLY" for f in folders)
+    actor_tokens = _build_actor_identity_tokens(actor) if needs_group_check and actor.role_tier != "admin" else None
     return [
         f
         for f in folders
@@ -2852,6 +2878,7 @@ def list_note_folders_endpoint(actor: ActorContext = Depends(get_actor_context))
             f.get("owner_member_id", ""),
             actor,
             f.get("shared_with"),
+            actor_tokens=actor_tokens,
         )
     ]
 
@@ -2926,18 +2953,24 @@ def list_quick_notes_endpoint(actor: ActorContext = Depends(get_actor_context)) 
     notes = storage.list_quick_notes()
     folders_by_id = {f["id"]: f for f in storage.list_note_folders()}
     plots_by_id = {p["id"]: p for p in storage.list_plots(include_archived=True)}
+    needs_group_check = (
+        any(n.get("visibility_mode") == "GROUP_ONLY" for n in notes)
+        or any(f.get("visibility_mode") == "GROUP_ONLY" for f in folders_by_id.values())
+        or any(p.get("history_visibility") == "GROUP_ONLY" for p in plots_by_id.values())
+    )
+    actor_tokens = _build_actor_identity_tokens(actor) if needs_group_check and actor.role_tier != "admin" else None
     results: List[dict] = []
     for n in notes:
-        if not _can_actor_view_3tier(n.get("visibility_mode", "PRIVATE"), n.get("owner_member_id", ""), actor, n.get("shared_with")):
+        if not _can_actor_view_3tier(n.get("visibility_mode", "PRIVATE"), n.get("owner_member_id", ""), actor, n.get("shared_with"), actor_tokens=actor_tokens):
             continue
         fid = n.get("folder_id", "")
         if fid and fid in folders_by_id:
             fld = folders_by_id[fid]
-            if not _can_actor_view_3tier(fld.get("visibility_mode", "PRIVATE"), fld.get("owner_member_id", ""), actor, fld.get("shared_with")):
+            if not _can_actor_view_3tier(fld.get("visibility_mode", "PRIVATE"), fld.get("owner_member_id", ""), actor, fld.get("shared_with"), actor_tokens=actor_tokens):
                 continue
         elif fid and fid in plots_by_id:
             plt = plots_by_id[fid]
-            if not _can_actor_view_3tier(plt.get("history_visibility", "PUBLIC"), plt.get("member_id", ""), actor, plt.get("shared_with")):
+            if not _can_actor_view_3tier(plt.get("history_visibility", "PUBLIC"), plt.get("member_id", ""), actor, plt.get("shared_with"), actor_tokens=actor_tokens):
                 continue
         results.append(n)
     return results
